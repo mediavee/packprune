@@ -1,11 +1,10 @@
 name: bench
 
-# PackSquash against packprune on the public packs of bench/packs.tsv. Runs on demand and when the
-# benchmark itself changes; the results are in the job summary and the artifact.
 on:
   workflow_dispatch:
-  pull_request:
-    paths: ['bench/**', '.github/workflows/bench.yml']
+  push:
+    branches: [main]
+    paths: ['crates/**', 'bench/**', '.github/workflows/bench.yml']
 
 permissions:
   contents: read
@@ -17,9 +16,17 @@ concurrency:
 jobs:
   bench:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        pack: [faithful-32x, faithful-64x, guns-plus-plus, ctm-overhaul, enhanced-audio]
     steps:
       - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
       - name: Build packprune
         run: cargo build --release --locked -p packprune-cli
       - name: PackSquash 0.4.1
@@ -28,18 +35,18 @@ jobs:
             https://github.com/ComunidadAylas/PackSquash/releases/download/v0.4.1/packsquash-x86_64-unknown-linux-musl.zip
           echo "9898d771ec4faa2528e768610c99997f94cae570ee867b4af1b8aa56cce44ce4  packsquash.zip" | sha256sum -c -
           unzip -q packsquash.zip -d "$RUNNER_TEMP/packsquash"
-      - name: Run
+      - name: Run (${{ matrix.pack }})
         env:
           PACKSQUASH: ${{ runner.temp }}/packsquash/packsquash
           PACKPRUNE: ${{ github.workspace }}/target/release/packprune
         run: |
           nproc
-          bench/run "$RUNNER_TEMP/bench"
+          bench/run "$RUNNER_TEMP/bench" "${{ matrix.pack }}"
           bench/summary "$RUNNER_TEMP/bench/results.tsv" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
-          name: bench
+          name: bench-${{ matrix.pack }}
           path: |
             ${{ runner.temp }}/bench/results.tsv
             ${{ runner.temp }}/bench/out/*.log
