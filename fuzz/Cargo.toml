@@ -12,12 +12,18 @@ cargo-fuzz = true
 members = ["."]
 
 [dependencies]
+crc32fast = "=1.5.3"
 libfuzzer-sys = "=0.4.13"
+miniz_oxide = "=0.9.1"
 packprune-codec = { path = "../crates/packprune-codec" }
 packprune-config = { path = "../crates/packprune-config" }
 packprune-pack = { path = "../crates/packprune-pack" }
 packprune-sources = { path = "../crates/packprune-sources" }
 packprune-zip = { path = "../crates/packprune-zip" }
+zopfli = "=0.8.4"
+
+[patch.crates-io]
+zopfli = { path = "../vendor/zopfli" }
 
 [[bin]]
 name = "zip_read"
@@ -78,6 +84,13 @@ bench = false
 [[bin]]
 name = "yaml_source"
 path = "fuzz_targets/yaml_source.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "zopfli_roundtrip"
+path = "fuzz_targets/zopfli_roundtrip.rs"
 test = false
 doc = false
 bench = false
