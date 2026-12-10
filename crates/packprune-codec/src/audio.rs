@@ -351,11 +351,6 @@ fn optimise_decoded(bytes: &[u8], before: &Pcm) -> Result<Vec<u8>, CodecError> {
     )
 }
 
-pub fn optimise_empty(bytes: &[u8]) -> Result<Vec<u8>, CodecError> {
-    let pcm = decode(bytes)?;
-    optimise_empty_decoded(bytes, &pcm)
-}
-
 fn optimise_empty_decoded(bytes: &[u8], pcm: &Pcm) -> Result<Vec<u8>, CodecError> {
     if pcm.channels.iter().flatten().any(|&s| s != 0.0) {
         return Ok(bytes.to_vec());
@@ -672,7 +667,7 @@ mod tests {
             channels: vec![vec![0.0; 9600]],
         };
         let bytes = encode(&pcm, 1.0).unwrap();
-        let out = optimise_empty(&bytes).unwrap();
+        let out = optimise_empty_decoded(&bytes, &decode(&bytes).unwrap()).unwrap();
         assert_eq!(decode(&out).unwrap(), pcm);
         assert!(out.len() <= bytes.len());
     }

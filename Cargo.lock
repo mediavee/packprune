@@ -744,7 +744,6 @@ dependencies = [
  "packprune-engine",
  "tempfile",
  "tikv-jemallocator",
- "tracing",
  "tracing-subscriber",
 ]
 
@@ -808,7 +807,6 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
- "sha1",
  "tempfile",
  "thiserror",
  "toml",
@@ -901,7 +899,6 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
- "sha1",
  "sha2",
  "tempfile",
  "thiserror",

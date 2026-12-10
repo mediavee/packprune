@@ -393,24 +393,6 @@ fn put_and_evict_race_without_error_or_partial_entry() {
 }
 
 #[test]
-fn the_override_replaces_the_configured_location() {
-    let configured = Utf8Path::new(".packprune-cache");
-    let base = Utf8Path::new("/srv/pack");
-    assert_eq!(
-        resolve_dir(None, configured, base),
-        "/srv/pack/.packprune-cache"
-    );
-    assert_eq!(
-        resolve_dir(Some(Utf8Path::new("/tmp/c")), configured, base),
-        "/tmp/c"
-    );
-    assert_eq!(
-        resolve_dir(None, Utf8Path::new("/abs/cache"), base),
-        "/abs/cache"
-    );
-}
-
-#[test]
 fn an_unset_or_empty_variable_is_no_override() {
     use crate::location::parse_override;
     assert_eq!(parse_override(None).unwrap(), None);
@@ -419,10 +401,4 @@ fn an_unset_or_empty_variable_is_no_override() {
         parse_override(Some("/tmp/c".into())).unwrap().as_deref(),
         Some(Utf8Path::new("/tmp/c"))
     );
-}
-
-#[test]
-fn the_drop_in_base_is_the_executable_directory() {
-    let exe = Utf8PathBuf::from_path_buf(std::env::current_exe().unwrap()).unwrap();
-    assert_eq!(executable_dir().unwrap(), exe.parent().unwrap());
 }

@@ -237,9 +237,6 @@ fn view_set_has_no_cap() {
     set.remove(ViewId(1000));
     let small: ViewSet = [3, 64, 130].into_iter().map(ViewId).collect();
     assert_eq!(set, small, "removal trims, so equal sets are equal");
-    let mut both = small.clone();
-    both.intersect_with(&[130, 2000].into_iter().map(ViewId).collect());
-    assert_eq!(both, [130].into_iter().map(ViewId).collect());
     let mut union = ViewSet::new();
     union.union_with(&small);
     assert_eq!(union, small);

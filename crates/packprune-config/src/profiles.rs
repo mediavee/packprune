@@ -75,7 +75,8 @@ impl Profile {
         }
     }
 
-    /// The first matching rule for the kind wins as a whole. Properties require OptiFine support.
+    /// [`Overrides::options_for`] without keeping the compiled globs.
+    #[cfg(test)]
     pub fn options_for(&self, kind: &str, path: &str) -> Result<Options, globset::Error> {
         Ok(self.overrides()?.options_for(kind, path))
     }
@@ -90,7 +91,7 @@ impl Profile {
                 .any(|name| name == schema_types::MOD_OPTIFINE)
     }
 
-    /// The override globs compiled once, for a caller that asks [`Self::options_for`] of every file.
+    /// The override globs compiled once, for a caller that asks [`Overrides::options_for`] of every file.
     pub fn overrides(&self) -> Result<Overrides<'_>, globset::Error> {
         let matchers = self
             .overrides
@@ -111,7 +112,7 @@ pub struct Overrides<'a> {
 }
 
 impl Overrides<'_> {
-    /// [`Profile::options_for`].
+    /// The first matching rule for the kind wins as a whole. Properties require OptiFine support.
     pub fn options_for(&self, kind: &str, path: &str) -> Options {
         self.rule_for(kind, path)
             .map(|(_, options)| options)

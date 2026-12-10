@@ -19,11 +19,6 @@ pub enum ExitClass {
     Error = 3,
 }
 
-/// Maps a library error to its exit class.
-pub trait Classify {
-    fn exit_class(&self) -> ExitClass;
-}
-
 #[derive(Debug, Parser)]
 #[command(
     name = "packprune",

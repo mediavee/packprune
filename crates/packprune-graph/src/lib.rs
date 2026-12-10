@@ -265,21 +265,6 @@ impl Reached {
     }
 }
 
-/// Which files of an analysis a pruned copy leaves out; writing the copy is the engine's.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PrunePlan {
-    pub dropped: BTreeSet<PhysPath>,
-}
-
-impl PrunePlan {
-    /// Orphans, dead blockstates and the files of unused items; atlas-loaded orphans and unknown files stay.
-    pub fn removable(reached: &Reached) -> Self {
-        Self {
-            dropped: reached.removable(),
-        }
-    }
-}
-
 /// `removable`: the client never loads the file, so a pruned copy leaves it out and the report flags it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Status {
