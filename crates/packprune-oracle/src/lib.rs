@@ -174,29 +174,6 @@ impl VanillaAssets for PackInput {
     }
 }
 
-/// No vanilla file at all: what [`compare`] resolves over.
-struct NoAssets;
-
-impl VanillaAssets for NoAssets {
-    fn bytes(&self, _logical: &str) -> Option<Blob> {
-        None
-    }
-}
-
-/// [`compare_with`] without the client's files: a vanilla parent, sheet or sound resolves as absent on both sides,
-/// so what a pack file inherits from vanilla is not compared. `VanillaIndex` holds names, not bytes; a caller with
-/// the jar uses [`compare_with`].
-pub fn compare(
-    cx: &RunCx,
-    before: &OracleInput<'_>,
-    after: &OracleInput<'_>,
-    vanilla: &VanillaIndex,
-    remap: &Remap,
-    named: &dyn Fn(&LogicalPath) -> bool,
-) -> Comparison {
-    compare_with(cx, before, after, vanilla, &NoAssets, remap, named)
-}
-
 /// Two packs are the same for the player when, at every format either declares a view for, every key resolves to
 /// the same descriptor. One pack is resolved at a time and only a 128-bit digest per key and view is kept; the keys
 /// that differ are resolved again to show where.

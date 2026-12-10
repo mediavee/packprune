@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime};
 
 use camino::Utf8PathBuf;
 
-pub use location::{ENV_VAR, env_override, executable_dir, resolve_dir};
+pub use location::{ENV_VAR, env_override};
 
 const VERSION_DIR: &str = "v1";
 const TEMP_PREFIX: &str = ".tmp-";
