@@ -1,4 +1,4 @@
-use super::super::{SharedDisplay, identical::key};
+use super::super::SharedDisplay;
 use super::*;
 
 const DISPLAY: &str = r#""display": {"gui": {"rotation": [30, 225, 0], "translation": [0, 1, 0], "scale": [0.625, 0.625, 0.625]},
@@ -31,9 +31,15 @@ fn shared_display_moves_three_blocks_to_the_sha256_parent_and_keeps_other_keys()
         let original = json::parse(&before.files[&phys(&path(name))].blob).unwrap();
         assert!(!child.has("display"));
         assert_eq!(child.path("parent").as_str(), Some(PARENT_ID));
-        assert_eq!(key(parent.path("display")), key(original.path("display")));
+        assert_eq!(
+            json::canonical_digest(parent.path("display")),
+            json::canonical_digest(original.path("display"))
+        );
         for field in ["textures", "elements"] {
-            assert_eq!(key(child.path(field)), key(original.path(field)));
+            assert_eq!(
+                json::canonical_digest(child.path(field)),
+                json::canonical_digest(original.path(field))
+            );
         }
     }
     assert_eq!(

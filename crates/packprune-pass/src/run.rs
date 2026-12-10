@@ -2,6 +2,7 @@
 //! pack is analysed again after the last pass.
 
 use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
 
 use packprune_graph::{
     Change, Inputs, Policy, Reached, ReferenceIndex, Refused, SourceUsages, UnusedSelector,
@@ -15,7 +16,7 @@ use packprune_pack::{
 #[cfg(debug_assertions)]
 use crate::apply::assert_rebuilt;
 use crate::apply::{Current, Refusal, apply, redigest};
-use crate::{Loss, LossRecord, Pass, PassCx, PassError, Remap, Scope, SubCache};
+use crate::{Loss, LossRecord, Pass, PassCx, PassError, PassMemo, Remap, Scope, SubCache};
 
 /// What stays the same for every pass of a run.
 pub struct Context<'a> {
@@ -62,8 +63,8 @@ pub struct Enabled<'a> {
 }
 
 /// What one pass did: file counts and bytes before and after, the paths whose bytes it changed (references it
-/// made the framework rewrite included), its report lines and measured loss.
-#[derive(Clone, Debug, PartialEq)]
+/// made the framework rewrite included), its report lines, measured loss, and wall time.
+#[derive(Clone, Debug)]
 pub struct PassReport {
     pub pass: &'static str,
     pub loss: Loss,
@@ -74,6 +75,22 @@ pub struct PassReport {
     pub changed: Vec<PhysPath>,
     pub changes: Vec<String>,
     pub measured: Vec<LossRecord>,
+    /// Wall time spent running the pass and applying its edits; diagnostic only, excluded from equality and digests.
+    pub elapsed: Duration,
+}
+
+impl PartialEq for PassReport {
+    fn eq(&self, other: &Self) -> bool {
+        self.pass == other.pass
+            && self.loss == other.loss
+            && self.files_before == other.files_before
+            && self.files_after == other.files_after
+            && self.bytes_before == other.bytes_before
+            && self.bytes_after == other.bytes_after
+            && self.changed == other.changed
+            && self.changes == other.changes
+            && self.measured == other.measured
+    }
 }
 
 /// The pack the passes left, their remaps composed in run order, one report per pass.
@@ -218,12 +235,15 @@ pub fn run(
     state: &Analysed,
     passes: &[Enabled<'_>],
 ) -> Result<Outcome, RunError> {
-    // The input stays the caller's: the passes work on one copy of it, made when the first pass runs.
+    // The input stays the caller's: the passes work on one copy of it, made when a pass first produces edits.
     let mut owned: Option<Current> = None;
     let mut changed = false;
     let mut remap = Remap::default();
     let mut reports = Vec::with_capacity(passes.len());
+    let memo = PassMemo::default();
+    let mut current_bytes = bytes(&state.pack);
     for enabled in passes {
+        let started = Instant::now();
         let pass = enabled.pass;
         let (pack, layout, index) = match &owned {
             Some(current) => (&current.pack, &current.layout, &current.index),
@@ -241,8 +261,24 @@ pub fn run(
             scope: &enabled.scope,
             options: &enabled.options,
             cache: cx.cache,
+            memo: &memo,
         })?;
-        let (files_before, bytes_before) = (pack.files.len(), bytes(pack));
+        let (files_before, bytes_before) = (pack.files.len(), current_bytes);
+        if edits.is_empty() {
+            reports.push(PassReport {
+                pass: pass.name(),
+                loss: pass.loss(),
+                files_before,
+                files_after: files_before,
+                bytes_before,
+                bytes_after: bytes_before,
+                changed: Vec::new(),
+                changes: edits.changes,
+                measured: edits.loss,
+                elapsed: started.elapsed(),
+            });
+            continue;
+        }
         let current = owned.get_or_insert_with(|| Current {
             pack: state.pack.clone(),
             layout: state.layout.clone(),
@@ -251,16 +287,18 @@ pub fn run(
         let applied = apply(cx, kept, current, pass.name(), &enabled.scope, &edits)?;
         changed |= !applied.changed.is_empty();
         remap = remap.then(&applied.remap);
+        current_bytes = bytes(&current.pack);
         reports.push(PassReport {
             pass: pass.name(),
             loss: pass.loss(),
             files_before,
             files_after: current.pack.files.len(),
             bytes_before,
-            bytes_after: bytes(&current.pack),
+            bytes_after: current_bytes,
             changed: applied.changed,
             changes: edits.changes,
             measured: edits.loss,
+            elapsed: started.elapsed(),
         });
     }
     let state = match owned.filter(|_| changed) {

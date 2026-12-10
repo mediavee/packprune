@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
-use packprune_pack::json::{self, Node, Value};
+use packprune_pack::Digest;
+use packprune_pack::json;
 use packprune_pass::{Edits, Loss, Pass, PassCx, PassError, Stage};
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
 
@@ -32,24 +33,27 @@ impl Pass for IdenticalModels {
                 *holders.entry(logical).or_insert(0) += 1;
             }
         }
-        let keyed: Vec<(String, Model<'_>)> = models(cx)
+        let keyed: Vec<(Digest, Model<'_>)> = models(cx)
             .into_par_iter()
             .filter(|model| holders[&model.logical] == 1)
-            .map(|model| (key(&model.json), model))
+            .map(|model| (json::canonical_digest(&model.json), model))
             .collect();
-        let mut groups: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        for (key, model) in keyed {
-            groups
-                .entry((model.layer.clone(), key))
+        let mut by_digest: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for (digest, model) in keyed {
+            by_digest
+                .entry((model.layer.clone(), digest))
                 .or_default()
                 .push(model);
         }
+        // Order groups by first canonical path rather than digest so iteration stays hash-independent.
+        let mut groups: Vec<Vec<Model<'_>>> = by_digest
+            .into_values()
+            .filter(|group| group.len() >= 2)
+            .collect();
+        groups.sort_by(|a, b| a[0].physical.cmp(b[0].physical));
         let mut edits = Edits::default();
         let (mut merged, mut kept, mut bytes) = (0, 0, 0);
-        for group in groups.values() {
-            if group.len() < 2 {
-                continue;
-            }
+        for group in &groups {
             let target = group
                 .iter()
                 .min_by_key(|model| {
@@ -83,39 +87,4 @@ impl Pass for IdenticalModels {
 
 fn stays(cx: &PassCx<'_>, model: &Model<'_>) -> bool {
     cx.kept_names.contains(&model.logical) || cx.vanilla.has(model.logical.as_str())
-}
-
-/// A model's identity: its parsed value, object member order ignored, an integer distinct from a float of the same
-/// value.
-pub(super) fn key(node: &Node) -> String {
-    match &node.value {
-        Value::Object(members) => {
-            let mut members: Vec<_> = members.iter().collect();
-            members.sort_by(|a, b| a.name.cmp(&b.name));
-            format!(
-                "{{{}}}",
-                members
-                    .into_iter()
-                    .map(|m| format!("{}:{}", json::quote(&m.name), key(&m.node)))
-                    .collect::<Vec<_>>()
-                    .join(",")
-            )
-        }
-        Value::Array(items) => format!("[{}]", items.iter().map(key).collect::<Vec<_>>().join(",")),
-        Value::String(text) => json::quote(text),
-        Value::Int(value) => format!("i{value}"),
-        Value::Long(value) => format!("l{value}"),
-        Value::Big(text) => format!("b{text}"),
-        Value::Double(value) => format!(
-            "d{:x}",
-            if value.is_nan() {
-                f64::NAN.to_bits()
-            } else {
-                value.to_bits()
-            }
-        ),
-        Value::Bool(value) => value.to_string(),
-        Value::Null => "null".into(),
-        Value::Missing => "missing".into(),
-    }
 }

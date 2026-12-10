@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use packprune_pack::json::{self, Splice, Value};
+use packprune_pack::json::{self, Node, Splice, Value};
 use packprune_pack::{FileKind, PhysPath};
 use packprune_pass::{Edits, Loss, Pass, PassCx, PassError, Stage};
 use rayon::prelude::*;
@@ -43,7 +43,8 @@ impl Pass for BloatKeys {
                 if kind(cx, path) != FileKind::Model {
                     return None;
                 }
-                let (debloated, removed) = debloat(&entry.blob)?;
+                let root = cx.memo.json(entry)?;
+                let (debloated, removed) = debloat_node(&entry.blob, &root)?;
                 Some((path.clone(), debloated, removed))
             })
             .collect();
@@ -63,11 +64,19 @@ impl Pass for BloatKeys {
 
 /// `json` without its root's bloat keys, every other byte kept, and how many it removed; `None` when it has none or
 /// is not one strict JSON object whose members can be cut out.
+#[cfg(test)]
 pub(crate) fn debloat(json: &[u8]) -> Option<(Vec<u8>, usize)> {
     let root = json::parse(json).ok()?;
+    debloat_node(json, &root)
+}
+
+fn debloat_node(json: &[u8], root: &Node) -> Option<(Vec<u8>, usize)> {
     let Value::Object(members) = &root.value else {
         return None;
     };
+    if !members.iter().any(|member| KEYS.contains(&&*member.name)) {
+        return None;
+    }
     let spans: Vec<Range<usize>> = members
         .iter()
         .map(|member| member.name_span.start as usize..member.node.span.end as usize)

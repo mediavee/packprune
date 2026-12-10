@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use packprune_codec::png::{self, Image};
 use packprune_pack::json::{self, Member, Node, Value};
-use packprune_pack::{LogicalPath, PhysPath};
+use packprune_pack::{FileKind, LogicalPath, PhysPath};
 use packprune_pass::{Edits, Loss, Pass, PassCx, PassError, Stage};
 use rayon::prelude::*;
 
@@ -36,6 +36,18 @@ impl Pass for AnimationFrames {
 
     fn run(&self, cx: &PassCx<'_>) -> Result<Edits, PassError> {
         let views = Views::new(cx, NAME)?;
+        if !cx
+            .layout
+            .kinds
+            .values()
+            .any(|kind| *kind == FileKind::TextureMeta)
+        {
+            let mut edits = Edits::default();
+            edits.changes.push("0 animated textures rewritten".into());
+            edits.changes.push("0 repeated frames removed".into());
+            edits.changes.push("strips 0 -> 0 B as PNG".into());
+            return Ok(edits);
+        }
         let usage = Use::new(cx, &views);
         let mut jobs: Vec<(PhysPath, PhysPath, bool)> = Vec::new();
         for texture in usage.stitched() {

@@ -50,6 +50,14 @@ impl Pass for FontTrim {
             return Ok(edits);
         }
         let views = Views::new(cx, NAME)?;
+        if !cx
+            .layout
+            .kinds
+            .values()
+            .any(|kind| *kind == packprune_pack::FileKind::Font)
+        {
+            return Ok(edits);
+        }
         let usage = Use::new(cx, &views);
         let readers = Readers::new(cx, &usage);
         let inlined = inlined(cx);

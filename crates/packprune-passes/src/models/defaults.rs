@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use packprune_pack::json::{self, Node, Value};
+use packprune_pack::json::{Node, Value};
 use packprune_pack::{FileKind, PhysPath, ResourceId};
 use packprune_pass::{Edits, Loss, Pass, PassCx, PassError, Stage};
 use rayon::prelude::*;
@@ -62,7 +62,7 @@ impl Pass for ModelDefaults {
                 if cx.layout.kinds.get(physical) != Some(&FileKind::Model) {
                     return None;
                 }
-                let root = json::parse(&entry.blob).ok()?;
+                let root = cx.memo.json(entry)?;
                 let parent = root.path("parent").as_str()?;
                 let id = ResourceId::parse(&cx.run.interner, parent)?;
                 Some(format!(
@@ -80,7 +80,7 @@ impl Pass for ModelDefaults {
             .filter_map(|(physical, entry)| {
                 let kind = cx.layout.kinds.get(physical).copied()?;
                 let root = match kind {
-                    FileKind::Model | FileKind::ItemDefinition => json::parse(&entry.blob).ok()?,
+                    FileKind::Model | FileKind::ItemDefinition => cx.memo.json(entry)?,
                     _ => return None,
                 };
                 if !root.is_object() {

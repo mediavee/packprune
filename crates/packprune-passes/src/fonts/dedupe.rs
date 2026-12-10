@@ -39,6 +39,13 @@ impl Pass for FontDedupe {
 
     fn run(&self, cx: &PassCx<'_>) -> Result<Edits, PassError> {
         let views = Views::new(cx, NAME)?;
+        if !cx.layout.kinds.values().any(|kind| *kind == FileKind::Font) {
+            let mut edits = Edits::default();
+            edits
+                .changes
+                .push("0 font sheets merged into an identical one".into());
+            return Ok(edits);
+        }
         let usage = Use::new(cx, &views);
 
         // Identify all logical PNG paths referenced exclusively by FileKind::Font via Names::File.

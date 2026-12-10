@@ -181,7 +181,12 @@ fn writes_each_number_in_its_shortest_text_for_the_same_value() {
     assert_eq!(shortest("0.50").as_deref(), Some("0.5"));
     assert_eq!(shortest("-2.000").as_deref(), Some("-2"));
     assert_eq!(shortest("1.0E-5").as_deref(), Some("1e-5"));
+    assert_eq!(shortest("0.001").as_deref(), Some("1e-3"));
+    assert_eq!(shortest("-0.001").as_deref(), Some("-1e-3"));
+    assert_eq!(shortest("0.01"), None);
     assert_eq!(shortest("0.1"), None);
+    assert_eq!(shortest("0.5"), None);
+    assert_eq!(shortest("1234567890123.1"), None);
     assert_eq!(shortest("1e300"), None);
     assert_eq!(
         shortest("-0.0"),
