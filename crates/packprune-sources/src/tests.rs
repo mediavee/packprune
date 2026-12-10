@@ -586,3 +586,163 @@ fn packprune_folders_under_a_configs_root_change_nothing() {
         run(without, &[])
     );
 }
+
+/// A Nexo folder whose items, glyphs and sounds name `fx:item/ruby_sword`, `fx:font/heart` and `fx:ui/click`, and
+/// an obfuscated pack holding them under the names `mappings` gives them.
+fn obfuscated_nexo(root: &Utf8Path) -> packprune_pack::PackInput {
+    fs::create_dir_all(root.join("Nexo/items")).unwrap();
+    fs::create_dir_all(root.join("Nexo/glyphs")).unwrap();
+    fs::create_dir_all(root.join("Nexo/pack/.deobfCachedPacks")).unwrap();
+    fs::write(
+        root.join("Nexo/items/arms.yml"),
+        "ruby_sword:\n  material: DIAMOND_SWORD\n  Pack:\n    model: fx:item/ruby_sword\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Nexo/glyphs/ui.yml"),
+        "heart:\n  texture: fx:font/heart.png\n  char: \"B\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Nexo/sounds.yml"),
+        "settings:\n  generate_sounds: true\nsounds:\n  - id: fx:ui.click\n    sound: fx:ui/click.ogg\n",
+    )
+    .unwrap();
+    let pack = root.join("pack");
+    for file in [
+        "assets/fx/models/0b8e.json",
+        "assets/fx/textures/5c1e.png",
+        "assets/fx/sounds/3f2a.ogg",
+        "assets/fx/textures/entity/equipment/humanoid/77d0.png",
+    ] {
+        fs::create_dir_all(pack.join(file).parent().unwrap()).unwrap();
+        fs::write(pack.join(file), file).unwrap();
+    }
+    packprune_pack::PackInput::open(&pack, &packprune_pack::Limits::default()).unwrap()
+}
+
+fn write_mappings(root: &Utf8Path, hash: &str, model: &str) {
+    let mappings = json!({
+        "textures": {"fx:font/heart.png": "fx:5c1e.png"},
+        "models": {"fx:item/ruby_sword": model},
+        "sounds": {"fx:ui/click": "fx:3f2a"},
+        "equipment": {"fx:ruby": "fx:77d0"},
+    });
+    fs::write(
+        root.join(format!("Nexo/pack/.deobfCachedPacks/{hash}.mappings.json")),
+        mappings.to_string(),
+    )
+    .unwrap();
+}
+
+/// The usages that name a file the pack lacks: what the report lists as matching nothing.
+fn unmatched(usages: &[Usage], pack: &packprune_pack::PackInput) -> Vec<String> {
+    usages
+        .iter()
+        .filter(|u| {
+            !u.quiet
+                && !u
+                    .reason
+                    .as_deref()
+                    .unwrap_or("")
+                    .starts_with("unresolvable")
+        })
+        .filter_map(|u| {
+            let (ns, path) = u.id.0.split_once(':').unwrap_or(("", &u.id.0));
+            let file = match u.kind {
+                packprune_graph::UsageKind::Model => format!("assets/{ns}/models/{path}.json"),
+                packprune_graph::UsageKind::Sprite => format!("assets/{ns}/textures/{path}.png"),
+                packprune_graph::UsageKind::Path => u.id.0.to_string(),
+                _ => return None,
+            };
+            (!pack.files.contains_key(file.as_str())).then(|| u.id.0.to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn nexo_usages_follow_the_mappings_of_the_obfuscated_pack() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = Utf8Path::from_path(temp.path()).unwrap();
+    let pack = obfuscated_nexo(root);
+    write_mappings(root, "aaaa", "fx:0b8e");
+    write_mappings(root, "bbbb", "fx:stale");
+    let cx = RunCx::default();
+    let mut source = nexo::open(&root.join("Nexo"), &cx).unwrap();
+    assert!(
+        source
+            .inputs()
+            .contains(&root.join("Nexo/pack/.deobfCachedPacks"))
+    );
+
+    let unbound = source.collect().unwrap();
+    assert_eq!(
+        unmatched(&unbound, &pack),
+        [
+            "fx:item/ruby_sword",
+            "fx:font/heart",
+            "assets/fx/sounds/ui/click.ogg"
+        ]
+    );
+
+    assert_eq!(source.bind_pack(&pack), None);
+    let usages = source.collect().unwrap();
+    assert!(
+        unmatched(&usages, &pack).is_empty(),
+        "{}",
+        format(&usages, &cx)
+    );
+    let rows = format(&usages, &cx);
+    for row in [
+        "model | fx:0b8e |  | items/arms.yml:4 | item ruby_sword Pack.model, obfuscated by Nexo from fx:item/ruby_sword (aaaa.mappings.json)\n",
+        "model | fx:item/ruby_sword |  | items/arms.yml:4 | item ruby_sword Pack.model | quiet\n",
+        "sprite | fx:5c1e |  | glyphs/ui.yml:2 | glyph heart texture, obfuscated by Nexo from fx:font/heart (aaaa.mappings.json)\n",
+        "sprite | fx:font/heart |  | glyphs/ui.yml:2 | glyph heart texture | quiet\n",
+        "path | assets/fx/sounds/3f2a.ogg |  | sounds.yml:5 | sound event fx:ui.click sound, obfuscated by Nexo from assets/fx/sounds/ui/click.ogg (aaaa.mappings.json)\n",
+        "sound_event | fx:ui.click |  | sounds.yml:4 | sound event fx:ui.click\n",
+    ] {
+        assert!(rows.contains(row), "{row}in\n{rows}");
+    }
+}
+
+#[test]
+fn nexo_usages_keep_their_names_without_exactly_one_matching_mappings_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = Utf8Path::from_path(temp.path()).unwrap();
+    let pack = obfuscated_nexo(root);
+    let cx = RunCx::default();
+    let unbound = format(
+        &nexo::open(&root.join("Nexo"), &cx)
+            .unwrap()
+            .collect()
+            .unwrap(),
+        &cx,
+    );
+    let bound = |warning: Option<&str>| {
+        let mut source = nexo::open(&root.join("Nexo"), &cx).unwrap();
+        let said = source.bind_pack(&pack);
+        match warning {
+            Some(part) => assert!(
+                said.as_deref().is_some_and(|w| w.contains(part)),
+                "{said:?}"
+            ),
+            None => assert_eq!(said, None),
+        }
+        assert_eq!(format(&source.collect().unwrap(), &cx), unbound);
+    };
+
+    bound(None);
+    write_mappings(root, "bbbb", "fx:stale");
+    bound(Some("none of the 1 Nexo mappings files"));
+    fs::write(
+        root.join("Nexo/pack/.deobfCachedPacks/cccc.mappings.json"),
+        "{",
+    )
+    .unwrap();
+    bound(Some("cccc.mappings.json: EOF"));
+    write_mappings(root, "aaaa", "fx:0b8e");
+    write_mappings(root, "dddd", "fx:0b8e");
+    bound(Some(
+        "2 Nexo mappings files in pack/.deobfCachedPacks match the input pack (aaaa.mappings.json, dddd.mappings.json)",
+    ));
+}

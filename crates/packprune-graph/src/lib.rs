@@ -511,6 +511,12 @@ pub trait UsageSource: Send + Sync {
     fn exclude(&mut self, dirs: &[Utf8PathBuf]) {
         let _ = dirs;
     }
+    /// Called once with the input pack before [`Self::collect`], for a source whose names depend on how that pack
+    /// was built (a renaming written beside it). Returns a warning for the log.
+    fn bind_pack(&mut self, pack: &PackInput) -> Option<String> {
+        let _ = pack;
+        None
+    }
     /// [`Self::collect`], reusing from `memo` what earlier runs computed from the same inputs.
     fn collect_memoised(&self, memo: &dyn SubCache) -> Result<Vec<Usage>, SourceError> {
         let _ = memo;

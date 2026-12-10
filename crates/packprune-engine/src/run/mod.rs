@@ -337,6 +337,7 @@ fn run(request: &Request, seams: &Seams<'_>, progress: &Progress) -> Result<Summ
                     &run_cx,
                     &cache,
                     &own_dirs(request, seams.reports.as_ref()),
+                    &pack,
                 )
             })?;
             Ok((pack, vanilla, sources))

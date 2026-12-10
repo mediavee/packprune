@@ -132,6 +132,10 @@ Reads Nexo's items, glyphs, sounds, settings and recipes. Unresolved templates a
   only when something else uses them.
 - World and player data are not read: an item that exists only there needs a `keep` entry.
 - Exclude Nexo's own folder from `configs`, or its files count as uses.
+- Obfuscated packs (Nexo 1.29+, `Pack.obfuscation` with `cache: true`): Nexo renames textures, models and sound
+  files and records the names in `pack/.deobfCachedPacks/<hash>.mappings.json`. When exactly one of those files
+  names only files of the input pack, each Nexo usage of a renamed file names its new name, and the original name
+  stays quiet: kept if present, never reported. Otherwise usages keep their names and a warning says why.
 
 ### `configs`: plugin configurations
 

@@ -7,7 +7,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use packprune_graph::{SourceError, SourceUsages};
 use packprune_oracle::VanillaAssets;
 use packprune_pack::vanilla::VanillaError;
-use packprune_pack::{Blob, Limits, RunCx, VanillaIndex};
+use packprune_pack::{Blob, Limits, PackInput, RunCx, VanillaIndex};
 use packprune_report::reports::{SourceFacts, SourceInput};
 
 use super::RunError;
@@ -124,12 +124,13 @@ impl VanillaAssets for JarAssets {
 
 /// Every requested source opened and collected, in request order, with what it read for the report; a source that
 /// refuses its input refuses the run. What a source memoises across runs lives in `cache`; `own` are packprune's
-/// folders no source reads.
+/// folders no source reads; `pack` is the input the usages are for.
 pub(crate) fn sources(
     requests: &[SourceRequest],
     cx: &RunCx,
     cache: &Cache,
     own: &[Utf8PathBuf],
+    pack: &PackInput,
 ) -> Result<(Vec<SourceUsages>, Vec<SourceFacts>), RunError> {
     requests
         .iter()
@@ -154,6 +155,9 @@ pub(crate) fn sources(
             let mut source =
                 (provider.open)(&path, cx).map_err(|error| source_error(&request.id, error))?;
             source.exclude(own);
+            if let Some(warning) = source.bind_pack(pack) {
+                tracing::warn!(source = request.id, %path, "{warning}");
+            }
             let inputs = source
                 .inputs()
                 .iter()
