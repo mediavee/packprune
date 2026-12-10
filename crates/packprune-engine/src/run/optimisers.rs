@@ -4,7 +4,8 @@
 //! output is a checked one.
 
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::{Mutex, OnceLock};
 
 use packprune_codec::{DEFAULT_EFFORT, png};
 use packprune_config::Overrides;
@@ -91,6 +92,42 @@ pub(crate) fn run(
     cache: &Cache,
     forced: Quirks,
 ) -> Result<Stage, RunError> {
+    let threads = rayon::current_num_threads().max(1);
+    let budget = big_in_flight_budget(
+        threads,
+        meminfo_available_bytes(),
+        cgroup_v2_available_bytes(),
+    );
+    run_with_budget(
+        pack,
+        layout,
+        optimisers,
+        overrides,
+        origins,
+        zip_compress,
+        cache,
+        forced,
+        DEFAULT_PNG_THRESHOLDS,
+        budget,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "fuses file optimisation and zip encoding into one parallel pass with testable thresholds and budget"
+)]
+fn run_with_budget(
+    pack: &PackInput,
+    layout: &Layout,
+    optimisers: &[Optimiser<'_>],
+    overrides: &Overrides<'_>,
+    origins: &Origins,
+    zip_compress: &CompressOptions,
+    cache: &Cache,
+    forced: Quirks,
+    thresholds: PngThresholds,
+    in_flight_budget: u64,
+) -> Result<Stage, RunError> {
     let _png_pool = png::CompressorScope::enter();
     let quirks = quirks(layout);
     let every_view = quirks
@@ -156,19 +193,36 @@ pub(crate) fn run(
             });
     }
 
-    // Largest first (LPT scheduling): a large PNG or JSON started last would run alone while the other workers idle.
+    // Largest first (LPT scheduling): order PNGs by decoded pixel count (read from IHDR) so a large-dimension,
+    // highly-compressible texture (e.g. 4096×4096) starts first instead of running alone in the tail.
     // The results are put back in path order, so the output does not depend on the schedule.
     let mut work: Vec<WorkGroup> = grouped.into_values().collect();
     work.sort_by(|a, b| {
-        Reverse(a.entry.blob.len())
-            .cmp(&Reverse(b.entry.blob.len()))
+        Reverse(work_weight(&a.entry))
+            .cmp(&Reverse(work_weight(&b.entry)))
             .then_with(|| a.paths[0].cmp(&b.paths[0]))
     });
 
-    let results: Vec<WorkResult> = work
-        .into_iter()
-        .par_bridge()
-        .map(|group| {
+    // Split into one LPT-ordered queue of big items (>8 MiB decoded RGBA / blob) and small items. Big items are
+    // admitted via `rayon::scope` only while in-flight decoded bytes stay within `in_flight_budget` (always allowing
+    // at least one item), spawning the next upon completion with no barrier and no blocking inside a rayon job;
+    // small items run concurrently alongside. Results are re-sorted by path so output never depends on the budget.
+    let mut big = VecDeque::new();
+    let mut small = Vec::new();
+    for group in work {
+        let weight = work_weight(&group.entry);
+        if weight > thresholds.large_rgba_bytes {
+            big.push_back((group, weight));
+        } else {
+            small.push(group);
+        }
+    }
+
+    let threads = rayon::current_num_threads().max(1);
+    let cap_giant_filters = threads > GIANT_PNG_POOL_THREADS;
+
+    let process = |group: WorkGroup, weight: u64| -> Result<WorkResult, RunError> {
+        let run_one = || {
             let rep = &group.paths[0];
             let cx = FileCx {
                 kind: group.kind,
@@ -197,8 +251,37 @@ pub(crate) fn run(
                 encoded,
                 steps,
             })
-        })
-        .collect::<Result<_, RunError>>()?;
+        };
+        if cap_giant_filters
+            && weight > thresholds.giant_rgba_bytes
+            && let Some(pool) = giant_png_pool()
+        {
+            pool.install(run_one)
+        } else {
+            run_one()
+        }
+    };
+
+    let queue = Mutex::new(BigQueue {
+        pending: big,
+        in_flight_bytes: 0,
+        failed: false,
+    });
+    let big_results: Mutex<Result<Vec<WorkResult>, RunError>> = Mutex::new(Ok(Vec::new()));
+    let small_res = rayon::scope(|scope| {
+        admit_big(scope, &queue, &big_results, in_flight_budget, &process);
+        small
+            .into_iter()
+            .par_bridge()
+            .map(|group| process(group, 0))
+            .collect::<Result<Vec<_>, RunError>>()
+    });
+    let mut results = small_res?;
+    results.extend(
+        big_results
+            .into_inner()
+            .expect("results mutex not poisoned")?,
+    );
 
     let mut reports: Vec<OptimiserReport> = optimisers
         .iter()
@@ -216,10 +299,15 @@ pub(crate) fn run(
     let mut lossy = false;
     let mut by_path: BTreeMap<PhysPath, (Entry, Entry, Encoded, Vec<Step>)> = BTreeMap::new();
     for result in results {
-        let multi = result.paths.len() > 1;
-        for path in result.paths {
-            let steps = if multi {
-                result
+        if result.paths.len() == 1 {
+            let path = result.paths.into_iter().next().expect("checked len == 1");
+            by_path.insert(
+                path,
+                (result.entry, result.lossless, result.encoded, result.steps),
+            );
+        } else {
+            for path in result.paths {
+                let steps = result
                     .steps
                     .iter()
                     .map(|step| Step {
@@ -232,19 +320,17 @@ pub(crate) fn run(
                             value: record.value,
                         }),
                     })
-                    .collect()
-            } else {
-                result.steps.clone()
-            };
-            by_path.insert(
-                path,
-                (
-                    result.entry.clone(),
-                    result.lossless.clone(),
-                    result.encoded.clone(),
-                    steps,
-                ),
-            );
+                    .collect();
+                by_path.insert(
+                    path,
+                    (
+                        result.entry.clone(),
+                        result.lossless.clone(),
+                        result.encoded.clone(),
+                        steps,
+                    ),
+                );
+            }
         }
     }
     for (path, (entry, before_lossy, zip_entry, steps)) in by_path {
@@ -530,17 +616,211 @@ fn finish_lossless_png(
     }
 }
 
+/// Mirrors `packprune_codec::png::ZOPFLI_PIXELS` (512×512) so `zopfli_png_cached` skips decoding images whose pixel
+/// count yields 0 Zopfli iterations.
+const ZOPFLI_PNG_PIXELS: u64 = 512 * 512;
+
+/// Decoded RGBA byte thresholds for queueing large optimiser work items.
+#[derive(Clone, Copy)]
+struct PngThresholds {
+    /// Above this (8 MiB, 2M pixels, e.g. 2048²), items enter the byte-budgeted big queue.
+    large_rgba_bytes: u64,
+    /// Above this (32 MiB, 8M pixels, e.g. 4096²), oxipng's parallel filter trials are capped on a shared
+    /// [`GIANT_PNG_POOL_THREADS`]-thread pool so 9 filtered copies are never live simultaneously.
+    giant_rgba_bytes: u64,
+}
+
+const DEFAULT_PNG_THRESHOLDS: PngThresholds = PngThresholds {
+    large_rgba_bytes: 8 * 1024 * 1024,
+    giant_rgba_bytes: 32 * 1024 * 1024,
+};
+
+/// Filter-trial thread cap for giant (`> 32 MiB` RGBA) PNGs: overlaps 2 filter trials to keep latency low while
+/// capping live filtered buffers to 2 instead of 9.
+const GIANT_PNG_POOL_THREADS: usize = 2;
+
+struct BigQueue {
+    pending: VecDeque<(WorkGroup, u64)>,
+    in_flight_bytes: u64,
+    failed: bool,
+}
+
+/// Admits queued big items into `scope` while `in_flight_bytes` stays within `budget` (always admitting the head item
+/// when `in_flight_bytes == 0` so a single giant image still runs under any memory limit). Each finishing task
+/// releases its weight and calls `admit_big` again, avoiding both wave barriers and blocking inside rayon jobs.
+fn admit_big<'scope, F>(
+    scope: &rayon::Scope<'scope>,
+    queue: &'scope Mutex<BigQueue>,
+    results: &'scope Mutex<Result<Vec<WorkResult>, RunError>>,
+    budget: u64,
+    process: &'scope F,
+) where
+    F: Fn(WorkGroup, u64) -> Result<WorkResult, RunError> + Sync,
+{
+    loop {
+        let next = {
+            let mut q = queue.lock().expect("big queue mutex not poisoned");
+            if q.failed {
+                return;
+            }
+            match q.pending.front() {
+                Some(&(_, weight))
+                    if q.in_flight_bytes == 0
+                        || q.in_flight_bytes.saturating_add(weight) <= budget =>
+                {
+                    let item = q.pending.pop_front().expect("checked front");
+                    q.in_flight_bytes = q.in_flight_bytes.saturating_add(item.1);
+                    Some(item)
+                }
+                _ => None,
+            }
+        };
+        let Some((group, weight)) = next else {
+            return;
+        };
+        scope.spawn(move |s| {
+            let outcome = process(group, weight);
+            match outcome {
+                Ok(res) => {
+                    if let Ok(ref mut out) = *results.lock().expect("results mutex not poisoned") {
+                        out.push(res);
+                    }
+                }
+                Err(err) => {
+                    let mut out = results.lock().expect("results mutex not poisoned");
+                    if out.is_ok() {
+                        *out = Err(err);
+                    }
+                    queue.lock().expect("big queue mutex not poisoned").failed = true;
+                }
+            }
+            {
+                let mut q = queue.lock().expect("big queue mutex not poisoned");
+                q.in_flight_bytes = q.in_flight_bytes.saturating_sub(weight);
+            }
+            admit_big(s, queue, results, budget, process);
+        });
+    }
+}
+
+/// Share of available memory (`1 / 16`) budgeted for in-flight decoded RGBA bytes of big optimiser items:
+/// each image of weight `W` amplifies to roughly `4× W` live working-set RAM (`before` + `oxipng` buffers),
+/// so `available / 16` keeps concurrent big-PNG working sets near ~25% of free memory when memory is tight
+/// without throttling roomy hosts.
+const BIG_MEMORY_DIVISOR: u64 = 16;
+
+/// Decoded RGBA byte budget for concurrent big optimiser items: derived strictly from
+/// `min(meminfo_available, cgroup_available) / 16` when memory info is available (with a floor of 1 byte;
+/// `admit_big` always admits at least one item when `in_flight_bytes == 0`), falling back to a thread-based
+/// budget only when neither memory source can be read.
+fn big_in_flight_budget(
+    threads: usize,
+    meminfo_available: Option<u64>,
+    cgroup_available: Option<u64>,
+) -> u64 {
+    let available = match (meminfo_available, cgroup_available) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (Some(a), None) | (None, Some(a)) => Some(a),
+        (None, None) => None,
+    };
+    match available {
+        Some(avail) => (avail / BIG_MEMORY_DIVISOR).max(1),
+        None => (threads / 2).max(1) as u64 * (16 * 1024 * 1024),
+    }
+}
+
+/// Best-effort `MemAvailable` in bytes from Linux `/proc/meminfo`.
+fn meminfo_available_bytes() -> Option<u64> {
+    let text = std::fs::read_to_string("/proc/meminfo").ok()?;
+    text.lines().find_map(|line| {
+        let rest = line.strip_prefix("MemAvailable:")?;
+        let kib: u64 = rest.split_whitespace().next()?.parse().ok()?;
+        Some(kib.saturating_mul(1024))
+    })
+}
+
+/// Best-effort remaining memory headroom in bytes from Linux cgroup v2 (`memory.max - memory.current`), walking
+/// up ancestor cgroups so limits set on a parent slice or container root are respected.
+fn cgroup_v2_available_bytes() -> Option<u64> {
+    let cgroup = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+    let rel = cgroup
+        .lines()
+        .find_map(|line| line.strip_prefix("0::"))?
+        .trim_start_matches('/');
+    let root = std::path::Path::new("/sys/fs/cgroup");
+    let mut dir = if rel.is_empty() {
+        root.to_path_buf()
+    } else {
+        root.join(rel)
+    };
+    let mut min_headroom: Option<u64> = None;
+    loop {
+        if let Ok(max_text) = std::fs::read_to_string(dir.join("memory.max"))
+            && let Ok(max) = max_text.trim().parse::<u64>()
+            && let Ok(cur_text) = std::fs::read_to_string(dir.join("memory.current"))
+            && let Ok(current) = cur_text.trim().parse::<u64>()
+        {
+            let headroom = max.saturating_sub(current);
+            min_headroom = Some(min_headroom.map_or(headroom, |prev| prev.min(headroom)));
+        }
+        if dir == root || !dir.pop() {
+            break;
+        }
+    }
+    min_headroom
+}
+
+/// Decoded pixel count from a PNG's IHDR header (`bytes[16..24]`), or `None` when the header is absent or truncated.
+fn png_ihdr_pixels(bytes: &[u8]) -> Option<u64> {
+    if bytes.len() < 24 || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") || &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    let width = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
+    let height = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
+    Some(u64::from(width) * u64::from(height))
+}
+
+fn work_weight(entry: &Entry) -> u64 {
+    let decoded = png_ihdr_pixels(&entry.blob)
+        .map(|pixels| pixels.saturating_mul(4))
+        .unwrap_or(0);
+    decoded.max(entry.blob.len() as u64)
+}
+
+fn zopfli_png_budget_zero(pixels: u64, effort: u8) -> bool {
+    let iterations = u64::from(effort.min(DEFAULT_EFFORT));
+    iterations == 0 || pixels > iterations * ZOPFLI_PNG_PIXELS
+}
+
+fn giant_png_pool() -> Option<&'static rayon::ThreadPool> {
+    static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
+    POOL.get_or_init(|| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(GIANT_PNG_POOL_THREADS)
+            .thread_name(|i| format!("packprune-giant-png-{i}"))
+            .build()
+            .ok()
+    })
+    .as_ref()
+}
+
 fn zopfli_png_cached(entry: &Entry, effort: u8, cache: &Cache) -> Option<Entry> {
+    let pixels = png_ihdr_pixels(&entry.blob)?;
+    if zopfli_png_budget_zero(pixels, effort) {
+        return None;
+    }
     let key = [effort];
     if let Some(cached) = cache.get("png-zopfli-idat", &key, &[entry.digest.0], |value| {
         Some(value.to_vec())
     }) {
         return (!cached.is_empty()).then(|| entry_of(cached));
     }
-    let image = png::decode(&entry.blob).ok()?;
-    let pixels = image.width as usize * image.height as usize;
+    let pixels = usize::try_from(pixels).ok()?;
     let out = png::zopfli_idat(&entry.blob, pixels, effort).ok()?;
-    if out.len() < entry.blob.len() && png::decode(&out).is_ok_and(|after| after == image) {
+    if out.len() < entry.blob.len()
+        && let Ok(before) = png::decode(&entry.blob)
+        && png::decode(&out).is_ok_and(|after| after == before)
+    {
         cache.put("png-zopfli-idat", &key, &[entry.digest.0], &out);
         Some(entry_of(out))
     } else {
@@ -807,4 +1087,191 @@ pub(crate) fn digest(files: &BTreeMap<PhysPath, Entry>) -> Digest {
             .update(&entry.digest.0);
     }
     Digest(*hasher.finalize().as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fake_ihdr(width: u32, height: u32) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(24);
+        bytes.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+        bytes.extend_from_slice(&13u32.to_be_bytes());
+        bytes.extend_from_slice(b"IHDR");
+        bytes.extend_from_slice(&width.to_be_bytes());
+        bytes.extend_from_slice(&height.to_be_bytes());
+        bytes
+    }
+
+    #[test]
+    fn ihdr_pixels_and_lpt_work_weight() {
+        assert_eq!(png_ihdr_pixels(&fake_ihdr(4096, 4096)), Some(16_777_216));
+        assert_eq!(png_ihdr_pixels(b"not a png at all 12345678"), None);
+        assert_eq!(png_ihdr_pixels(&fake_ihdr(16, 16)[..20]), None);
+
+        let big_png = entry_of(fake_ihdr(4096, 4096));
+        let big_json = entry_of(vec![b' '; 1_000_000]);
+        assert!(work_weight(&big_png) > work_weight(&big_json));
+        assert_eq!(work_weight(&big_png), 4096 * 4096 * 4);
+        assert_eq!(work_weight(&big_json), 1_000_000);
+    }
+
+    #[test]
+    fn zopfli_png_budget_skips_giant_png_without_decoding() {
+        assert!(zopfli_png_budget_zero(16, 0));
+        assert!(!zopfli_png_budget_zero(512 * 512, 1));
+        assert!(!zopfli_png_budget_zero(15 * 512 * 512, DEFAULT_EFFORT));
+        assert!(zopfli_png_budget_zero(15 * 512 * 512 + 1, DEFAULT_EFFORT));
+        assert!(zopfli_png_budget_zero(4096 * 4096, DEFAULT_EFFORT));
+
+        // Header-only 4096×4096 PNG (no IDAT): returns None before attempting decode or cache lookup.
+        let giant = entry_of(fake_ihdr(4096, 4096));
+        let cache = Cache::new(None);
+        assert!(zopfli_png_cached(&giant, DEFAULT_EFFORT, &cache).is_none());
+    }
+
+    #[test]
+    fn big_in_flight_budget_derives_from_available_memory_with_thread_fallback() {
+        const MIB: u64 = 1024 * 1024;
+        // Roomy host (64 GiB available, no cgroup limit): unthrottled by thread count (64 GiB / 16 = 4 GiB).
+        assert_eq!(
+            big_in_flight_budget(16, Some(64 * 1024 * MIB), None),
+            4 * 1024 * MIB
+        );
+        // Cgroup limit tighter than host MemAvailable: uses cgroup headroom (1536 MiB / 16 = 96 MiB).
+        assert_eq!(
+            big_in_flight_budget(16, Some(64 * 1024 * MIB), Some(1536 * MIB)),
+            96 * MIB
+        );
+        // Host MemAvailable tighter than cgroup limit: uses MemAvailable (512 MiB / 16 = 32 MiB).
+        assert_eq!(
+            big_in_flight_budget(16, Some(512 * MIB), Some(4 * 1024 * MIB)),
+            32 * MIB
+        );
+        // Tiny / exhausted memory: hits the 1-byte floor (admit_big still runs one item when in_flight == 0).
+        assert_eq!(big_in_flight_budget(16, Some(1024), Some(0)), 1);
+        assert_eq!(big_in_flight_budget(16, Some(8), None), 1);
+        // Fallback when neither /proc/meminfo nor cgroup is readable.
+        assert_eq!(big_in_flight_budget(16, None, None), 128 * MIB);
+        assert_eq!(big_in_flight_budget(8, None, None), 64 * MIB);
+        assert_eq!(big_in_flight_budget(1, None, None), 16 * MIB);
+    }
+
+    #[test]
+    fn byte_budget_queue_completes_under_eight_thread_watchdog_and_stays_deterministic() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let make_png = |side: u32, seed: u32| -> Vec<u8> {
+            let rgba: Vec<u8> = (0..side * side)
+                .flat_map(|i| {
+                    let v = i.wrapping_mul(seed * 31 + 17) ^ (i >> 3);
+                    [v as u8, (v >> 8) as u8, (v >> 16) as u8, 255]
+                })
+                .collect();
+            png::encode(&png::Image {
+                width: side,
+                height: side,
+                rgba,
+            })
+            .unwrap()
+        };
+
+        let mut files = BTreeMap::new();
+        let meta_bytes = br#"{"pack":{"pack_format":88,"description":"watchdog"}}"#;
+        files.insert(
+            PhysPath::new("pack.mcmeta").unwrap(),
+            entry_of(meta_bytes.to_vec()),
+        );
+        // 6 giants (64×64 = 16 KiB RGBA), 6 large (32×32 = 4 KiB RGBA), 8 small (16×16 = 1 KiB RGBA).
+        for i in 0..6u32 {
+            let path = PhysPath::new(&format!("assets/fx/textures/giant_{i}.png")).unwrap();
+            files.insert(path, entry_of(make_png(64, i + 1)));
+        }
+        for i in 0..6u32 {
+            let path = PhysPath::new(&format!("assets/fx/textures/large_{i}.png")).unwrap();
+            files.insert(path, entry_of(make_png(32, i + 10)));
+        }
+        for i in 0..8u32 {
+            let path = PhysPath::new(&format!("assets/fx/textures/small_{i}.png")).unwrap();
+            files.insert(path, entry_of(make_png(16, i + 20)));
+        }
+        let pack = PackInput {
+            name: "watchdog".into(),
+            digest: digest(&files),
+            files,
+        };
+        let meta = packprune_pack::PackMeta::parse(meta_bytes).unwrap();
+        let layout = Layout::new(&pack, meta, &packprune_pack::VanillaIndex::default());
+        let thresholds = PngThresholds {
+            large_rgba_bytes: 2 * 1024,
+            giant_rgba_bytes: 8 * 1024,
+        };
+
+        let run_at = move |threads: usize, budget: u64, pack: PackInput, layout: Layout| {
+            let all = packprune_passes::optimisers();
+            let png_opt = all
+                .iter()
+                .find(|opt| opt.name() == "png")
+                .expect("png optimiser registered");
+            let enabled = [Optimiser {
+                optimiser: png_opt.as_ref(),
+                lossy: None,
+            }];
+            let profile = packprune_config::Profile::default();
+            let overrides = profile.overrides().unwrap();
+            let origins = Origins::new(pack.files.keys(), &packprune_oracle::Remap::default());
+            let zip_compress = CompressOptions {
+                effort: 1,
+                ..CompressOptions::default()
+            };
+            let cache = Cache::new(None);
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap()
+                .install(|| {
+                    run_with_budget(
+                        &pack,
+                        &layout,
+                        &enabled,
+                        &overrides,
+                        &origins,
+                        &zip_compress,
+                        &cache,
+                        Quirks::default(),
+                        thresholds,
+                        budget,
+                    )
+                    .unwrap()
+                })
+        };
+
+        let baseline = run_at(1, 1024, pack.clone(), layout.clone());
+        assert_eq!(baseline.pack.files.len(), 21);
+
+        // Repeat 5 iterations at 8 threads with multiple giants queued at once (budget = 32 KiB admits 2 giants
+        // simultaneously; iter 0 tests tiny budget = 1 KiB below one giant's weight to prove floor progress).
+        for iter in 0..5 {
+            let pack_8 = pack.clone();
+            let layout_8 = layout.clone();
+            let budget = if iter == 0 { 1024 } else { 32 * 1024 };
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let stage = run_at(8, budget, pack_8, layout_8);
+                let _ = tx.send(stage);
+            });
+            let stage_8 = rx
+                .recv_timeout(Duration::from_secs(30))
+                .unwrap_or_else(|_| panic!("8-thread byte-budget queue hung on iteration {iter}"));
+            assert_eq!(stage_8.pack.digest, baseline.pack.digest, "iter {iter}");
+            for (path, entry_8) in &stage_8.pack.files {
+                assert_eq!(
+                    entry_8.blob.as_ref(),
+                    baseline.pack.files[path].blob.as_ref(),
+                    "iter {iter} {path}"
+                );
+            }
+        }
+    }
 }
