@@ -222,6 +222,17 @@ impl Pass for TexelDownscale {
         }
         if !edits.replaced.is_empty() {
             edits.changes.push("loss: the texture before and after, sampled nearest (the sampler of atlases without mipmaps) at the texel centres of the size where the tightest face has exactly the ceiling; the mip levels of the blocks atlas are not measured".into());
+        } else if edits.changes.is_empty() {
+            if uses.out_of_scope > 0 {
+                edits.changes.push(format!(
+                    "no candidate texture in scope ({} outside scope)",
+                    uses.out_of_scope
+                ));
+            } else {
+                edits
+                    .changes
+                    .push("no texture drawn by a model face".into());
+            }
         }
         Ok(edits)
     }

@@ -26,6 +26,7 @@ pub(super) struct Uses {
     pub candidates: BTreeMap<PhysPath, Faces>,
     pub mipmapped: BTreeSet<PhysPath>,
     pub skipped: BTreeMap<PhysPath, String>,
+    pub out_of_scope: usize,
 }
 
 impl Uses {
@@ -163,9 +164,11 @@ impl Uses {
             candidates: BTreeMap::new(),
             mipmapped,
             skipped: BTreeMap::new(),
+            out_of_scope: 0,
         };
         for (physical, density) in faces {
             if !cx.scope.contains(&physical) {
+                result.out_of_scope += 1;
                 continue;
             }
             let logical = cx.layout.split(&physical).1.expect("texture logical path");

@@ -1058,6 +1058,10 @@ fn crop(
         edits
             .changes
             .push(format!("left whole: {}", reasons.join(", ")));
+    } else if cropped == 0 {
+        edits
+            .changes
+            .push("no texture sampled by a model face".into());
     }
     if !inexact.is_empty() {
         let shown: Vec<&str> = inexact.iter().take(5).map(String::as_str).collect();
