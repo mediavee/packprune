@@ -199,13 +199,15 @@ max_bytes = 1_073_741_824
 [budgets]
 zip_bytes = 12_000_000
 atlas_gpu_mib = 128
+atlas_ram_mib = 96
 font_mib = 64
 ```
 
 - **Cache:** content-addressed, so an unchanged file is not optimised again.
 - **Budgets:** `optimise` and `check` exit 1 when one is exceeded. Atlas and font budgets are client memory
-  estimates; `atlas_gpu_mib` is the atlases' GPU memory with the default texture filtering, not anisotropic (see
-  [Client memory](architecture.md#client-memory)).
+  estimates; `atlas_gpu_mib` is the atlases' GPU memory with the default texture filtering, not anisotropic, and
+  `atlas_ram_mib` the native RAM of their decoded sprites, which the client keeps until the next resource reload
+  (the `decoded` field, "Atlas RAM" in `report.md`; see [Client memory](architecture.md#client-memory)).
 - **Review:** `--expect-report report.json` refuses a run whose inputs or planned removals differ from a report
   you reviewed.
 

@@ -36,7 +36,7 @@ and `crates/packprune-sources/data/`; a client version with no rules gets the ne
 | Command | Does |
 |---|---|
 | `optimise <pack> -o <zip>` (alias `optimize`) | the run below; reports go to `<zip>.report/` |
-| `check <pack>` | lint: missing references, orphans, broken models, budgets |
+| `check <pack>` | lint: missing references, orphans, broken models, budgets, and the client findings of [Client memory](#client-memory) |
 | `report <pack> --out <dir>` | `report.json`, `report.md`, `graph.json` |
 | `diff <a> <b>` | the oracle as a tool: what changes for the player between two packs |
 | `self-test` | the graph over the client's own assets |
@@ -125,9 +125,19 @@ the jar's format. `run.json` holds it under `cost`, and `report.md` sums it. Eac
 | `decoded` | native RAM of the decoded sprite images and their mip levels, which the atlas keeps until the next resource reload |
 | `animation_gpu` | one GPU texture per distinct frame an animated sprite plays, over the atlas's mip levels |
 | `animated`, `interpolated` | sprites with more than one frame, and those with `interpolate`, which are redrawn into the atlas every tick |
+| `mip_limits` | sprites whose size lowers the atlas's mip level: `SpriteLoader` takes the lowest power of two dividing every sprite's width and height, so one 165 px sprite drops the blocks atlas from 4 levels to none, vanilla blocks included. Each has the `level` it allows and the level the atlas gets once no sprite is at that level (`without`) |
 
-Fonts are read from the pack's own font definitions and sounds from its own `sounds.json`. A vanilla font provider
-whose sheet the pack replaces, and a pack `.ogg` that replaces a vanilla sound, are not counted yet.
+Fonts stack as `FontManager` loads them: each font id of the pack and of the jar, the pack's providers before the
+jar's, and each sheet the pack's PNG else the jar's. A vanilla font whose sheet the pack replaces is counted at the
+pack's size. The asset index's `include/unifont.json` (Unifont, a `unihex` provider whose glyphs are drawn on
+demand) is not read: the model takes the jar's, which is empty. Sounds stack as `SoundManager` registers them: vanilla's events, from the asset
+index's `sounds.json` when its objects are beside it, then the pack's, where `replace` drops vanilla's sounds of an
+event. A pack `.ogg` counts when an event plays it, so one that replaces a vanilla sound counts with vanilla's
+`stream` flag. `sounds.unplayable` lists the pack sounds an event plays that have more than 2 channels:
+`OpenAlUtil.audioFormatToOpenAl` throws for them, so the client never plays them.
+
+`mip_limits` and `sounds.unplayable` are findings: `check` and `report` list them, and `report.md` under "Client
+findings". Like the other findings, they set exit code 1 only when the pack declares a view at the jar's format.
 
 ## Passes
 
