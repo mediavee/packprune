@@ -350,7 +350,7 @@ impl Pass for PruneUnnamedSprites {
         if dropped.is_empty() && kept.is_empty() && listed.is_empty() && kept_listed.is_empty() {
             edits
                 .changes
-                .push("no single or directory-listed atlas sprite in scope".into());
+                .push("no single atlas source or directory-listed sprite in scope".into());
             return Ok(edits);
         }
         for (why, count) in kept {

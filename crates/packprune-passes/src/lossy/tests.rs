@@ -101,15 +101,25 @@ pub(crate) struct Fixture {
 
 impl Fixture {
     pub fn new() -> Self {
+        Self::client("26.2", "88.0", &[])
+    }
+
+    /// The fixtures' client as `version` at `format`, with `extra` vanilla names.
+    pub fn client(version: &str, format: &str, extra: &[&str]) -> Self {
         let path = format!(
             "{}/../../tests/fixtures/vanilla",
             env!("CARGO_MANIFEST_DIR")
         );
         let client = PackInput::open(path.as_str().as_ref(), &Limits::default()).unwrap();
         let vanilla = VanillaIndex {
-            version: "26.2".into(),
-            pack_format: "88.0".into(),
-            names: client.files.keys().map(ToString::to_string).collect(),
+            version: version.into(),
+            pack_format: format.into(),
+            names: client
+                .files
+                .keys()
+                .map(ToString::to_string)
+                .chain(extra.iter().map(|name| (*name).to_owned()))
+                .collect(),
             atlases: client
                 .files
                 .iter()
@@ -723,6 +733,7 @@ fn prune_keeps_directory_sprites_a_usage_a_model_a_font_or_the_client_names() {
             reason: None,
             declares: None,
             quiet: false,
+            weak: false,
         }],
     }];
     assert!(has(
@@ -875,6 +886,94 @@ fn prune_measures_an_atlas_over_the_limit_and_skips_a_zero_divisor() {
         .find(|record| record.metric == "gpu_bytes_saved")
         .map(|record| record.value);
     assert!(gpu.is_some_and(|bytes| bytes > 0.0), "{report:#?}");
+}
+
+/// A 26.3 client reads files by paths 26.2 did not: palettes under `textures/palettes/`, a texture metadata's
+/// `base_palette`, equipment `trim_overrides` and the textures of a post effect it enables by id. A directory source
+/// listing every texture must not take them for unnamed sprites; a texture nothing reads still goes.
+#[test]
+fn prune_keeps_what_a_26_3_client_reads_by_other_paths() {
+    let trim = "assets/minecraft/textures/trims/entity/humanoid/bolt.png";
+    let fixture = Fixture::client("26.3", "97.1", &[trim]);
+    let mut files = files();
+    text(
+        &mut files,
+        "pack.mcmeta",
+        r#"{"pack":{"min_format":97,"max_format":97,"description":"t"}}"#,
+    );
+    text(
+        &mut files,
+        "assets/minecraft/atlases/blocks.json",
+        r#"{"sources":[{"type":"directory","source":"","prefix":""},{"type":"paletted_permutations","textures":["fx:trim/base"],"palette_key":"fx:trim/key","permutations":{"red":"fx:trim/red"}}]}"#,
+    );
+    text(
+        &mut files,
+        "assets/fx/items/trimmed.json",
+        r#"{"model":{"type":"minecraft:model","model":"fx:item/trimmed"}}"#,
+    );
+    text(
+        &mut files,
+        "assets/fx/models/item/trimmed.json",
+        r#"{"parent":"builtin/generated","textures":{"layer0":"fx:trim/base_red"}}"#,
+    );
+    text(
+        &mut files,
+        &format!("{trim}.mcmeta"),
+        r#"{"palette":{"base_palette":"fx:my_base"}}"#,
+    );
+    text(
+        &mut files,
+        "assets/fx/equipment/knight.json",
+        r#"{"layers":{"humanoid":[{"texture":"fx:knight"}]},"trim_overrides":[{"when":{"pattern":"minecraft:coast"},"texture":"fx:knight_coast","palette":"fx:trim/gold"}]}"#,
+    );
+    text(
+        &mut files,
+        "assets/fx/post_effect/glitch.json",
+        r#"{"passes":[{"vertex_shader":"fx:post/glitch","fragment_shader":"fx:post/glitch","inputs":[{"sampler_name":"Noise","location":"fx:noise"}],"output":"minecraft:main"}]}"#,
+    );
+    text(
+        &mut files,
+        "assets/fx/shaders/post/glitch.vsh",
+        "void main() {}\n",
+    );
+    text(
+        &mut files,
+        "assets/fx/shaders/post/glitch.fsh",
+        "void main() {}\n",
+    );
+    let read = [
+        "assets/fx/textures/trim/base.png",
+        "assets/fx/textures/palettes/trim/key.png",
+        "assets/fx/textures/palettes/trim/red.png",
+        trim,
+        "assets/fx/textures/palettes/my_base.png",
+        "assets/fx/textures/entity/equipment/humanoid/knight.png",
+        "assets/fx/textures/trims/entity/humanoid/knight_coast.png",
+        "assets/fx/textures/palettes/trim/gold.png",
+        "assets/fx/textures/effect/noise.png",
+    ];
+    let unnamed = "assets/fx/textures/junk/unnamed.png";
+    for texture in read.iter().chain([&unnamed]) {
+        files.insert((*texture).into(), files_png(16));
+    }
+    let proof = prune_listed(&fixture, &files, &[], true);
+    for texture in read {
+        assert!(
+            has(&proof, texture),
+            "{texture}: {:#?}",
+            proof.reports[0].changes
+        );
+    }
+    assert!(!has(&proof, unnamed), "{:#?}", proof.reports[0].changes);
+}
+
+fn files_png(side: u32) -> Vec<u8> {
+    rgba_png(&Image {
+        width: side,
+        height: side,
+        rgba: [9, 9, 9, 255].repeat((side * side) as usize),
+    })
+    .unwrap()
 }
 
 fn png_context(path: &str, quirks: Quirks) -> FileCx {
