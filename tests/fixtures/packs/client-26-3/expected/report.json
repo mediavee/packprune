@@ -7,7 +7,7 @@
   "inputs": {
     "pack": {
       "name": "pack",
-      "sha256": "2eec1afb45d5378f5eba6a9ea06a1193bd42d9590554fe100bb7dc1d61518bee"
+      "sha256": "68014ad7936b32eda4c8b5134312efb4dcc61c9ee3cb49b0512c54ced77f3788"
     },
     "clientJar": {
       "name": "client.jar",
@@ -35,9 +35,9 @@
     }
   ],
   "summary": {
-    "files": 21,
-    "bytes": 1640,
-    "reached": 19,
+    "files": 22,
+    "bytes": 1759,
+    "reached": 20,
     "orphans": 2,
     "orphanBytes": 148,
     "atlasLoadedOrphans": 0,
@@ -80,9 +80,9 @@
     },
     {
       "kind": "texture",
-      "files": 12,
-      "bytes": 887,
-      "reached": 10,
+      "files": 13,
+      "bytes": 961,
+      "reached": 11,
       "unreached": 2,
       "unreachedBytes": 148
     },
@@ -105,7 +105,7 @@
     {
       "kind": "equipment",
       "files": 1,
-      "bytes": 172,
+      "bytes": 217,
       "reached": 1,
       "unreached": 0,
       "unreachedBytes": 0

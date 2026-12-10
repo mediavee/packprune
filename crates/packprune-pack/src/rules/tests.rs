@@ -72,6 +72,7 @@ fn rules_of_26_3_are_their_own() {
             palettes: older.palettes.clone(),
             shader_import: older.shader_import,
             trim_override_textures: None,
+            untrimmed_layers: Vec::new(),
             element_shade: older.element_shade.clone(),
             texture_meta_palettes: false,
             post_effects_by_id: false,
@@ -101,6 +102,7 @@ fn rules_of_26_3_are_their_own() {
         ("shade", "shade_direction_override")
     );
     assert!(rules.texture_meta_palettes && rules.post_effects_by_id);
+    assert_eq!(rules.untrimmed_layers, ["humanoid_baby"]);
     assert_eq!(ClientRules::every_version(), [older.clone(), rules.clone()]);
     let loaded =
         |rules: &ClientRules, path: &str| rules.code_loaded.iter().any(|glob| glob.matches(path));

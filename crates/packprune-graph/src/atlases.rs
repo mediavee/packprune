@@ -396,12 +396,15 @@ impl VanillaAtlases {
 #[derive(Debug, Default)]
 pub struct ViewAtlases {
     sprites: BTreeMap<Box<str>, HashMap<ResourceId, Sprite>>,
+    /// The pack's atlas files the jar has no atlas for, run in an unverified view: another version may load them.
+    others: BTreeSet<PhysPath>,
 }
 
 impl ViewAtlases {
     /// `pack_atlas` decodes the pack's atlas file at a physical path of `view`. A `filter` pattern that does not
     /// compile fails the build, as it fails the client. A verified view reads palettes as the jar's client; an
-    /// unverified one, whose client may be of any version, as every version does.
+    /// unverified one, whose client may be of any version, as every version does, and it also runs the pack's
+    /// `minecraft:` atlas files the jar has no atlas for.
     pub fn build<'a>(
         cx: &RunCx,
         vanilla: &VanillaAtlases,
@@ -454,7 +457,42 @@ impl ViewAtlases {
             }
             atlases.sprites.insert(atlas.clone(), sprites);
         }
+        if !view.verified {
+            for (logical, physical) in &view.files {
+                let Some(path) = logical
+                    .as_str()
+                    .strip_prefix("assets/minecraft/atlases/")
+                    .and_then(|path| path.strip_suffix(".json"))
+                else {
+                    continue;
+                };
+                let atlas: Box<str> = format!("minecraft:{path}").into();
+                if atlases.sprites.contains_key(&atlas) {
+                    continue;
+                }
+                let Some(file) = pack_atlas(physical) else {
+                    continue;
+                };
+                file.check()?;
+                let mut sprites = HashMap::new();
+                run(
+                    file,
+                    Some(physical),
+                    &mut sprites,
+                    [&vanilla.textures, &textures],
+                    &palettes,
+                    &cx.interner,
+                );
+                atlases.sprites.insert(atlas, sprites);
+                atlases.others.insert(physical.clone());
+            }
+        }
         Ok(atlases)
+    }
+
+    /// True for a pack atlas file the jar has no atlas for: what it names is looked up, missing in no view.
+    pub(crate) fn is_other(&self, physical: &PhysPath) -> bool {
+        self.others.contains(physical)
     }
 
     /// The atlas ids the client loads.

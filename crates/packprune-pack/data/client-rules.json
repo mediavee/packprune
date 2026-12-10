@@ -32,6 +32,7 @@
     "shader_includes": {"folder": "shaders/include", "suffix": ""},
     "equipment_textures": {"folder": "textures/entity/equipment", "suffix": ".png"},
     "trim_override_textures": {"folder": "textures/trims/entity", "suffix": ".png"},
+    "untrimmed_layers": ["humanoid_baby"],
     "palettes": {"folder": "textures/palettes", "suffix": ".png"},
     "shader_import": "include",
     "element_shade": "shade_direction_override",

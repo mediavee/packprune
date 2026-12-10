@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 use packprune_graph::ReferenceIndex;
-use packprune_pack::meta::Format;
+use packprune_pack::meta::{Format, parse_format};
 use packprune_pack::{
     Blob, Layout, LogicalPath, PackInput, PhysPath, ResourceId, RunCx, VanillaIndex, ViewId,
 };
@@ -198,7 +198,7 @@ pub fn compare(
     named: &dyn Fn(&LogicalPath) -> bool,
     memo: Option<&Memo>,
 ) -> Comparison {
-    let formats = formats(before.layout, after.layout);
+    let formats = formats(before.layout, after.layout, vanilla);
     let ctx = Ctx::new(
         cx,
         vanilla,
@@ -321,8 +321,8 @@ pub fn compare(
 
 /// The name of each view a comparison of these two packs reports, by [`ViewId`]: its format and the overlays each
 /// side applies there (`88.0 (base)`, `57.0 (layer -> base)`).
-pub fn view_labels(before: &Layout, after: &Layout) -> Vec<String> {
-    formats(before, after)
+pub fn view_labels(before: &Layout, after: &Layout, vanilla: &VanillaIndex) -> Vec<String> {
+    formats(before, after, vanilla)
         .into_iter()
         .map(|format| {
             resolver::label(
@@ -335,24 +335,33 @@ pub fn view_labels(before: &Layout, after: &Layout) -> Vec<String> {
 }
 
 /// One format per interval where neither pack's overlays change, among those either pack declares: the bounds of
-/// both packs' ranges cut the intervals, so moving a bound in one is seen on both sides of it.
-fn formats(before: &Layout, after: &Layout) -> Vec<Format> {
+/// both packs' ranges cut the intervals, so moving a bound in one is seen on both sides of it. As in
+/// `PackMeta::views`, the jar's format is its own view: the other formats of an interval may be other clients.
+fn formats(before: &Layout, after: &Layout, vanilla: &VanillaIndex) -> Vec<Format> {
+    let jar = parse_format(&vanilla.pack_format);
     let mut bounds = before.meta.bounds();
     bounds.extend(after.meta.bounds());
+    if let Some(jar) = jar {
+        bounds.insert(jar);
+    }
+    let active = |layout: &Layout, format: Format| -> Vec<String> {
+        layout
+            .meta
+            .active(format)
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    };
     let mut seen = HashSet::new();
     bounds
         .into_iter()
         .filter(|&format| before.meta.declares(format) || after.meta.declares(format))
         .filter(|&format| {
-            let active = |layout: &Layout| -> Vec<String> {
-                layout
-                    .meta
-                    .active(format)
-                    .into_iter()
-                    .map(str::to_owned)
-                    .collect()
-            };
-            seen.insert((active(before), active(after)))
+            let sets = (active(before, format), active(after, format));
+            let at_jar = jar.is_some_and(|jar| {
+                format.0 == jar.0 && sets == (active(before, jar), active(after, jar))
+            });
+            seen.insert((sets, at_jar))
         })
         .collect()
 }

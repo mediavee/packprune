@@ -62,7 +62,7 @@ step reads it, and a failed step writes nothing.
    the jar's version in `client-rules.json`. An unverified view keeps every `minecraft:` file and every shader
    rather than guess, except a `minecraft:` file whose name is a UUID (an obfuscated name), which no client
    version ships, and reads what any version there reads (both palette folders, `#moj_import` and `#include`,
-   trim overrides, base palettes).
+   trim overrides, base palettes, the pack's `minecraft:` atlases the jar lacks).
 3. **Reference graph.** Every file is tokenized into its reference-bearing tokens (`tokenize`, a pure
    function of the bytes and the kind, memoised across runs on the content digest). Each token is then
    attached to what it names in each view: namespace, folder, shader import context. Reachability runs per
@@ -106,11 +106,13 @@ step reads it, and a failed step writes nothing.
 ## Oracle
 
 `packprune-oracle` decides whether two packs are the same for the player. In every view that either pack
-declares, it enumerates keys and resolves each one, pack over vanilla, to a descriptor. `item`, `blockstate`
+declares (the formats where either pack's overlays change, and the jar's own, as `PackMeta::views` splits them),
+it enumerates keys and resolves each one, pack over vanilla, to a descriptor. `item`, `blockstate`
 and `equipment` keys resolve to baked models: parent chain, elements, display, texture slots, per-face texels
 by animation frame, tint and cull. The other keys are `model` (a model a source names), `font` and `glyph`,
 `sound` (files as decoded audio), `sprite` (pixels), `file` (a file read by path, compared by what its reader
-keeps: pixels, samples, lang entries, GLSL tokens, JSON tokens or bytes), `pack icon` and `pack description`.
+keeps: pixels, samples, lang entries, GLSL tokens, JSON tokens or bytes; a post effect with the pixels its passes
+sample), `pack icon` and `pack description`.
 Each view resolves as its client reads it: the jar's version in a verified view, every version of
 `client-rules.json` in an unverified one (palette folders, trim overrides, base palettes, element shading).
 

@@ -225,9 +225,11 @@ impl<'a, 'r> Walker<'a, 'r> {
                     }
                 }
                 let atlases = self.atlases;
+                let other = atlases.is_other(physical);
                 for input in atlases.named(physical) {
-                    // Another version's place of a palette: a lookup, missing only where the jar's client reads it.
-                    if matches!(input.reason, OTHER_PALETTE_KEY | OTHER_PALETTE) {
+                    // Another version's place of a palette or atlas: a lookup, missing only where the jar's client
+                    // reads it.
+                    if other || matches!(input.reason, OTHER_PALETTE_KEY | OTHER_PALETTE) {
                         self.link(physical, &input.logical, input.reason);
                     } else {
                         self.reference(physical, &input.logical, input.reason);

@@ -41,6 +41,8 @@ pub struct ClientRules {
     /// The texture of an equipment asset's `trim_overrides` entry, under each layer like `equipment_textures`; `None`
     /// for a client that does not read `trim_overrides`.
     pub trim_override_textures: Option<FileRule>,
+    /// The equipment layers the client draws no trim on (26.3 `EquipmentLayerRenderer` skips `humanoid_baby`).
+    pub untrimmed_layers: Vec<String>,
     /// The file a palette id names: in `paletted_permutations` atlas sources and `trim_overrides`.
     pub palettes: FileRule,
     pub shader_import: ShaderImport,
@@ -181,6 +183,7 @@ impl ClientRules {
             shader_includes: file(&rules["shader_includes"]),
             equipment_textures: file(&rules["equipment_textures"]),
             trim_override_textures: rules.get("trim_override_textures").map(file),
+            untrimmed_layers: strings(&rules["untrimmed_layers"]),
             palettes: file(&rules["palettes"]),
             shader_import: match rules["shader_import"].as_str() {
                 Some("include") => ShaderImport::Include,

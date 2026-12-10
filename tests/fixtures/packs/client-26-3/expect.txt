@@ -8,3 +8,4 @@ reached assets/fx/textures/palettes/trim/gold.png
 root post_effect_by_id assets/fx/post_effect/glow.json
 orphan assets/fx/textures/trims/entity/humanoid_leggings/knight_coast.png
 orphan assets/fx/textures/unused.png
+reached assets/fx/textures/entity/equipment/humanoid_baby/knight.png

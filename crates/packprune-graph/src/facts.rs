@@ -176,10 +176,9 @@ impl<'a> Attach<'a> {
             }
             FileKind::Equipment => self.equipment(&json, &mut acts),
             FileKind::TextureMeta => {
-                if let Some((rules, unverified_only)) =
-                    self.reading(|rules| rules.texture_meta_palettes)
-                {
-                    let palettes = &rules.palettes;
+                let readings =
+                    self.reading(|rules| rules.texture_meta_palettes.then_some(&rules.palettes));
+                for (palettes, unverified_only) in readings {
                     for token in &json {
                         let act = self.file_ref(
                             token,
@@ -312,7 +311,7 @@ impl<'a> Attach<'a> {
     }
 
     /// Each layer's textures, then each `trim_overrides` entry's: its texture under every layer the asset draws (the
-    /// client draws a trim over each), and its palette.
+    /// client draws a trim over each, but its `untrimmed_layers`), and its palette.
     fn equipment(&self, tokens: &[&RawRef], acts: &mut Vec<Act>) {
         let rule = &self.rules.equipment_textures;
         let mut layers: Vec<String> = Vec::new();
@@ -332,50 +331,54 @@ impl<'a> Attach<'a> {
                 _ => {}
             }
         }
-        let Some((rules, unverified_only)) =
-            self.reading(|rules| rules.trim_override_textures.is_some())
-        else {
-            return;
-        };
-        let (Some(textures), palettes) = (&rules.trim_override_textures, &rules.palettes) else {
-            return;
-        };
-        let gate = |act| gated(act, unverified_only);
-        for token in overrides {
-            if token.pointer.0.ends_with("/palette") {
-                let act = self.file_ref(
-                    token,
-                    &palettes.folder,
-                    &palettes.suffix,
-                    "equipment.trim_override.palette",
-                );
-                acts.push(gate(act));
-                continue;
-            }
-            for layer in &layers {
-                let folder = format!("{}/{layer}", textures.folder);
-                let act = self.file_ref(
-                    token,
-                    &folder,
-                    &textures.suffix,
-                    "equipment.trim_override.texture",
-                );
-                acts.push(gate(act));
+        let readings = self.reading(|rules| {
+            Some((
+                rules.trim_override_textures.as_ref()?,
+                &rules.palettes,
+                &rules.untrimmed_layers,
+            ))
+        });
+        for ((textures, palettes, untrimmed), unverified_only) in readings {
+            for token in &overrides {
+                if token.pointer.0.ends_with("/palette") {
+                    let act = self.file_ref(
+                        token,
+                        &palettes.folder,
+                        &palettes.suffix,
+                        "equipment.trim_override.palette",
+                    );
+                    acts.push(gated(act, unverified_only));
+                    continue;
+                }
+                for layer in layers.iter().filter(|layer| !untrimmed.contains(layer)) {
+                    let folder = format!("{}/{layer}", textures.folder);
+                    let act = self.file_ref(
+                        token,
+                        &folder,
+                        &textures.suffix,
+                        "equipment.trim_override.texture",
+                    );
+                    acts.push(gated(act, unverified_only));
+                }
             }
         }
     }
 
-    /// The rules of the jar's client when it reads what `reads` tests; else of the newest client that does, then only
-    /// for unverified views (`true`), whose client may be any version.
-    fn reading(&self, reads: impl Fn(&ClientRules) -> bool) -> Option<(&'a ClientRules, bool)> {
-        if reads(self.rules) {
-            return Some((self.rules, false));
+    /// What `read` finds in the jar client's rules, for every view; then each other version's that differs, for
+    /// unverified views only (`true`), whose client may be any version.
+    fn reading<T: PartialEq>(&self, read: impl Fn(&'a ClientRules) -> Option<T>) -> Vec<(T, bool)> {
+        let mut found: Vec<(T, bool)> = read(self.rules)
+            .map(|own| (own, false))
+            .into_iter()
+            .collect();
+        for rules in ClientRules::every_version() {
+            if let Some(other) = read(rules)
+                && !found.iter().any(|(seen, _)| *seen == other)
+            {
+                found.push((other, true));
+            }
         }
-        ClientRules::every_version()
-            .iter()
-            .rev()
-            .find(|rules| reads(rules))
-            .map(|rules| (rules, true))
+        found
     }
 
     fn font(&self, tokens: &[&RawRef], acts: &mut Vec<Act>) {

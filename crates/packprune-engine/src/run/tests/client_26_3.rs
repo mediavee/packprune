@@ -285,7 +285,14 @@ fn a_26_3_post_effect_is_kept_and_the_oracle_sees_it() {
     ) -> Result<(Analysed, BTreeSet<PhysPath>), packprune_pass::RunError> {
         prune_then_drop(cx, state, POST_EFFECT)
     }
+    fn drop_texture(
+        cx: &Context<'_>,
+        state: Analysed,
+    ) -> Result<(Analysed, BTreeSet<PhysPath>), packprune_pass::RunError> {
+        prune_then_drop(cx, state, POST_TEXTURE)
+    }
     refused_without(&fixture, &input, drop);
+    refused_without(&fixture, &input, drop_texture);
 }
 
 #[test]
@@ -396,6 +403,130 @@ fn the_oracle_shades_faces_as_each_client() {
         assert!(differing_keys(&fixture, &a, &b) > 0, "{meta}: {read:?}");
         let (a, b) = pair("ignored", ignored);
         assert_eq!(differing_keys(&fixture, &a, &b), 0, "{meta}: {ignored:?}");
+    }
+}
+
+const PALETTES: [&str; 5] = [
+    "assets/fx/textures/trim/base.png",
+    PALETTE_KEY,
+    PALETTE,
+    OLD_PALETTE_KEY,
+    OLD_PALETTE,
+];
+
+// A pack for 26.2 and 26.3 has a view per client even where no overlay bounds them: given either jar, the oracle
+// compares what the other client reads too.
+
+#[test]
+fn given_the_26_2_jar_the_oracle_sees_a_26_3_palette() {
+    fn drop(
+        cx: &Context<'_>,
+        state: Analysed,
+    ) -> Result<(Analysed, BTreeSet<PhysPath>), packprune_pass::RunError> {
+        prune_then_drop(cx, state, PALETTE)
+    }
+    let fixture = Fixture::new();
+    let input = pack(&fixture, META_BOTH, &paletted(), &PALETTES);
+    refused_without(&fixture, &input, drop);
+}
+
+#[test]
+fn given_the_26_2_jar_the_oracle_sees_a_trim_override() {
+    fn drop_texture(
+        cx: &Context<'_>,
+        state: Analysed,
+    ) -> Result<(Analysed, BTreeSet<PhysPath>), packprune_pass::RunError> {
+        prune_then_drop(cx, state, TRIM_LEGGINGS)
+    }
+    fn drop_palette(
+        cx: &Context<'_>,
+        state: Analysed,
+    ) -> Result<(Analysed, BTreeSet<PhysPath>), packprune_pass::RunError> {
+        prune_then_drop(cx, state, TRIM_PALETTE)
+    }
+    for drop in [drop_texture as Reprune, drop_palette] {
+        let fixture = Fixture::new();
+        let input = pack(&fixture, META_BOTH, &trimmed(), &TRIM_TEXTURES);
+        refused_without(&fixture, &input, drop);
+    }
+}
+
+#[test]
+fn given_the_26_2_jar_the_oracle_sees_a_base_palette() {
+    fn drop(
+        cx: &Context<'_>,
+        state: Analysed,
+    ) -> Result<(Analysed, BTreeSet<PhysPath>), packprune_pass::RunError> {
+        prune_then_drop(cx, state, BASE_PALETTE)
+    }
+    let fixture = Fixture::with_client(&[(TRIM_PATTERN, "")]);
+    let input = pack(
+        &fixture,
+        META_BOTH,
+        &base_palette(),
+        &[TRIM_PATTERN, BASE_PALETTE],
+    );
+    refused_without(&fixture, &input, drop);
+}
+
+#[test]
+fn given_the_26_2_jar_the_oracle_sees_a_shade_direction_override() {
+    let fixture = Fixture::new();
+    let a = shaded(
+        &fixture,
+        "a",
+        META_BOTH,
+        r#", "shade_direction_override": "up""#,
+    );
+    let b = shaded(
+        &fixture,
+        "b",
+        META_BOTH,
+        r#", "shade_direction_override": "down""#,
+    );
+    assert!(differing_keys(&fixture, &a, &b) > 0);
+}
+
+#[test]
+fn given_the_26_3_jar_the_oracle_sees_what_26_2_reads() {
+    fn drop(
+        cx: &Context<'_>,
+        state: Analysed,
+    ) -> Result<(Analysed, BTreeSet<PhysPath>), packprune_pass::RunError> {
+        prune_then_drop(cx, state, OLD_PALETTE)
+    }
+    let fixture = client_26_3();
+    let input = pack(&fixture, META_BOTH, &paletted(), &PALETTES);
+    refused_without(&fixture, &input, drop);
+    let a = shaded(&fixture, "a", META_BOTH, "");
+    let b = shaded(&fixture, "b", META_BOTH, r#", "shade": false"#);
+    assert!(differing_keys(&fixture, &a, &b) > 0);
+}
+
+/// A pack's `armor_trims` atlas, which a 26.2 client runs and the 26.3 jar does not have, with its palette where 26.2
+/// reads it.
+fn trim_atlas() -> Vec<(&'static str, &'static str)> {
+    vec![(
+        "assets/minecraft/atlases/armor_trims.json",
+        r#"{"sources": [{"type": "minecraft:paletted_permutations", "textures": ["fx:trim/base"], "palette_key": "fx:trim/key", "permutations": {"red": "fx:trim/red"}}]}"#,
+    )]
+}
+
+/// Given the 26.3 jar, the 26.2 view of a pack still runs the atlases only 26.2 has.
+#[test]
+fn an_atlas_the_jar_lacks_runs_in_a_view_of_another_client() {
+    let fixture = client_26_3();
+    let textures = [
+        "assets/fx/textures/trim/base.png",
+        OLD_PALETTE_KEY,
+        OLD_PALETTE,
+    ];
+    let input = pack(&fixture, META_BOTH, &trim_atlas(), &textures);
+
+    let written = written_by(&fixture, &input);
+
+    for texture in textures {
+        assert!(written.contains_key(texture), "{texture}");
     }
 }
 
