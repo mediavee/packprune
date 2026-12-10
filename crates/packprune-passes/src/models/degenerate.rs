@@ -39,8 +39,11 @@ impl Pass for DegenerateFaces {
                     let Some(to) = point(element.path("to")) else {
                         continue;
                     };
-                    let drawn = element.path("faces");
                     let (x, y, z) = (from[0] != to[0], from[1] != to[1], from[2] != to[2]);
+                    if x && y && z {
+                        continue;
+                    }
+                    let drawn = element.path("faces");
                     let present: Vec<_> = ["down", "up", "north", "south", "west", "east"]
                         .into_iter()
                         .filter(|direction| drawn.path(direction).is_object())

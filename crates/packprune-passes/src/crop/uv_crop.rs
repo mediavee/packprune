@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use packprune_codec::png::{self, Image};
 use packprune_graph::Names;
-use packprune_pack::json::{self, Node, TokenKind};
+use packprune_pack::json::{self, Node, Value};
 use packprune_pack::{FileKind, Interner, LogicalPath, PhysPath, ResourceId, View};
 use packprune_pass::{Edits, Loss, Pass, PassCx, PassError, Stage};
 use rayon::iter::{IntoParallelIterator, IntoParallelRefIterator, ParallelIterator};
@@ -71,10 +71,8 @@ impl Pass for UvCrop {
     }
 
     fn run(&self, cx: &PassCx<'_>) -> Result<Edits, PassError> {
-        let views = Views::new(cx, self.name())?;
-        let mut run = Run::new(cx, &views, self.particles);
-        run.collect();
-        run.crop(self.name(), false)
+        let collected = collect_shared(cx, self.name(), self.particles)?;
+        crop(cx, &collected, self.particles, self.name(), false)
     }
 }
 
@@ -111,11 +109,33 @@ impl Pass for UvRepack {
     }
 
     fn run(&self, cx: &PassCx<'_>) -> Result<Edits, PassError> {
-        let views = Views::new(cx, self.name())?;
-        let mut run = Run::new(cx, &views, self.particles);
-        run.collect();
-        run.crop(self.name(), true)
+        let collected = collect_shared(cx, self.name(), self.particles)?;
+        crop(cx, &collected, self.particles, self.name(), true)
     }
+}
+
+/// Texture/face usage collected across every view, shared between `uv-crop` and `uv-repack` via [`PassCx::memo`]
+/// when the pack digest has not changed between them.
+struct Collected {
+    textures: Vec<Texture>,
+    faces: Vec<FaceSlot>,
+}
+
+fn collect_shared(
+    cx: &PassCx<'_>,
+    pass: &'static str,
+    particles: bool,
+) -> Result<Arc<Collected>, PassError> {
+    cx.memo
+        .get_or_try_insert(cx.pack.digest, u64::from(particles), || {
+            let views = Views::new(cx, pass)?;
+            let mut run = Run::new(cx, &views, particles);
+            run.collect();
+            Ok(Collected {
+                textures: run.textures,
+                faces: run.faces,
+            })
+        })
 }
 
 /// One face of one element of a model file, wherever the model is used.
@@ -193,10 +213,6 @@ struct Run<'a> {
     face_ids: BTreeMap<Face, FaceId>,
     /// In the view being collected, by sprite id.
     named: BTreeMap<ResourceId, Rc<Named>>,
-    /// By model file.
-    numbers: BTreeMap<PhysPath, UvNumbers>,
-    /// Parsed JSON by physical path, `None` when it does not parse; shared by the parent chains that name it.
-    json: BTreeMap<PhysPath, Option<Arc<Node>>>,
     /// Each model file as a link of a parent chain, `None` when it is no JSON object.
     links: BTreeMap<PhysPath, Option<Arc<Link>>>,
     /// What each parent chain gives, by its links' numbers and whether it leaves the pack: the same in every view.
@@ -276,8 +292,6 @@ impl<'a> Run<'a> {
             faces: Vec::new(),
             face_ids: BTreeMap::new(),
             named: BTreeMap::new(),
-            numbers: BTreeMap::new(),
-            json: BTreeMap::new(),
             links: BTreeMap::new(),
             shapes: BTreeMap::new(),
             whole_sprites: BTreeSet::new(),
@@ -306,37 +320,26 @@ impl<'a> Run<'a> {
         }
     }
 
-    fn json(&mut self, physical: &PhysPath) -> Option<&Arc<Node>> {
-        let files = &self.cx.pack.files;
-        self.json
-            .entry(physical.clone())
-            .or_insert_with(|| {
-                files
-                    .get(physical)
-                    .and_then(|entry| json::parse(&entry.blob).ok())
-                    .map(Arc::new)
-            })
-            .as_ref()
+    fn json(&self, physical: &PhysPath) -> Option<Arc<Node>> {
+        self.cx
+            .pack
+            .files
+            .get(physical)
+            .and_then(|entry| self.cx.memo.json(entry))
     }
 
     fn collect(&mut self) {
-        // Each model file's JSON is read once, in parallel: the views below only look it up.
-        // UV number token maps are computed lazily below only for models whose textures survive the `whole` checks.
+        // Warm the run-scoped JSON memo in parallel for any model not yet parsed by earlier passes.
         let cx = self.cx;
-        let read: Vec<(PhysPath, Option<Arc<Node>>)> = cx
-            .layout
+        cx.layout
             .kinds
             .par_iter()
             .filter(|(_, kind)| **kind == FileKind::Model)
-            .filter_map(|(path, _)| {
-                let blob = &cx.pack.files.get(path)?.blob;
-                let json = json::parse(blob).ok().map(Arc::new);
-                Some((path.clone(), json))
-            })
-            .collect();
-        for (path, json) in read {
-            self.json.insert(path, json);
-        }
+            .for_each(|(path, _)| {
+                if let Some(entry) = cx.pack.files.get(path) {
+                    let _ = cx.memo.json(entry);
+                }
+            });
         for reference in self.cx.index.all().values().flatten() {
             match &reference.names {
                 Names::File { logical, .. } if &*reference.reason.0 != "atlas.single" => {
@@ -399,39 +402,17 @@ impl<'a> Run<'a> {
                 texture.whole("its .mcmeta serves another texture file too");
             }
         }
-        // Parse UV number tokens in parallel only for models referenced by textures that are not already marked whole.
-        let needed_models: BTreeSet<PhysPath> = self
-            .textures
-            .iter()
-            .filter(|t| t.whole.is_none())
-            .flat_map(|t| t.faces.iter())
-            .map(|&face| self.faces[face as usize].face.model.clone())
-            .collect();
-        if !needed_models.is_empty() {
-            let cx = self.cx;
-            let parsed_numbers: Vec<(PhysPath, UvNumbers)> = needed_models
-                .into_iter()
-                .collect::<Vec<_>>()
-                .into_par_iter()
-                .map(|model| {
-                    let nums = uv_numbers(&cx.pack.files[&model].blob);
-                    (model, nums)
-                })
-                .collect();
-            for (model, nums) in parsed_numbers {
-                self.numbers.insert(model, nums);
+        // Read UV number texts directly from parsed Node spans for textures that survived the `whole` checks.
+        for tex_idx in 0..self.textures.len() {
+            if self.textures[tex_idx].whole.is_some() {
+                continue;
             }
-            for tex_idx in 0..self.textures.len() {
-                if self.textures[tex_idx].whole.is_some() {
-                    continue;
-                }
-                let faces = self.textures[tex_idx].faces.clone();
-                for face in faces {
-                    if !self.has_uvs(face) {
-                        self.textures[tex_idx]
-                            .whole("a face whose four UVs are not written as numbers");
-                        break;
-                    }
+            let faces = self.textures[tex_idx].faces.clone();
+            for face in faces {
+                if !self.has_uvs(face) {
+                    self.textures[tex_idx]
+                        .whole("a face whose four UVs are not written as numbers");
+                    break;
                 }
             }
         }
@@ -636,10 +617,10 @@ impl<'a> Run<'a> {
         let int = |at: usize| i32::from_be_bytes(png[at..at + 4].try_into().expect("four bytes"));
         let (width, height) = (int(16), int(20));
         let meta = texture.metas.iter().find(|meta| !meta.is_empty()).cloned();
-        let animation = meta
+        let meta_node = meta
             .and_then(|meta| PhysPath::new(&meta).ok())
-            .and_then(|meta| self.json(&meta))
-            .map(|meta| meta.path("animation"));
+            .and_then(|meta| self.json(&meta));
+        let animation = meta_node.as_ref().map(|meta| meta.path("animation"));
         let Some(animation) = animation.filter(|node| node.is_object()) else {
             return Some((width, height));
         };
@@ -670,7 +651,7 @@ impl<'a> Run<'a> {
         let interner = &cx.run.interner;
         for physical in states {
             if let Some(json) = self.json(&physical) {
-                locked_models(json, interner, &mut locked);
+                locked_models(&json, interner, &mut locked);
             }
         }
         locked
@@ -792,7 +773,6 @@ impl<'a> Run<'a> {
         let link = self
             .json(physical)
             .filter(|json| json.is_object())
-            .cloned()
             .map(|json| {
                 let parent = match json
                     .path("parent")
@@ -845,9 +825,24 @@ impl<'a> Run<'a> {
         let mut faces = Vec::new();
         if let Some(defining) = defining.filter(|_| !outside) {
             for (index, element) in nodes[defining].path("elements").items().iter().enumerate() {
+                let Some(faces_node) = element.get("faces") else {
+                    continue;
+                };
+                if !faces_node.is_object() {
+                    continue;
+                }
+                let spans = element_spans(element);
                 for direction in DIRECTIONS {
-                    let face = element.path("faces").path(direction);
-                    if !face.is_object() || !drawn(element, direction) {
+                    let face = faces_node.path(direction);
+                    if !face.is_object() {
+                        continue;
+                    }
+                    let is_drawn = match direction {
+                        "west" | "east" => spans[1] && spans[2],
+                        "down" | "up" => spans[0] && spans[2],
+                        _ => spans[0] && spans[1],
+                    };
+                    if !is_drawn {
                         continue;
                     }
                     let slot = face.path("texture").as_string("");
@@ -903,12 +898,6 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// The four UVs of a face as written, or `None` when it has not four plain numbers the splice can rewrite.
-    fn uvs(&mut self, face: FaceId) -> Option<[String; 4]> {
-        self.has_uvs(face);
-        self.faces[face as usize].uvs.clone().flatten()
-    }
-
     fn has_uvs(&mut self, face: FaceId) -> bool {
         if let Some(uvs) = &self.faces[face as usize].uvs {
             return uvs.is_some();
@@ -920,419 +909,449 @@ impl<'a> Run<'a> {
         has
     }
 
-    fn read_uvs(&mut self, face: &Face) -> Option<[String; 4]> {
-        let files = &self.cx.pack.files;
-        let found = self
-            .numbers
-            .entry(face.model.clone())
-            .or_insert_with(|| uv_numbers(&files[&face.model].blob))
-            .as_ref()?;
-        let mut uvs: [String; 4] = Default::default();
-        for (i, uv) in uvs.iter_mut().enumerate() {
-            *uv = found.get(&face.uv(i))?.clone();
-        }
-        let model = self.json(&face.model)?;
+    fn read_uvs(&self, face: &Face) -> Option<[String; 4]> {
+        let entry = self.cx.pack.files.get(&face.model)?;
+        let model = self.cx.memo.json(entry)?;
         let array = model
             .path("elements")
             .item(face.element)?
             .path("faces")
             .path(face.direction)
             .path("uv");
-        (array.size() == 4).then_some(uvs)
+        let items = array.items();
+        if items.len() != 4 {
+            return None;
+        }
+        let blob = &entry.blob;
+        let mut uvs: [String; 4] = Default::default();
+        for (uv, item) in uvs.iter_mut().zip(items) {
+            if !matches!(
+                item.value,
+                Value::Int(_) | Value::Long(_) | Value::Big(_) | Value::Double(_)
+            ) {
+                return None;
+            }
+            let text = std::str::from_utf8(&blob[item.span.start as usize..item.span.end as usize])
+                .ok()?;
+            *uv = text.to_owned();
+        }
+        Some(uvs)
     }
+}
 
-    fn crop(mut self, pass: &'static str, do_repack: bool) -> Result<Edits, PassError> {
-        let mut edits = Edits::default();
-        let mut rewritten: BTreeMap<PhysPath, BTreeMap<String, String>> = BTreeMap::new();
-        let mut left_whole: BTreeMap<String, usize> = BTreeMap::new();
-        let mut inexact = Vec::new();
-        let (mut before, mut after, mut cropped) = (0u64, 0u64, 0usize);
-        let (mut particle_before, mut particle_after, mut particle_cropped) = (0u64, 0u64, 0usize);
-        // In the order of their paths, which the report's list of inexact textures follows.
-        let mut order: Vec<TextureId> = (0..self.textures.len() as TextureId).collect();
-        order.sort_by(|a, b| {
-            self.textures[*a as usize]
-                .physical
-                .cmp(&self.textures[*b as usize].physical)
-        });
-        enum Prepared {
-            Skip,
-            Whole(String),
-            Ready(Job),
+fn crop(
+    cx: &PassCx<'_>,
+    collected: &Collected,
+    particles: bool,
+    pass: &'static str,
+    do_repack: bool,
+) -> Result<Edits, PassError> {
+    let mut edits = Edits::default();
+    let mut rewritten: BTreeMap<PhysPath, BTreeMap<String, String>> = BTreeMap::new();
+    let mut left_whole: BTreeMap<String, usize> = BTreeMap::new();
+    let mut inexact = Vec::new();
+    let (mut before, mut after, mut cropped) = (0u64, 0u64, 0usize);
+    let (mut particle_before, mut particle_after, mut particle_cropped) = (0u64, 0u64, 0usize);
+    // In the order of their paths, which the report's list of inexact textures follows.
+    let mut order: Vec<TextureId> = (0..collected.textures.len() as TextureId).collect();
+    order.sort_by(|a, b| {
+        collected.textures[*a as usize]
+            .physical
+            .cmp(&collected.textures[*b as usize].physical)
+    });
+    enum Prepared {
+        Skip,
+        Whole(String),
+        Ready(Job),
+    }
+    let mut prepared = Vec::with_capacity(order.len());
+    for id in order {
+        let texture = &collected.textures[id as usize];
+        if texture.faces.is_empty() {
+            prepared.push((id, Prepared::Skip));
+            continue;
         }
-        let mut prepared = Vec::with_capacity(order.len());
-        for id in order {
-            let texture = &self.textures[id as usize];
-            if texture.faces.is_empty() {
-                prepared.push((id, Prepared::Skip));
-                continue;
-            }
-            if let Some(reason) = &texture.whole {
-                prepared.push((id, Prepared::Whole(reason.clone())));
-                continue;
-            }
-            match self.prepare_one(id, pass, do_repack)? {
-                Ok(job) => prepared.push((id, Prepared::Ready(job))),
-                Err(outcome) => prepared.push((id, Prepared::Ready(Job::Immediate(outcome)))),
-            }
+        if let Some(reason) = &texture.whole {
+            prepared.push((id, Prepared::Whole(reason.clone())));
+            continue;
         }
-        let cx = self.cx;
-        let outcomes: Vec<(TextureId, Result<Outcome, PassError>)> = prepared
-            .par_iter()
-            .filter_map(|(id, item)| match item {
-                Prepared::Ready(job) => Some((*id, job.execute(cx, pass))),
-                _ => None,
-            })
-            .collect();
-        let mut outcome_iter = outcomes.into_iter();
-        for (id, item) in prepared {
-            match item {
-                Prepared::Skip => {}
-                Prepared::Whole(reason) => {
-                    *left_whole.entry(reason).or_default() += 1;
-                }
-                Prepared::Ready(_) => {
-                    let (oid, outcome) = outcome_iter.next().expect("aligned outcome");
-                    debug_assert_eq!(oid, id);
-                    let physical = self.textures[id as usize].physical.clone();
-                    match outcome? {
-                        Outcome::Cropped {
-                            png,
-                            meta,
-                            uvs,
-                            before: texels_before,
-                            after: texels_after,
-                        } => {
-                            edits.replaced.insert(physical, png.into());
-                            if let Some((path, bytes)) = meta {
-                                edits.replaced.insert(path, bytes.into());
-                            }
-                            for (face, values) in uvs {
-                                let face = &self.faces[face as usize].face;
-                                let model = rewritten.entry(face.model.clone()).or_default();
-                                for (i, value) in values.into_iter().enumerate() {
-                                    model.insert(face.uv(i), value);
-                                }
-                            }
-                            before += texels_before;
-                            after += texels_after;
-                            cropped += 1;
-                            if self.textures[id as usize].particle {
-                                particle_before += texels_before;
-                                particle_after += texels_after;
-                                particle_cropped += 1;
+        match prepare_one(cx, collected, id, pass, do_repack)? {
+            Ok(job) => prepared.push((id, Prepared::Ready(job))),
+            Err(outcome) => prepared.push((id, Prepared::Ready(Job::Immediate(outcome)))),
+        }
+    }
+    let outcomes: Vec<(TextureId, Result<Outcome, PassError>)> = prepared
+        .par_iter()
+        .filter_map(|(id, item)| match item {
+            Prepared::Ready(job) => Some((*id, job.execute(cx, pass))),
+            _ => None,
+        })
+        .collect();
+    let mut outcome_iter = outcomes.into_iter();
+    for (id, item) in prepared {
+        match item {
+            Prepared::Skip => {}
+            Prepared::Whole(reason) => {
+                *left_whole.entry(reason).or_default() += 1;
+            }
+            Prepared::Ready(_) => {
+                let (oid, outcome) = outcome_iter.next().expect("aligned outcome");
+                debug_assert_eq!(oid, id);
+                let physical = collected.textures[id as usize].physical.clone();
+                match outcome? {
+                    Outcome::Cropped {
+                        png,
+                        meta,
+                        uvs,
+                        before: texels_before,
+                        after: texels_after,
+                    } => {
+                        edits.replaced.insert(physical, png.into());
+                        if let Some((path, bytes)) = meta {
+                            edits.replaced.insert(path, bytes.into());
+                        }
+                        for (face, values) in uvs {
+                            let face = &collected.faces[face as usize].face;
+                            let model = rewritten.entry(face.model.clone()).or_default();
+                            for (i, value) in values.into_iter().enumerate() {
+                                model.insert(face.uv(i), value);
                             }
                         }
-                        Outcome::Left {
-                            reason,
-                            inexact: no_exact,
-                        } => {
-                            *left_whole.entry(reason.into()).or_default() += 1;
-                            if no_exact {
-                                inexact.push(self.textures[id as usize].logical.clone());
-                            }
+                        before += texels_before;
+                        after += texels_after;
+                        cropped += 1;
+                        if collected.textures[id as usize].particle {
+                            particle_before += texels_before;
+                            particle_after += texels_after;
+                            particle_cropped += 1;
+                        }
+                    }
+                    Outcome::Left {
+                        reason,
+                        inexact: no_exact,
+                    } => {
+                        *left_whole.entry(reason.into()).or_default() += 1;
+                        if no_exact {
+                            inexact.push(collected.textures[id as usize].logical.clone());
                         }
                     }
                 }
             }
         }
-        let models = rewritten.len();
-        for (model, values) in rewritten {
-            let bytes = json::rewrite_numbers(&self.cx.pack.files[&model].blob, |_, path| {
-                values.get(&*path.pointer().0).cloned()
+    }
+    let models = rewritten.len();
+    let rewritten_models: Vec<Result<(PhysPath, Vec<u8>), PassError>> = rewritten
+        .into_par_iter()
+        .map(|(model, values)| {
+            let mut ptr = String::new();
+            let bytes = json::rewrite_numbers(&cx.pack.files[&model].blob, |_, path| {
+                if path.depth() != 6 {
+                    return None;
+                }
+                path.write_pointer(&mut ptr);
+                values.get(ptr.as_str()).cloned()
             })
             .map_err(|error| PassError::Failed {
                 pass,
                 why: format!("rewriting the UVs of {model}: {error}"),
             })?;
-            edits.replaced.insert(model, bytes.into());
-        }
-        let share = if before == 0 {
-            String::new()
-        } else {
-            format!(
-                " (-{} %)",
-                one_decimal(100.0 * (before - after) as f64 / before as f64)
-            )
-        };
-        let verb = if do_repack { "repacked" } else { "cropped" };
+            Ok((model, bytes))
+        })
+        .collect();
+    for res in rewritten_models {
+        let (model, bytes) = res?;
+        edits.replaced.insert(model, bytes.into());
+    }
+    let share = if before == 0 {
+        String::new()
+    } else {
+        format!(
+            " (-{} %)",
+            one_decimal(100.0 * (before - after) as f64 / before as f64)
+        )
+    };
+    let verb = if do_repack { "repacked" } else { "cropped" };
+    edits.changes.push(format!(
+        "{cropped} textures {verb}, {before} -> {after} texels{share}"
+    ));
+    if particles {
         edits.changes.push(format!(
-            "{cropped} textures {verb}, {before} -> {after} texels{share}"
+            "{particle_cropped} particle sprites {verb}, {particle_before} -> {particle_after} texels: their particles show only the texels the faces sample"
         ));
-        if self.particles {
-            edits.changes.push(format!(
-                "{particle_cropped} particle sprites {verb}, {particle_before} -> {particle_after} texels: their particles show only the texels the faces sample"
-            ));
+    }
+    edits.changes.push(format!("{models} models' UVs rescaled"));
+    if !left_whole.is_empty() {
+        let reasons: Vec<String> = left_whole
+            .iter()
+            .map(|(reason, count)| format!("{count} {reason}"))
+            .collect();
+        edits
+            .changes
+            .push(format!("left whole: {}", reasons.join(", ")));
+    }
+    if !inexact.is_empty() {
+        let shown: Vec<&str> = inexact.iter().take(5).map(String::as_str).collect();
+        edits.changes.push(format!(
+            "{} textures left whole, no crop keeps their UVs exact: {}{}",
+            inexact.len(),
+            shown.join(", "),
+            if inexact.len() > 5 { ", ..." } else { "" }
+        ));
+    }
+    Ok(edits)
+}
+
+fn prepare_one(
+    cx: &PassCx<'_>,
+    collected: &Collected,
+    id: TextureId,
+    pass: &'static str,
+    do_repack: bool,
+) -> Result<Result<Job, Outcome>, PassError> {
+    let texture = &collected.textures[id as usize];
+    let physical = texture.physical.clone();
+    let Some((width, height)) = png_header_size(&cx.pack.files[&physical].blob) else {
+        return Ok(Err(left("not a PNG the client reads")));
+    };
+    let (align, faces) = (texture.align, &texture.faces);
+    let meta_path = texture.meta().to_owned();
+    let meta_physical = PhysPath::new(&meta_path).ok();
+    let meta = match &meta_physical {
+        Some(path) => match cx.pack.files.get(path).and_then(|e| cx.memo.json(e)) {
+            Some(meta) => Some(meta),
+            None => return Ok(Err(left("an unreadable .mcmeta"))),
+        },
+        None => None,
+    };
+    if meta
+        .as_ref()
+        .is_some_and(|meta| meta.path("texture").path("blur").as_bool(false))
+    {
+        return Ok(Err(left("blurred, so sampled across the crop edge")));
+    }
+    // AnimationMetadataSection: frames on a grid of the frame size, square and as small as the image when unset.
+    let animation = meta.as_ref().map(|meta| meta.path("animation"));
+    let animated = animation.is_some_and(Node::is_object);
+    if do_repack && animated {
+        return Ok(Err(left("an animated texture")));
+    }
+    let explicit = |name| {
+        animation
+            .filter(|_| animated)
+            .map_or(0, |animation| animation.path(name).as_int(0))
+    };
+    let (explicit_width, explicit_height) = (explicit("width"), explicit("height"));
+    let (frame_width, frame_height) = if animated && (explicit_width > 0 || explicit_height > 0) {
+        (
+            if explicit_width > 0 {
+                explicit_width
+            } else {
+                width
+            },
+            if explicit_height > 0 {
+                explicit_height
+            } else {
+                height
+            },
+        )
+    } else if animated {
+        (width.min(height), width.min(height))
+    } else {
+        (width, height)
+    };
+    if width % frame_width != 0 || height % frame_height != 0 {
+        return Ok(Err(left("frames that do not tile the image")));
+    }
+    let mut check_opaque_mip = false;
+    if align > 1 {
+        // MipmapGenerator: only the mean strategy builds each mip texel from the 2x2 block under it alone. AUTO is
+        // mean unless the whole image has a transparent texel; cutout ones read the whole image (solidify, alpha
+        // coverage), so cropping anything changes what is kept.
+        let strategy = meta.as_ref().map_or("auto".into(), |meta| {
+            meta.path("texture")
+                .path("mipmap_strategy")
+                .as_string("auto")
+                .into_owned()
+        });
+        if strategy != "mean" {
+            if strategy == "auto" {
+                check_opaque_mip = true;
+            } else {
+                return Ok(Err(left("a cutout mipmap strategy on a mipmapped atlas")));
+            }
         }
-        edits.changes.push(format!("{models} models' UVs rescaled"));
-        if !left_whole.is_empty() {
-            let reasons: Vec<String> = left_whole
-                .iter()
-                .map(|(reason, count)| format!("{count} {reason}"))
-                .collect();
-            edits
-                .changes
-                .push(format!("left whole: {}", reasons.join(", ")));
+        if (width > frame_width && frame_width % align != 0)
+            || (height > frame_height && frame_height % align != 0)
+        {
+            return Ok(Err(left("frames off the mip block of a mipmapped atlas")));
         }
-        if !inexact.is_empty() {
-            let shown: Vec<&str> = inexact.iter().take(5).map(String::as_str).collect();
-            edits.changes.push(format!(
-                "{} textures left whole, no crop keeps their UVs exact: {}{}",
-                inexact.len(),
-                shown.join(", "),
-                if inexact.len() > 5 { ", ..." } else { "" }
-            ));
+    }
+    let mut values = Vec::with_capacity(faces.len());
+    let (mut xs, mut ys) = (Vec::new(), Vec::new());
+    for &face in faces {
+        let written = collected.faces[face as usize]
+            .uvs
+            .as_ref()
+            .and_then(Option::as_ref)
+            .expect("a texture with faces has their UVs");
+        let mut floats = [0f32; 4];
+        for (i, text) in written.iter().enumerate() {
+            let (Ok(float), Ok(double)) = (text.parse::<f32>(), text.parse::<f64>()) else {
+                return Ok(Err(left(
+                    "a UV read differently as a float and as a double",
+                )));
+            };
+            // The oracle reads the double and narrows it; a value both do not read alike is left alone.
+            if double as f32 != float || !float.is_finite() {
+                return Ok(Err(left(
+                    "a UV read differently as a float and as a double",
+                )));
+            }
+            floats[i] = float;
         }
-        Ok(edits)
+        xs.push(Span {
+            from: floats[0],
+            to: floats[2],
+        });
+        ys.push(Span {
+            from: floats[1],
+            to: floats[3],
+        });
+        values.push((face, floats));
     }
 
-    fn prepare_one(
-        &mut self,
-        id: TextureId,
-        pass: &'static str,
-        do_repack: bool,
-    ) -> Result<Result<Job, Outcome>, PassError> {
-        let cx = self.cx;
-        let texture = &self.textures[id as usize];
-        let physical = texture.physical.clone();
-        let Some((width, height)) = png_header_size(&cx.pack.files[&physical].blob) else {
-            return Ok(Err(left("not a PNG the client reads")));
+    if do_repack {
+        let floats_only: Vec<[f32; 4]> = values.iter().map(|&(_, f)| f).collect();
+        let Some(plan) = repack::plan(width, height, &floats_only, align) else {
+            return Ok(Err(left("no smaller exact island packing")));
         };
-        let (align, faces) = (texture.align, texture.faces.clone());
-        let meta_path = texture.meta().to_owned();
-        let meta_physical = PhysPath::new(&meta_path).ok();
-        let meta = match &meta_physical {
-            Some(path) => {
-                let parses = json::parses(&cx.pack.files[path].blob);
-                match self.json(path).cloned() {
-                    Some(meta) if parses => Some(meta),
-                    _ => return Ok(Err(left("an unreadable .mcmeta"))),
-                }
-            }
-            None => None,
-        };
-        if meta
-            .as_ref()
-            .is_some_and(|meta| meta.path("texture").path("blur").as_bool(false))
-        {
-            return Ok(Err(left("blurred, so sampled across the crop edge")));
-        }
-        // AnimationMetadataSection: frames on a grid of the frame size, square and as small as the image when unset.
-        let animation = meta.as_ref().map(|meta| meta.path("animation"));
-        let animated = animation.is_some_and(Node::is_object);
-        if do_repack && animated {
-            return Ok(Err(left("an animated texture")));
-        }
-        let explicit = |name| {
-            animation
-                .filter(|_| animated)
-                .map_or(0, |animation| animation.path(name).as_int(0))
-        };
-        let (explicit_width, explicit_height) = (explicit("width"), explicit("height"));
-        let (frame_width, frame_height) = if animated && (explicit_width > 0 || explicit_height > 0)
-        {
-            (
-                if explicit_width > 0 {
-                    explicit_width
-                } else {
-                    width
-                },
-                if explicit_height > 0 {
-                    explicit_height
-                } else {
-                    height
-                },
-            )
-        } else if animated {
-            (width.min(height), width.min(height))
-        } else {
-            (width, height)
-        };
-        if width % frame_width != 0 || height % frame_height != 0 {
-            return Ok(Err(left("frames that do not tile the image")));
-        }
-        let mut check_opaque_mip = false;
-        if align > 1 {
-            // MipmapGenerator: only the mean strategy builds each mip texel from the 2x2 block under it alone. AUTO is
-            // mean unless the whole image has a transparent texel; cutout ones read the whole image (solidify, alpha
-            // coverage), so cropping anything changes what is kept.
-            let strategy = meta.as_ref().map_or("auto".into(), |meta| {
-                meta.path("texture")
-                    .path("mipmap_strategy")
-                    .as_string("auto")
-                    .into_owned()
-            });
-            if strategy != "mean" {
-                if strategy == "auto" {
-                    check_opaque_mip = true;
-                } else {
-                    return Ok(Err(left("a cutout mipmap strategy on a mipmapped atlas")));
-                }
-            }
-            if (width > frame_width && frame_width % align != 0)
-                || (height > frame_height && frame_height % align != 0)
-            {
-                return Ok(Err(left("frames off the mip block of a mipmapped atlas")));
-            }
-        }
-        let mut values = Vec::with_capacity(faces.len());
-        let (mut xs, mut ys) = (Vec::new(), Vec::new());
-        for &face in &faces {
-            let written = self.uvs(face).expect("a texture with faces has their UVs");
-            let mut floats = [0f32; 4];
-            for (i, text) in written.iter().enumerate() {
-                let (Ok(float), Ok(double)) = (text.parse::<f32>(), text.parse::<f64>()) else {
-                    return Ok(Err(left(
-                        "a UV read differently as a float and as a double",
-                    )));
-                };
-                // The oracle reads the double and narrows it; a value both do not read alike is left alone.
-                if double as f32 != float || !float.is_finite() {
-                    return Ok(Err(left(
-                        "a UV read differently as a float and as a double",
-                    )));
-                }
-                floats[i] = float;
-            }
-            xs.push(Span {
-                from: floats[0],
-                to: floats[2],
-            });
-            ys.push(Span {
-                from: floats[1],
-                to: floats[3],
-            });
-            values.push((face, floats));
-        }
-
-        if do_repack {
-            let floats_only: Vec<[f32; 4]> = values.iter().map(|&(_, f)| f).collect();
-            let Some(plan) = repack::plan(width, height, &floats_only, align) else {
-                return Ok(Err(left("no smaller exact island packing")));
-            };
-            let scope = cx.scope;
-            if !scope.contains(&physical)
-                || !faces
-                    .iter()
-                    .all(|&face| scope.contains(&self.faces[face as usize].face.model))
-            {
-                return Ok(Err(left("a file outside the pass's lossy globs")));
-            }
-            let uvs: Vec<(FaceId, [String; 4])> = values
-                .iter()
-                .zip(&plan.uvs)
-                .map(|(&(face, _), new_uv)| (face, new_uv.map(text)))
-                .collect();
-            return Ok(Ok(Job::Repack {
-                physical,
-                width,
-                height,
-                check_opaque_mip,
-                plan,
-                uvs,
-            }));
-        }
-
-        let (Some(x_axis), Some(y_axis)) = (
-            CropBox::axis(&xs, frame_width),
-            CropBox::axis(&ys, frame_height),
-        ) else {
-            return Ok(Err(left("a face that samples outside its frame")));
-        };
-        let mut x = CropBox {
-            start: 0,
-            size: frame_width,
-        };
-        let mut y = CropBox {
-            start: 0,
-            size: frame_height,
-        };
-        if animated && explicit_width == 0 && explicit_height == 0 {
-            // The frame size stays the default only while the cropped frame is square.
-            if let Some((bx, by)) = square(&x_axis, &y_axis, frame_width, align) {
-                (x, y) = (bx, by);
-            }
-        } else {
-            x = x_axis.smallest(1, align).unwrap_or(x);
-            y = y_axis.smallest(1, align).unwrap_or(y);
-        }
-        if x.size == frame_width && y.size == frame_height {
-            let tight =
-                x_axis.high - x_axis.low == frame_width && y_axis.high - y_axis.low == frame_height;
-            return Ok(Err(if tight {
-                left("already the texels its faces sample")
-            } else if align > 1 {
-                left("no exact crop on the mip block of a mipmapped atlas")
-            } else {
-                Outcome::Left {
-                    reason: "no exact crop",
-                    inexact: true,
-                }
-            }));
-        }
-        let explicit_size = explicit_width > 0 || explicit_height > 0;
         let scope = cx.scope;
         if !scope.contains(&physical)
             || !faces
                 .iter()
-                .all(|&face| scope.contains(&self.faces[face as usize].face.model))
-            || (explicit_size
-                && !meta_physical
-                    .as_ref()
-                    .is_some_and(|meta| scope.contains(meta)))
+                .all(|&face| scope.contains(&collected.faces[face as usize].face.model))
         {
             return Ok(Err(left("a file outside the pass's lossy globs")));
         }
-        let meta_edit = match &meta_physical {
-            Some(path) if explicit_size => {
-                let (new_width, new_height) = (x.size.to_string(), y.size.to_string());
-                let bytes = json::rewrite_numbers(&cx.pack.files[path].blob, |_, at| {
-                    match &*at.pointer().0 {
-                        "/animation/width" => Some(new_width.clone()),
-                        "/animation/height" => Some(new_height.clone()),
-                        _ => None,
-                    }
-                })
-                .map_err(|error| PassError::Failed {
-                    pass,
-                    why: format!("rewriting {path}: {error}"),
-                })?;
-                Some((path.clone(), bytes))
-            }
-            _ => None,
-        };
-        let mut uvs = Vec::with_capacity(values.len());
-        for (face, floats) in values {
-            let mut written: [String; 4] = Default::default();
-            for (i, value) in floats.into_iter().enumerate() {
-                let (axis, frame) = if i % 2 == 0 {
-                    (x, frame_width)
-                } else {
-                    (y, frame_height)
-                };
-                let rescaled = axis
-                    .rescale(value, frame)
-                    .ok_or_else(|| PassError::Failed {
-                        pass,
-                        why: format!("{value} on {frame} texels is not a float in {axis:?}"),
-                    })?;
-                written[i] = text(rescaled);
-            }
-            uvs.push((face, written));
-        }
-        Ok(Ok(Job::Crop {
+        let uvs: Vec<(FaceId, [String; 4])> = values
+            .iter()
+            .zip(&plan.uvs)
+            .map(|(&(face, _), new_uv)| (face, new_uv.map(text)))
+            .collect();
+        return Ok(Ok(Job::Repack {
             physical,
             width,
             height,
-            frame_width,
-            frame_height,
-            x,
-            y,
             check_opaque_mip,
-            meta_edit,
+            plan,
             uvs,
-        }))
+        }));
     }
+
+    let (Some(x_axis), Some(y_axis)) = (
+        CropBox::axis(&xs, frame_width),
+        CropBox::axis(&ys, frame_height),
+    ) else {
+        return Ok(Err(left("a face that samples outside its frame")));
+    };
+    let mut x = CropBox {
+        start: 0,
+        size: frame_width,
+    };
+    let mut y = CropBox {
+        start: 0,
+        size: frame_height,
+    };
+    if animated && explicit_width == 0 && explicit_height == 0 {
+        // The frame size stays the default only while the cropped frame is square.
+        if let Some((bx, by)) = square(&x_axis, &y_axis, frame_width, align) {
+            (x, y) = (bx, by);
+        }
+    } else {
+        x = x_axis.smallest(1, align).unwrap_or(x);
+        y = y_axis.smallest(1, align).unwrap_or(y);
+    }
+    if x.size == frame_width && y.size == frame_height {
+        let tight =
+            x_axis.high - x_axis.low == frame_width && y_axis.high - y_axis.low == frame_height;
+        return Ok(Err(if tight {
+            left("already the texels its faces sample")
+        } else if align > 1 {
+            left("no exact crop on the mip block of a mipmapped atlas")
+        } else {
+            Outcome::Left {
+                reason: "no exact crop",
+                inexact: true,
+            }
+        }));
+    }
+    let explicit_size = explicit_width > 0 || explicit_height > 0;
+    let scope = cx.scope;
+    if !scope.contains(&physical)
+        || !faces
+            .iter()
+            .all(|&face| scope.contains(&collected.faces[face as usize].face.model))
+        || (explicit_size
+            && !meta_physical
+                .as_ref()
+                .is_some_and(|meta| scope.contains(meta)))
+    {
+        return Ok(Err(left("a file outside the pass's lossy globs")));
+    }
+    let meta_edit = match &meta_physical {
+        Some(path) if explicit_size => {
+            let (new_width, new_height) = (x.size.to_string(), y.size.to_string());
+            let mut ptr = String::new();
+            let bytes = json::rewrite_numbers(&cx.pack.files[path].blob, |_, at| {
+                if at.depth() != 2 {
+                    return None;
+                }
+                at.write_pointer(&mut ptr);
+                match ptr.as_str() {
+                    "/animation/width" => Some(new_width.clone()),
+                    "/animation/height" => Some(new_height.clone()),
+                    _ => None,
+                }
+            })
+            .map_err(|error| PassError::Failed {
+                pass,
+                why: format!("rewriting {path}: {error}"),
+            })?;
+            Some((path.clone(), bytes))
+        }
+        _ => None,
+    };
+    let mut uvs = Vec::with_capacity(values.len());
+    for (face, floats) in values {
+        let mut written: [String; 4] = Default::default();
+        for (i, value) in floats.into_iter().enumerate() {
+            let (axis, frame) = if i % 2 == 0 {
+                (x, frame_width)
+            } else {
+                (y, frame_height)
+            };
+            let rescaled = axis
+                .rescale(value, frame)
+                .ok_or_else(|| PassError::Failed {
+                    pass,
+                    why: format!("{value} on {frame} texels is not a float in {axis:?}"),
+                })?;
+            written[i] = text(rescaled);
+        }
+        uvs.push((face, written));
+    }
+    Ok(Ok(Job::Crop {
+        physical,
+        width,
+        height,
+        frame_width,
+        frame_height,
+        x,
+        y,
+        check_opaque_mip,
+        meta_edit,
+        uvs,
+    }))
 }
 
 enum Job {
@@ -1442,21 +1461,6 @@ fn png_header_size(bytes: &[u8]) -> Option<(i32, i32)> {
     (width > 0 && height > 0).then_some((width, height))
 }
 
-/// Every number token's text by pointer that a UV lookup can ask for, `None` when the file does not tokenize.
-type UvNumbers = Option<BTreeMap<String, String>>;
-
-fn uv_numbers(blob: &[u8]) -> UvNumbers {
-    let mut found = BTreeMap::new();
-    json::visit(blob, |token, path| {
-        // `/elements/<i>/faces/<direction>/uv/<j>`: only the numbers a UV lookup can ask for.
-        if path.depth() == 6 && matches!(token.kind, TokenKind::Int | TokenKind::Float) {
-            found.insert(path.pointer().0.into_string(), token.text.to_string());
-        }
-    })
-    .ok()
-    .map(|()| found)
-}
-
 /// The smallest square box exact on both axes of a square frame, or `None` when only the whole frame is.
 fn square(x: &Axis, y: &Axis, frame: i32, align: i32) -> Option<(CropBox, CropBox)> {
     let start = (x.high - x.low).max(y.high - y.low);
@@ -1553,19 +1557,15 @@ fn one_decimal(value: f64) -> String {
     format!("{}.{}", tenths / 10, tenths % 10)
 }
 
-/// `UnbakedCuboidGeometry.bake`: a face lying in a flat element is never baked.
-fn drawn(element: &Node, direction: &str) -> bool {
-    let spans: Vec<bool> = (0..3)
-        .map(|axis| {
-            let side = |name| element.path(name).item(axis).map_or(0.0, Node::float_value);
-            side("from") != side("to")
-        })
-        .collect();
-    match direction {
-        "west" | "east" => spans[1] && spans[2],
-        "down" | "up" => spans[0] && spans[2],
-        _ => spans[0] && spans[1],
-    }
+/// `UnbakedCuboidGeometry.bake`: whether each axis of `element` has non-zero extent.
+fn element_spans(element: &Node) -> [bool; 3] {
+    let from = element.path("from");
+    let to = element.path("to");
+    let diff = |axis| {
+        from.item(axis).map_or(0.0, Node::float_value)
+            != to.item(axis).map_or(0.0, Node::float_value)
+    };
+    [diff(0), diff(1), diff(2)]
 }
 
 /// `TextureSlots.Resolver`: the chain bottom up, each model's slots over its parent's, then `#` references.

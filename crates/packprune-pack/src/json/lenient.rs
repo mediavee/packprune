@@ -10,6 +10,8 @@
 
 use std::borrow::Cow;
 
+use smallvec::SmallVec;
+
 use super::scan::{Frame, Path};
 use super::{JsonError, Token, TokenKind};
 
@@ -17,7 +19,7 @@ const MAX_DEPTH: usize = 255;
 
 pub(super) fn visit<'a>(
     json: &'a [u8],
-    visitor: &mut dyn FnMut(&Token<'a>, &Path),
+    visitor: &mut impl FnMut(&Token<'a>, &Path<'a>),
 ) -> Result<(), JsonError> {
     let mut reader = Reader {
         bytes: json,
@@ -26,7 +28,9 @@ pub(super) fn visit<'a>(
         } else {
             0
         },
-        path: Path { frames: Vec::new() },
+        path: Path {
+            frames: SmallVec::new(),
+        },
     };
     reader.skip_non_execute_prefix();
     let Some(first) = reader.peek()? else {
@@ -68,7 +72,7 @@ fn is_literal(byte: u8) -> bool {
 struct Reader<'a> {
     bytes: &'a [u8],
     pos: usize,
-    path: Path,
+    path: Path<'a>,
 }
 
 impl<'a> Reader<'a> {
@@ -124,7 +128,7 @@ impl<'a> Reader<'a> {
     fn value(
         &mut self,
         c: u8,
-        visitor: &mut dyn FnMut(&Token<'a>, &Path),
+        visitor: &mut impl FnMut(&Token<'a>, &Path<'a>),
     ) -> Result<(), JsonError> {
         match c {
             b'"' | b'\'' => {
@@ -139,7 +143,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn array(&mut self, visitor: &mut dyn FnMut(&Token<'a>, &Path)) -> Result<(), JsonError> {
+    fn array(&mut self, visitor: &mut impl FnMut(&Token<'a>, &Path<'a>)) -> Result<(), JsonError> {
         self.open(TokenKind::StartArray, Frame::Array(None), visitor)?;
         let mut first = true;
         loop {
@@ -169,7 +173,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn object(&mut self, visitor: &mut dyn FnMut(&Token<'a>, &Path)) -> Result<(), JsonError> {
+    fn object(&mut self, visitor: &mut impl FnMut(&Token<'a>, &Path<'a>)) -> Result<(), JsonError> {
         self.open(TokenKind::StartObject, Frame::Object(None), visitor)?;
         let mut first = true;
         loop {
@@ -196,7 +200,7 @@ impl<'a> Reader<'a> {
                 _ => return Err(self.error("expected a property name")),
             };
             if let Some(Frame::Object(current)) = self.path.frames.last_mut() {
-                *current = Some(name.to_string());
+                *current = Some(name.clone());
             }
             visitor(&token(TokenKind::Name, start, self.pos, name), &self.path);
             match self.need()? {
@@ -217,8 +221,8 @@ impl<'a> Reader<'a> {
     fn open(
         &mut self,
         kind: TokenKind,
-        frame: Frame,
-        visitor: &mut dyn FnMut(&Token<'a>, &Path),
+        frame: Frame<'a>,
+        visitor: &mut impl FnMut(&Token<'a>, &Path<'a>),
     ) -> Result<(), JsonError> {
         if self.path.frames.len() >= MAX_DEPTH {
             return Err(self.error("nesting depth exceeds 255"));
@@ -235,7 +239,7 @@ impl<'a> Reader<'a> {
     fn close(
         &mut self,
         kind: TokenKind,
-        visitor: &mut dyn FnMut(&Token<'a>, &Path),
+        visitor: &mut impl FnMut(&Token<'a>, &Path<'a>),
     ) -> Result<(), JsonError> {
         self.path.frames.pop();
         visitor(
@@ -247,7 +251,10 @@ impl<'a> Reader<'a> {
     }
 
     /// A keyword, a number, or an unquoted string, in `JsonReader.doPeek`'s order.
-    fn literal(&mut self, visitor: &mut dyn FnMut(&Token<'a>, &Path)) -> Result<(), JsonError> {
+    fn literal(
+        &mut self,
+        visitor: &mut impl FnMut(&Token<'a>, &Path<'a>),
+    ) -> Result<(), JsonError> {
         let start = self.pos;
         if !is_literal(self.bytes[start]) {
             return Err(self.error("expected a value"));
