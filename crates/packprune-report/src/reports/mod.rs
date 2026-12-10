@@ -253,16 +253,32 @@ fn run_section<C: Figures>(run: &RunReport<C>, passes: Option<&Passes>) -> Strin
     let mut md = String::new();
     if let Some(cost) = &run.cost {
         md.push_str("\n## Client memory\n\n");
-        md.push_str("In the view of the client jar's format; a total is a floor while its model is incomplete.\n\n");
-        md.push_str("| | Atlas GPU (MiB) | Aniso 16x GPU (MiB) | Animations GPU (MiB) | Fonts (MiB) | Sounds PCM (MiB) | Model |\n|---|---:|---:|---:|---:|---:|---|\n");
+        md.push_str(
+            "In the view of the client jar's format; a total is a floor while its model is incomplete. Atlas GPU is at \
+             the default texture filtering; the 2x, 4x (the default level) and 8x columns are with Texture Filtering \
+             set to Anisotropic, and \"no fit\" means an atlas exceeds the largest texture, so the client fails to \
+             load the pack. Atlas RAM is the decoded sprites the client keeps until the next resource reload; \
+             interpolated animations are redrawn every tick.\n\n",
+        );
+        md.push_str("| | Atlas GPU (MiB) | Aniso 2x (MiB) | Aniso 4x (MiB) | Aniso 8x (MiB) | Atlas RAM (MiB) | Animations GPU (MiB) | Interpolated animations | Fonts (MiB) | Sounds PCM (MiB) | Model |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|\n");
         for (label, cost) in [("Input", &cost.input), ("Output", &cost.output)] {
             if let Some(cost) = cost {
+                let anisotropic = |level| match cost.atlas_anisotropic_gpu_bytes(level) {
+                    Some(Some(bytes)) => format!("{:.1}", bytes as f64 / MIB),
+                    Some(None) => "no fit".to_owned(),
+                    None => "n/a".to_owned(),
+                };
                 let _ = writeln!(
                     md,
-                    "| {label} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {} |",
+                    "| {label} | {:.1} | {} | {} | {} | {:.1} | {:.1} | {} | {:.1} | {:.1} | {} |",
                     cost.atlas_gpu_bytes() as f64 / MIB,
-                    cost.atlas_aniso_gpu_bytes() as f64 / MIB,
+                    anisotropic(2),
+                    anisotropic(4),
+                    anisotropic(8),
+                    cost.atlas_native_bytes() as f64 / MIB,
                     cost.animation_gpu_bytes() as f64 / MIB,
+                    cost.interpolated_animations()
+                        .map_or_else(|| "n/a".to_owned(), |count| count.to_string()),
                     cost.font_bytes() as f64 / MIB,
                     cost.sound_pcm_bytes() as f64 / MIB,
                     completeness(cost)
