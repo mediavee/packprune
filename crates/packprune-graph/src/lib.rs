@@ -502,23 +502,40 @@ pub enum SourceError {
     Io(#[from] std::io::Error),
 }
 
+/// What a source read: its usages, and a note on each input it could read only in part.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Collected {
+    pub usages: Vec<Usage>,
+    pub notes: Vec<String>,
+}
+
+impl From<Vec<Usage>> for Collected {
+    fn from(usages: Vec<Usage>) -> Self {
+        Self {
+            usages,
+            notes: Vec::new(),
+        }
+    }
+}
+
 pub trait UsageSource: Send + Sync {
     fn inputs(&self) -> &[Utf8PathBuf];
     /// Digest of only what the source reads.
     fn input_digest(&self, input: &Utf8Path) -> Result<Digest, SourceError>;
-    fn collect(&self) -> Result<Vec<Usage>, SourceError>;
+    fn collect(&self) -> Result<Collected, SourceError>;
     /// Folders the source never reads, though they lie under its input: packprune's own reports and cache.
     fn exclude(&mut self, dirs: &[Utf8PathBuf]) {
         let _ = dirs;
     }
     /// Called once with the input pack before [`Self::collect`], for a source whose names depend on how that pack
-    /// was built (a renaming written beside it). Returns a warning for the log.
+    /// was built (a renaming written beside it). Returns a warning, which the run reports among the source's
+    /// notes.
     fn bind_pack(&mut self, pack: &PackInput) -> Option<String> {
         let _ = pack;
         None
     }
     /// [`Self::collect`], reusing from `memo` what earlier runs computed from the same inputs.
-    fn collect_memoised(&self, memo: &dyn SubCache) -> Result<Vec<Usage>, SourceError> {
+    fn collect_memoised(&self, memo: &dyn SubCache) -> Result<Collected, SourceError> {
         let _ = memo;
         self.collect()
     }

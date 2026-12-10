@@ -155,9 +155,8 @@ pub(crate) fn sources(
             let mut source =
                 (provider.open)(&path, cx).map_err(|error| source_error(&request.id, error))?;
             source.exclude(own);
-            if let Some(warning) = source.bind_pack(pack) {
-                tracing::warn!(source = request.id, %path, "{warning}");
-            }
+            // Reported with the source's notes, which every command prints once: a log line would repeat it.
+            let bound = source.bind_pack(pack);
             let inputs = source
                 .inputs()
                 .iter()
@@ -170,11 +169,11 @@ pub(crate) fn sources(
                 })
                 .collect::<Result<Vec<_>, SourceError>>()
                 .map_err(|error| source_error(&request.id, error))?;
-            let (usages, notes) = packprune_sources::notes(
-                source
-                    .collect_memoised(cache)
-                    .map_err(|error| source_error(&request.id, error))?,
-            );
+            let collected = source
+                .collect_memoised(cache)
+                .map_err(|error| source_error(&request.id, error))?;
+            let usages = collected.usages;
+            let notes = bound.into_iter().chain(collected.notes).collect();
             tracing::info!(source = request.id, %path, usages = usages.len(), "source");
             Ok((
                 SourceUsages {
@@ -197,5 +196,46 @@ fn source_error(id: &str, error: SourceError) -> RunError {
     match error {
         SourceError::Refused(..) => RunError::Refused(format!("source {id}: {error}")),
         SourceError::Io(error) => RunError::Io(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{Fixture, files, path};
+    use super::super::{optimise, report_dir};
+    use super::SourceRequest;
+
+    /// A Nexo mappings file that matches no file of the input pack: the warning `bind_pack` gives is in the report.
+    #[test]
+    fn a_nexo_mappings_warning_reaches_the_report() {
+        let fixture = Fixture::new();
+        let input = fixture.pack("in", &files());
+        let nexo = path(&fixture.dir, "Nexo");
+        std::fs::create_dir_all(nexo.join("items")).unwrap();
+        std::fs::create_dir_all(nexo.join("pack/.deobfCachedPacks")).unwrap();
+        std::fs::write(
+            nexo.join("pack/.deobfCachedPacks/aaaa.mappings.json"),
+            r#"{"models": {"fx:item/box": "fx:0b8e"}}"#,
+        )
+        .unwrap();
+        let mut request = fixture.request(&input, "out.zip");
+        request.sources.push(SourceRequest {
+            id: "nexo".into(),
+            path: nexo,
+        });
+
+        let summary = optimise(&request).unwrap();
+
+        let warning = "source nexo: none of the 1 Nexo mappings files";
+        for warnings in [&summary.analysis.report.warnings, &summary.warnings] {
+            assert_eq!(
+                warnings.iter().filter(|w| w.starts_with(warning)).count(),
+                1,
+                "{warnings:?}"
+            );
+        }
+        let report =
+            std::fs::read_to_string(report_dir(&request.output).join("report.json")).unwrap();
+        assert!(report.contains(warning), "{report}");
     }
 }

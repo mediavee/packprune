@@ -53,7 +53,11 @@ fn goldens(module: &str, source: &str) {
         let cx = RunCx::default();
         let provider = PROVIDERS.iter().find(|p| p.id == source).unwrap();
         let actual = provider.open;
-        let actual = actual(&case.join("input"), &cx).unwrap().collect().unwrap();
+        let actual = actual(&case.join("input"), &cx)
+            .unwrap()
+            .collect()
+            .unwrap()
+            .usages;
         assert_eq!(
             format(&actual, &cx),
             fs::read_to_string(case.join("expected/usages.txt")).unwrap(),
@@ -74,7 +78,7 @@ fn keep_contract() {
     let cx = RunCx::default();
     let source = keep::open(&file, &cx).unwrap();
     assert_eq!(
-        format(&source.collect().unwrap(), &cx),
+        format(&source.collect().unwrap().usages, &cx),
         "sprite | fx:ui/* |  | keep.yml:3 | Loaded by code\n"
     );
     fs::write(&file, "version: 1\nkeep:\n - model: fx:thing\n").unwrap();
@@ -92,7 +96,7 @@ fn nexo_fixture_usages() {
     let root = Utf8PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures/sources/nexo/Nexo");
     let cx = RunCx::default();
-    let usages = nexo::open(&root, &cx).unwrap().collect().unwrap();
+    let usages = nexo::open(&root, &cx).unwrap().collect().unwrap().usages;
     let expected: Vec<Value> =
         serde_json::from_str(include_str!("nexo/fixture-usages.json")).unwrap();
     assert_eq!(rows(&usages, &cx), expected);
@@ -124,13 +128,38 @@ fn memoised_configs_keep_the_note_of_an_unreadable_file() {
         "the unreadable file is memoised"
     );
     let cx = RunCx::default();
-    let (_, notes) = crate::notes(
-        configs::open(root, &cx)
-            .unwrap()
-            .collect_memoised(&memo)
-            .unwrap(),
-    );
+    let notes = configs::open(root, &cx)
+        .unwrap()
+        .collect_memoised(&memo)
+        .unwrap()
+        .notes;
     assert_eq!(notes.len(), 1, "{notes:?}");
+}
+
+/// The note on a file scanned as text travels apart from the usages: a caller reading only the usages sees none.
+#[test]
+fn a_text_scanned_file_note_is_no_usage() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = Utf8Path::from_path(temp.path()).unwrap();
+    fs::write(root.join("data.json"), "{\"font\": \"fx:hud\"}{}\n").unwrap();
+    let cx = RunCx::default();
+    let collected = configs::open(root, &cx).unwrap().collect().unwrap();
+    assert_eq!(collected.notes.len(), 1, "{:?}", collected.notes);
+    assert!(
+        collected.notes[0].starts_with("data.json: not a readable config ("),
+        "{}",
+        collected.notes[0]
+    );
+    let rows = format(&collected.usages, &cx);
+    assert!(
+        rows.contains("font | fx:hud |  | data.json:1 | unreadable config, read as text | quiet\n"),
+        "{rows}"
+    );
+    assert!(
+        collected.usages.iter().all(|u| u.location == "data.json:1"),
+        "{rows}"
+    );
+    assert!(!rows.contains("not a readable config"), "{rows}");
 }
 
 #[test]
@@ -209,7 +238,7 @@ fn configs_follow_file_symlinks_but_do_not_descend_directory_symlinks() {
     std::os::unix::fs::symlink(target.join("real.yml"), root.join("linked.yml")).unwrap();
     std::os::unix::fs::symlink(&target, root.join("directory")).unwrap();
     let cx = RunCx::default();
-    let usages = configs::open(&root, &cx).unwrap().collect().unwrap();
+    let usages = configs::open(&root, &cx).unwrap().collect().unwrap().usages;
     assert_eq!(
         format(&usages, &cx),
         "font | fx:hud |  | linked.yml:1 font | \n"
@@ -217,7 +246,8 @@ fn configs_follow_file_symlinks_but_do_not_descend_directory_symlinks() {
     let usages = configs::open(&root.join("linked.yml"), &cx)
         .unwrap()
         .collect()
-        .unwrap();
+        .unwrap()
+        .usages;
     assert_eq!(
         format(&usages, &cx),
         "font | fx:hud |  | linked.yml:1 font | \n"
@@ -276,7 +306,7 @@ fn custom_placeholder_patterns_use_java_find_and_refuse_by_name() {
     fs::write(root.join("menu.yml"), "font: deferred42\n").unwrap();
     let cx = RunCx::default();
     let source = configs::open(root, &cx).unwrap();
-    let usages = source.collect().unwrap();
+    let usages = source.collect().unwrap().usages;
     assert_eq!(
         format(&usages, &cx),
         "font | deferred42 |  | menu.yml:1 font | unresolvable: placeholder\n"
@@ -306,7 +336,7 @@ fn yaml_duplicates_preserve_config_tuples_and_nexo_last_non_null() {
     let root = Utf8Path::from_path(temp.path()).unwrap();
     fs::create_dir(root.join("glyphs")).unwrap();
     fs::write(root.join("glyphs/a.yml"), "a:\n  font: fx:first\nb:\n  font: fx:other\na:\n  font: fx:last\n  font: null\n  texture: fx:first\n  texture: fx:last\na: null\n").unwrap();
-    let usages = nexo::open(root, &cx).unwrap().collect().unwrap();
+    let usages = nexo::open(root, &cx).unwrap().collect().unwrap().usages;
     assert_eq!(
         format(&usages, &cx),
         "font | fx:other |  | glyphs/a.yml:4 | glyph b font\nfont | fx:last |  | glyphs/a.yml:6 | glyph a font\nsprite | fx:last |  | glyphs/a.yml:9 | glyph a texture\n"
@@ -442,7 +472,11 @@ fn memoised_run(root: &Utf8Path, memo: &Memo) -> usize {
         .unwrap();
     let fresh_cx = RunCx::default();
     let fresh = configs::open(root, &fresh_cx).unwrap().collect().unwrap();
-    assert_eq!(format(&memoised, &cx), format(&fresh, &fresh_cx));
+    assert_eq!(
+        format(&memoised.usages, &cx),
+        format(&fresh.usages, &fresh_cx)
+    );
+    assert_eq!(memoised.notes, fresh.notes);
     memo.hits.load(Ordering::Relaxed) - before
 }
 
@@ -577,7 +611,7 @@ fn packprune_folders_under_a_configs_root_change_nothing() {
         let memo = Memo::default();
         let mut source = configs::open(root, &cx).unwrap();
         source.exclude(excluded);
-        let usages = source.collect_memoised(&memo).unwrap();
+        let usages = source.collect_memoised(&memo).unwrap().usages;
         let keys: Vec<(String, Vec<u8>)> = memo.entries.lock().unwrap().keys().cloned().collect();
         (
             format(&usages, &cx),
@@ -679,7 +713,7 @@ fn nexo_usages_follow_the_mappings_of_the_obfuscated_pack() {
             .contains(&root.join("Nexo/pack/.deobfCachedPacks"))
     );
 
-    let unbound = source.collect().unwrap();
+    let unbound = source.collect().unwrap().usages;
     assert_eq!(
         unmatched(&unbound, &pack),
         [
@@ -690,7 +724,7 @@ fn nexo_usages_follow_the_mappings_of_the_obfuscated_pack() {
     );
 
     assert_eq!(source.bind_pack(&pack), None);
-    let usages = source.collect().unwrap();
+    let usages = source.collect().unwrap().usages;
     assert!(
         unmatched(&usages, &pack).is_empty(),
         "{}",
@@ -719,7 +753,8 @@ fn nexo_usages_keep_their_names_without_exactly_one_matching_mappings_file() {
         &nexo::open(&root.join("Nexo"), &cx)
             .unwrap()
             .collect()
-            .unwrap(),
+            .unwrap()
+            .usages,
         &cx,
     );
     let bound = |warning: Option<&str>| {
@@ -732,7 +767,7 @@ fn nexo_usages_keep_their_names_without_exactly_one_matching_mappings_file() {
             ),
             None => assert_eq!(said, None),
         }
-        assert_eq!(format(&source.collect().unwrap(), &cx), unbound);
+        assert_eq!(format(&source.collect().unwrap().usages, &cx), unbound);
     };
 
     bound(None);
