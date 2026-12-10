@@ -1163,6 +1163,52 @@ fn a_merged_file_whose_overrides_disagree_is_left_alone() {
     assert_eq!(models, [&TEXT.as_bytes().to_vec()]);
 }
 
+/// UUID-named `minecraft:` models in a view the client jar cannot verify are not roots: identical-models merges
+/// them, and the oracle proves the merge.
+#[test]
+fn identical_uuid_named_minecraft_models_merge_in_an_unverified_view() {
+    const A: &str = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+    const B: &str = "5f6e7d8c-9b0a-4f1e-8d2c-3b4a5f6e7d8c";
+    const MODEL: &str = r#"{"textures": {"particle": "minecraft:block/stone"}}"#;
+    let item = |uuid| {
+        format!(r#"{{"model": {{"type": "minecraft:model", "model": "minecraft:item/{uuid}"}}}}"#)
+    };
+    let (item_a, item_b) = (item(A), item(B));
+    let (model_a, model_b) = (
+        format!("assets/minecraft/models/item/{A}.json"),
+        format!("assets/minecraft/models/item/{B}.json"),
+    );
+    let fixture = Fixture::new();
+    let input = fixture.pack(
+        "in",
+        &[
+            (
+                "pack.mcmeta",
+                r#"{"pack": {"min_format": 34, "max_format": 88, "description": "t"}}"#,
+            ),
+            ("assets/fx/items/a.json", &item_a),
+            ("assets/fx/items/b.json", &item_b),
+            (&model_a, MODEL),
+            (&model_b, MODEL),
+        ],
+    );
+    let mut request = fixture.request(&input, "out.zip");
+    request.profile.passes = Some(PassSelection::Names(vec!["identical-models".into()]));
+
+    let summary = optimise(&request).unwrap();
+
+    let merged = summary
+        .passes
+        .iter()
+        .find(|pass| pass.pass == "identical-models")
+        .unwrap();
+    assert_eq!(merged.files_after, merged.files_before - 1, "{merged:?}");
+    let proof = summary.proof.expect("identical-models changed the pack");
+    assert_eq!(proof.differing_keys, 0);
+    let written = entries(&request.output);
+    assert!(written.contains_key(&model_a) != written.contains_key(&model_b));
+}
+
 /// A lossy graph pass's scope is checked against the input path of a file the lossless passes renamed.
 #[test]
 fn a_lossy_pass_scope_follows_the_lossless_renames() {
