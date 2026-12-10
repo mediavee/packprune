@@ -1,20 +1,25 @@
 {
-  "client": "26.2",
-  "why": "Each rule was read in the 26.2 client (unobfuscated). path: fields of the registry entry, / between steps, * for every value of an object or element of an array. The rest is a UsageRule.",
+  "client": "26.2, 26.3",
+  "why": "Each rule was read in the 26.2 client (unobfuscated) or, when it says 26.3, in the 26.3 client. A data pack is for one version, so a rule matches the fields of its own version only. path: fields of the registry entry, / between steps, * for every value of an object or element of an array. The rest is a UsageRule.",
   "registries": {
     "painting_variant": [
       {"path": "asset_id", "kind": "sprite", "atlas": "minecraft:paintings", "why": "PaintingRenderer: paintingsAtlas.getSprite(variant.assetId())"}
     ],
     "trim_pattern": [
-      {"path": "asset_id", "kind": "sprite", "atlas": "minecraft:armor_trims", "id": "{namespace}:trims/entity/*/{path}_*", "why": "ArmorTrim.layerAssetId: <pattern namespace>:trims/entity/<layer>/<pattern path>_<material suffix>"}
+      {"path": "asset_id", "kind": "sprite", "atlas": "minecraft:armor_trims", "id": "{namespace}:trims/entity/*/{path}_*", "quiet": true, "why": "ArmorTrim.layerAssetId: <pattern namespace>:trims/entity/<layer>/<pattern path>_<material suffix>; quiet: 26.3 has no armor_trims atlas, and the rule below reports a missing texture in both versions"},
+      {"path": "asset_id", "kind": "sprite", "id": "{namespace}:trims/entity/*/{path}", "why": "26.3 EquipmentLayerRenderer.TrimTextureKey: textures/trims/entity/<layer>/<pattern path>.png, paletted at render time; in 26.2 the armor_trims atlas permutes the same texture"}
     ],
     "trim_material": [
       {"path": "asset_name", "kind": "sprite", "atlas": "minecraft:armor_trims", "id": "*:trims/entity/*/*_{value}", "why": "ArmorTrim.layerAssetId: the material's suffix ends the sprite id, in the pattern's namespace"},
-      {"path": "override_armor_assets/*", "kind": "sprite", "atlas": "minecraft:armor_trims", "id": "*:trims/entity/*/*_{value}", "why": "MaterialAssetGroup.assetId: the suffix for one equipment asset"}
+      {"path": "override_armor_assets/*", "kind": "sprite", "atlas": "minecraft:armor_trims", "id": "*:trims/entity/*/*_{value}", "why": "MaterialAssetGroup.assetId: the suffix for one equipment asset"},
+      {"path": "palette_id", "kind": "sprite", "id": "{namespace}:palettes/{path}", "why": "26.3 TrimMaterial.paletteId: Palette.ID_CONVERTER, textures/palettes/<path>.png"}
     ],
     "banner_pattern": [
       {"path": "asset_id", "kind": "sprite", "atlas": "minecraft:banner_patterns", "id": "{namespace}:entity/banner/{path}", "why": "Sheets.BANNER_MAPPER prefix entity/banner"},
       {"path": "asset_id", "kind": "sprite", "atlas": "minecraft:shield_patterns", "id": "{namespace}:entity/shield/{path}", "why": "Sheets.SHIELD_MAPPER prefix entity/shield"}
+    ],
+    "decorated_pot_pattern": [
+      {"path": "asset_id", "kind": "sprite", "atlas": "minecraft:decorated_pot", "id": "{namespace}:entity/decorated_pot/{path}", "why": "26.3 data registry; DecoratedPotRenderer: Sheets.DECORATED_POT_MAPPER prefix entity/decorated_pot"}
     ],
     "jukebox_song": [
       {"path": "sound_event", "kind": "sound_event", "why": "JukeboxSong.soundEvent, an id or an inline {sound_id}"}

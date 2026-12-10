@@ -1,0 +1,4 @@
+sprite | viki:entity/decorated_pot/crest_pottery_pattern | minecraft:decorated_pot | input!data/viki/decorated_pot_pattern/crest.json asset_id | 
+sprite | viki:palettes/trim/ruby |  | input!data/viki/trim_material/ruby.json palette_id | 
+sprite | viki:trims/entity/*/bolt2_* | minecraft:armor_trims | input!data/viki/trim_pattern/bolt2.json asset_id |  | quiet
+sprite | viki:trims/entity/*/bolt2 |  | input!data/viki/trim_pattern/bolt2.json asset_id | 
