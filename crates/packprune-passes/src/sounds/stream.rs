@@ -64,13 +64,23 @@ impl Pass for StreamSounds {
         })?;
         let mut edits = Edits::default();
         let mut metadata = BTreeMap::new();
+        let (
+            mut in_scope_jsons,
+            mut unreadable_jsons,
+            mut already_streamed,
+            mut preloaded,
+            mut within_threshold,
+            mut missing_or_unreadable,
+        ) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
         for (physical, file) in &cx.pack.files {
             if cx.layout.kinds.get(physical) != Some(&FileKind::SoundsJson)
                 || !cx.scope.contains(physical)
             {
                 continue;
             }
+            in_scope_jsons += 1;
             let Ok(arrays) = sound_arrays(&file.blob) else {
+                unreadable_jsons += 1;
                 continue;
             };
             let logical = cx
@@ -92,13 +102,19 @@ impl Pass for StreamSounds {
                     let Some(name) = name else {
                         continue;
                     };
-                    if entry.path("type").as_str() == Some("event")
-                        || entry.path("preload").value == Value::Bool(true)
-                        || entry.path("stream").value == Value::Bool(true)
-                    {
+                    if entry.path("type").as_str() == Some("event") {
+                        continue;
+                    }
+                    if entry.path("stream").value == Value::Bool(true) {
+                        already_streamed += 1;
+                        continue;
+                    }
+                    if entry.path("preload").value == Value::Bool(true) {
+                        preloaded += 1;
                         continue;
                     }
                     let Some(id) = ResourceId::parse(&cx.run.interner, name) else {
+                        missing_or_unreadable += 1;
                         continue;
                     };
                     let path = format!(
@@ -107,9 +123,11 @@ impl Pass for StreamSounds {
                         cx.run.interner.resolve(id.path)
                     );
                     let Ok(base) = PhysPath::new(&path) else {
+                        missing_or_unreadable += 1;
                         continue;
                     };
                     let Ok(overlay) = PhysPath::new(&format!("{layer}{path}")) else {
+                        missing_or_unreadable += 1;
                         continue;
                     };
                     let target = if cx.pack.files.contains_key(&overlay) {
@@ -123,14 +141,18 @@ impl Pass for StreamSounds {
                             .get(&target)
                             .and_then(|file| Ogg::read(&file.blob))
                     });
-                    let Some(ogg) = ogg.filter(|ogg| {
-                        ogg.seconds() > options.seconds
-                            || options
-                                .max_pcm_bytes
-                                .is_some_and(|cap| ogg.pcm_bytes() > cap)
-                    }) else {
+                    let Some(ogg) = ogg else {
+                        missing_or_unreadable += 1;
                         continue;
                     };
+                    let exceeds = ogg.seconds() > options.seconds
+                        || options
+                            .max_pcm_bytes
+                            .is_some_and(|cap| ogg.pcm_bytes() > cap);
+                    if !exceeds {
+                        within_threshold += 1;
+                        continue;
+                    }
                     let mut splice = stream(entry, input);
                     splice.range.start += range.start;
                     splice.range.end += range.start;
@@ -153,8 +175,54 @@ impl Pass for StreamSounds {
                     .insert(physical.clone(), json::splice(&file.blob, splices).into());
             }
         }
+        if edits.changes.is_empty() {
+            if in_scope_jsons == 0 {
+                edits
+                    .changes
+                    .push("no sound streamed: no sounds.json in scope".into());
+            } else {
+                let mut reasons = Vec::new();
+                if within_threshold > 0 {
+                    let limit = match options.max_pcm_bytes {
+                        Some(cap) => {
+                            format!("{} s and {cap} B PCM", format_seconds(options.seconds))
+                        }
+                        None => format!("{} s", format_seconds(options.seconds)),
+                    };
+                    reasons.push(format!("{within_threshold} at most {limit}"));
+                }
+                if already_streamed > 0 {
+                    reasons.push(format!("{already_streamed} already streamed"));
+                }
+                if preloaded > 0 {
+                    reasons.push(format!("{preloaded} preloaded"));
+                }
+                if missing_or_unreadable > 0 {
+                    reasons.push(format!(
+                        "{missing_or_unreadable} without a readable pack .ogg"
+                    ));
+                }
+                if reasons.is_empty() {
+                    if unreadable_jsons > 0 {
+                        reasons.push("sounds.json is not valid JSON".into());
+                    } else {
+                        reasons.push("no candidate sound entries".into());
+                    }
+                }
+                edits
+                    .changes
+                    .push(format!("no sound streamed: {}", reasons.join(", ")));
+            }
+        }
         Ok(edits)
     }
+}
+
+fn format_seconds(value: f64) -> String {
+    format!("{value:.2}")
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .into()
 }
 
 fn sound_arrays(bytes: &[u8]) -> Result<Vec<(String, Range<usize>)>, json::JsonError> {

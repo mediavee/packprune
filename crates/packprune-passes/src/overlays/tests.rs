@@ -295,6 +295,17 @@ fn floor_below_all_overlays_changes_nothing() {
     )
     .unwrap();
     assert_eq!(entries(&result.state.pack), before);
+    assert_eq!(
+        result.reports[0].changes.len(),
+        1,
+        "{:?}",
+        result.reports[0].changes
+    );
+    assert!(
+        result.reports[0].changes[0].contains("format 30"),
+        "{:?}",
+        result.reports[0].changes
+    );
 }
 
 #[test]

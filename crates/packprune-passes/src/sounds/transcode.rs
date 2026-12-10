@@ -180,11 +180,12 @@ pub(super) fn transcode(
     name: &'static str,
 ) -> Result<Edits, PassError> {
     let mut planned = Vec::new();
+    let convert = matches!(selections[0].audio, Audio::Convert);
+    let (mut in_scope_ogg, mut unreadable_ogg) = (0usize, 0usize);
     for (path, entry) in &cx.pack.files {
         if !cx.scope.contains(path) {
             continue;
         }
-        let convert = matches!(selections[0].audio, Audio::Convert);
         let mut selected = Vec::new();
         if convert {
             let Some(logical) = cx.layout.split(path).1 else {
@@ -205,7 +206,9 @@ pub(super) fn transcode(
             if !path.as_str().ends_with(".ogg") {
                 continue;
             }
+            in_scope_ogg += 1;
             let Some(info) = Ogg::read(&entry.blob) else {
+                unreadable_ogg += 1;
                 continue;
             };
             for selection in selections {
@@ -328,6 +331,41 @@ pub(super) fn transcode(
                 }
             }
         }
+    }
+    if edits.changes.is_empty() {
+        let plural = |n: usize| if n == 1 { "" } else { "s" };
+        let reason = if convert {
+            "no non-Ogg sound in scope to convert".into()
+        } else if in_scope_ogg == 0 {
+            "no Ogg sound in scope".into()
+        } else if unreadable_ogg == in_scope_ogg {
+            format!(
+                "kept {unreadable_ogg} Ogg sound{}: not a readable Ogg Vorbis stream",
+                plural(unreadable_ogg)
+            )
+        } else {
+            let readable = in_scope_ogg - unreadable_ogg;
+            match selections {
+                [selection] => match selection.audio {
+                    Audio::Rate => format!(
+                        "no sound resampled: all {readable} Ogg sound{} at most {} Hz",
+                        plural(readable),
+                        selection.options.cap.expect("sound-rate has a cap")
+                    ),
+                    Audio::Mono => format!(
+                        "no sound downmixed: none of {readable} Ogg sound{} is stereo",
+                        plural(readable)
+                    ),
+                    Audio::Ogg => "no Ogg sound matched the pass's scope".into(),
+                    Audio::Convert => "no non-Ogg sound in scope to convert".into(),
+                },
+                _ => format!(
+                    "no sound transcoded: none of {readable} Ogg sound{} matched the enabled targets",
+                    plural(readable)
+                ),
+            }
+        };
+        edits.changes.push(reason);
     }
     Ok(edits)
 }
@@ -573,6 +611,15 @@ fn run(job: &Job<'_>, name: &'static str) -> Result<Outcome, PassError> {
     if !convert && !mono && options.cap.is_none() && output.len() >= entry.blob.len() {
         return Ok(Outcome::Kept(format!(
             "kept {path}: transcoded Ogg would not be smaller"
+        )));
+    }
+    if !convert
+        && (mono || options.cap.is_some())
+        && loss.pcm_after >= loss.pcm_before
+        && output.len() >= entry.blob.len()
+    {
+        return Ok(Outcome::Kept(format!(
+            "kept {path}: transcoded Ogg saves neither PCM memory nor bytes"
         )));
     }
     let change = format!(

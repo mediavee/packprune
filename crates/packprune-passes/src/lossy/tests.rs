@@ -989,3 +989,58 @@ fn png_alpha_shortcut_matches_full_image_loss() {
             .is_none()
     );
 }
+
+#[test]
+fn noop_texel_downscale_and_prune_unnamed_sprites_report_a_reason() {
+    let empty = files();
+    let fixture = Fixture::new();
+
+    let texel_empty = texel(&empty, "");
+    assert!(texel_empty.reports[0].changed.is_empty());
+    assert_eq!(
+        texel_empty.reports[0].changes.len(),
+        1,
+        "{:?}",
+        texel_empty.reports[0].changes
+    );
+
+    let texel_out_of_scope = fixture.execute(
+        &texture(256, &[NORTH]),
+        &super::texel::TexelDownscale,
+        "",
+        Scope::matching(|_| false),
+        &[],
+    );
+    assert!(texel_out_of_scope.reports[0].changed.is_empty());
+    assert_eq!(
+        texel_out_of_scope.reports[0].changes.len(),
+        1,
+        "{:?}",
+        texel_out_of_scope.reports[0].changes
+    );
+    assert!(
+        texel_out_of_scope.reports[0].changes[0].contains("outside scope"),
+        "{:?}",
+        texel_out_of_scope.reports[0].changes
+    );
+
+    let prune_empty = fixture.execute(
+        &empty,
+        &super::prune::PruneUnnamedSprites,
+        "",
+        Scope::all(),
+        &[],
+    );
+    assert!(prune_empty.reports[0].changed.is_empty());
+    assert_eq!(
+        prune_empty.reports[0].changes.len(),
+        1,
+        "{:?}",
+        prune_empty.reports[0].changes
+    );
+    assert!(
+        prune_empty.reports[0].changes[0].contains("no single atlas source"),
+        "{:?}",
+        prune_empty.reports[0].changes
+    );
+}
