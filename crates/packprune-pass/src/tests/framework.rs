@@ -631,6 +631,7 @@ fn named_orphan() -> [packprune_graph::SourceUsages; 1] {
             reason: None,
             declares: None,
             quiet: false,
+            weak: false,
         }],
     }]
 }

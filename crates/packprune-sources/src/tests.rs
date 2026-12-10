@@ -112,6 +112,28 @@ fn nexo_fixture_usages() {
             .filter(|u| u.location.starts_with("items/arms.yml:"))
             .all(|u| u.declares.is_some())
     );
+    // Nexo reads textures, models and sound files only to build the pack; the server sends the other kinds, and a
+    // camera overlay, to players by name.
+    use packprune_graph::UsageKind::{Equipment, Font, ItemDefinition, SoundEvent, TooltipStyle};
+    for u in &usages {
+        let runtime = matches!(
+            u.kind,
+            ItemDefinition | Font | SoundEvent | Equipment | TooltipStyle
+        ) || u
+            .reason
+            .as_deref()
+            .is_some_and(|r| r.ends_with("camera_overlay"));
+        let resolved = !u
+            .reason
+            .as_deref()
+            .is_some_and(|r| r.starts_with("unresolvable"));
+        assert_eq!(u.weak, resolved && !runtime, "{u:?}");
+    }
+    assert!(
+        usages
+            .iter()
+            .any(|u| u.weak && u.kind == packprune_graph::UsageKind::Path)
+    );
 }
 
 #[test]
@@ -732,6 +754,12 @@ fn nexo_usages_follow_the_mappings_of_the_obfuscated_pack() {
 
     assert_eq!(source.bind_pack(&pack), None);
     let usages = source.collect().unwrap().usages;
+    let glyph: Vec<bool> = usages
+        .iter()
+        .filter(|u| u.location == "glyphs/ui.yml:2")
+        .map(|u| u.weak)
+        .collect();
+    assert_eq!(glyph, [true, true], "the obfuscated name stays weak");
     assert!(
         unmatched(&usages, &pack).is_empty(),
         "{}",

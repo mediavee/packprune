@@ -254,7 +254,8 @@ impl Reached {
             .collect()
     }
 
-    /// The physical paths a source names by path (a keep-list `path:`): a pass that moves one loses its protection.
+    /// The physical paths a source names by path (a keep-list `path:`) and roots: a pass that moves one loses its
+    /// protection.
     pub fn pinned_paths(&self) -> BTreeSet<PhysPath> {
         self.source_roots
             .iter()
@@ -262,6 +263,10 @@ impl Reached {
                 root.usages
                     .iter()
                     .any(|usage| usage.kind == UsageKind::Path.id())
+                    && self
+                        .files
+                        .get(&root.path)
+                        .is_some_and(|file| file.root.is_some())
             })
             .map(|root| root.path.clone())
             .collect()
@@ -494,6 +499,9 @@ pub struct Usage {
     pub reason: Option<String>,
     pub declares: Option<String>,
     pub quiet: bool,
+    /// The server reads the name only to build pack files that name the target themselves: the usage roots the file
+    /// only where no other root reaches it, so elsewhere a pass may rename it.
+    pub weak: bool,
 }
 
 #[derive(Debug, thiserror::Error)]

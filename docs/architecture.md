@@ -72,7 +72,9 @@ step reads it, and a failed step writes nothing.
    them. A file reached in any view is kept.
 4. **Usage sources.** Server-side data names items, models, sprites, sounds and paths that no pack file
    references. `keep` (a YAML keep-list), `configs` (plugin YAML, JSON and properties files), `datapacks` and
-   `nexo` turn that data into `Usage`s, which become roots. `prune_unused` turns declared items into roots only
+   `nexo` turn that data into `Usage`s, which become roots. A weak usage, a name the server reads only to build pack
+   files that name the target themselves, roots its file only in a view where no other root reaches it: elsewhere a
+   pass may rename the file. `prune_unused` turns declared items into roots only
    when a source uses them. A config file no parser reads is scanned as text, every id-like word a quiet usage under
    every rule, with one warning per file; past 50,000 distinct words it is refused. Sources never read the run's own cache or report folders. `--expect-report` refuses
    the run when this analysis differs from a report an operator reviewed.

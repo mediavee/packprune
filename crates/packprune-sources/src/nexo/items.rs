@@ -11,7 +11,7 @@ use super::{
     keys::{
         self, ARMOR, ARMOR_ID, ARMOR_LAYERS, CUSTOM_MODEL_DATA, DEFAULT_MATERIAL, Form,
         GENERATED_NAMESPACE, ITEM_MODEL_COMPONENT, ITEM_MODEL_SECTION, MATERIAL, MECHANICS,
-        NEXO_ITEM, PACK, PACK_BBMODEL, PACK_MODEL, PACK_TEXTURES, TEMPLATE,
+        NEXO_ITEM, PACK, PACK_BBMODEL, PACK_MODEL, PACK_TEXTURES, Read, TEMPLATE,
     },
 };
 use crate::{document::Node, rules::usage};
@@ -145,7 +145,7 @@ fn item(
             };
             for value in values {
                 for kind in &rule.kinds {
-                    claims.value(*kind, value, rule.form, file, reason.clone());
+                    claims.value(*kind, value, rule.form, rule.read, file, reason.clone());
                 }
             }
         }
@@ -166,6 +166,7 @@ fn item(
                 Model,
                 &id.to_lowercase().replace(' ', "_"),
                 Form::AsWritten,
+                Read::Build,
                 format!("{file}:{}", pack.key_line),
                 format!(
                     "item {id} Pack names no model or texture: the model is named after the item"
@@ -188,6 +189,7 @@ fn item(
                 ItemDefinition,
                 &name,
                 Form::AsWritten,
+                Read::Runtime,
                 format!("{file}:{}", cmd.line),
                 format!("item {id} custom_model_data: a case of the definition of its material"),
             );
@@ -202,6 +204,7 @@ fn item(
             ItemDefinition,
             &format!("{GENERATED_NAMESPACE}:{}", id.to_lowercase()),
             Form::AsWritten,
+            Read::Runtime,
             format!("{file}:{}", section.key_line),
             format!("item {id}: the definition Nexo generates for it"),
         );
@@ -214,6 +217,7 @@ fn item(
                 Equipment,
                 &format!("{GENERATED_NAMESPACE}:{}", text.trim().to_lowercase()),
                 Form::AsWritten,
+                Read::Runtime,
                 format!("{file}:{}", armor_id.line),
                 format!("item {id} CustomArmor.id: the equipment asset Nexo generates"),
             );
@@ -224,6 +228,7 @@ fn item(
                     Sprite,
                     texture,
                     Form::WithoutPng,
+                    Read::Build,
                     file,
                     format!("item {id} {ARMOR}.{layer}"),
                 );

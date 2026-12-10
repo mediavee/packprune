@@ -14,8 +14,8 @@ use crate::{
 };
 use keys::{
     DEFAULT_FONT, DEFAULT_FONT_SETTING, EVENT, Form, GLYPH_ANIMATED, GLYPH_FONT, GLYPH_TEXTURE,
-    GLYPHS, ITEMS, PREFER_ITEM_MODELS, RECIPES, SETTINGS, SOUND_EXTENSION, SOUND_FILES, SOUND_ID,
-    SOUND_REFERENCE, SOUND_TYPE, SOUNDS, SOUNDS_ENTRIES, SOUNDS_GENERATE, YAML,
+    GLYPHS, ITEMS, PREFER_ITEM_MODELS, RECIPES, Read, SETTINGS, SOUND_EXTENSION, SOUND_FILES,
+    SOUND_ID, SOUND_REFERENCE, SOUND_TYPE, SOUNDS, SOUNDS_ENTRIES, SOUNDS_GENERATE, YAML,
 };
 
 pub fn open(path: &Utf8Path, cx: &RunCx) -> Result<Box<dyn UsageSource>, SourceError> {
@@ -204,6 +204,7 @@ fn usages(
                     UsageKind::Font,
                     value,
                     Form::AsWritten,
+                    Read::Runtime,
                     file,
                     format!("glyph {id} {GLYPH_FONT}"),
                 );
@@ -212,6 +213,7 @@ fn usages(
                     UsageKind::Font,
                     font,
                     Form::AsWritten,
+                    Read::Runtime,
                     format!("{file}:{}", glyph.key_line),
                     format!("glyph {id} default font"),
                 );
@@ -228,6 +230,7 @@ fn usages(
                     UsageKind::Sprite,
                     texture,
                     Form::WithoutPng,
+                    Read::Build,
                     file,
                     format!("glyph {id} {GLYPH_TEXTURE}"),
                 );
@@ -263,6 +266,7 @@ fn sound_entries(sounds: &Node, claims: &mut Claims<'_>) -> Result<(), SourceErr
             UsageKind::SoundEvent,
             id,
             Form::AsWritten,
+            Read::Runtime,
             SOUNDS,
             format!("sound event {name}"),
         );
@@ -276,6 +280,7 @@ fn sound_entries(sounds: &Node, claims: &mut Claims<'_>) -> Result<(), SourceErr
                     UsageKind::SoundEvent,
                     reference,
                     Form::AsWritten,
+                    Read::Runtime,
                     SOUNDS,
                     format!("sound event {name} {SOUND_REFERENCE}"),
                 );
@@ -295,7 +300,7 @@ fn sound_entries(sounds: &Node, claims: &mut Claims<'_>) -> Result<(), SourceErr
                         let reason = format!("sound event {name} {key}");
                         let written = text.strip_suffix(SOUND_EXTENSION).unwrap_or(text);
                         if let Some(id) = ResourceId::parse(&claims.cx.interner, written) {
-                            claims.add(usage(
+                            claims.weak(usage(
                                 UsageKind::Path,
                                 &format!(
                                     "assets/{}/sounds/{}{}",
@@ -335,6 +340,10 @@ impl Claims<'_> {
         u.declares = self.declaration.clone();
         self.out.push(u);
     }
+    fn weak(&mut self, mut u: Usage) {
+        u.weak = true;
+        self.add(u);
+    }
     fn unresolvable(&mut self, kind: UsageKind, written: &str, location: String, reason: String) {
         self.add(usage(
             kind,
@@ -343,24 +352,51 @@ impl Claims<'_> {
             Some(format!("unresolvable: {reason}")),
         ));
     }
-    fn value(&mut self, kind: UsageKind, node: &Node, form: Form, file: &str, reason: String) {
+    fn value(
+        &mut self,
+        kind: UsageKind,
+        node: &Node,
+        form: Form,
+        read: Read,
+        file: &str,
+        reason: String,
+    ) {
         if let Some(text) = node.text().map(str::trim).filter(|s| !s.is_empty()) {
-            self.id(kind, text, form, format!("{file}:{}", node.line), reason);
+            self.id(
+                kind,
+                text,
+                form,
+                read,
+                format!("{file}:{}", node.line),
+                reason,
+            );
         }
     }
-    fn id(&mut self, kind: UsageKind, written: &str, form: Form, location: String, reason: String) {
+    fn id(
+        &mut self,
+        kind: UsageKind,
+        written: &str,
+        form: Form,
+        read: Read,
+        location: String,
+        reason: String,
+    ) {
         let text = match form {
             Form::AsWritten => written,
             Form::DropExtension => written.rsplit_once('.').map(|(s, _)| s).unwrap_or(written),
             Form::WithoutPng => written.strip_suffix(".png").unwrap_or(written),
         };
         if let Some(id) = ResourceId::parse(&self.cx.interner, text) {
-            self.add(usage(
+            let u = usage(
                 kind,
                 &id.display(&self.cx.interner).to_string(),
                 location,
                 Some(reason),
-            ));
+            );
+            match read {
+                Read::Build => self.weak(u),
+                Read::Runtime => self.add(u),
+            }
         } else {
             self.unresolvable(
                 kind,

@@ -215,38 +215,50 @@ impl<'a> UsageRoots<'a> {
         }
     }
 
-    pub(crate) fn reason(&self, physical: &PhysPath) -> Option<String> {
+    /// The reason of the first usage that roots `physical`, among the weak ones or the others.
+    pub(crate) fn reason(&self, physical: &PhysPath, weak: bool) -> Option<String> {
         self.roots
             .get(physical)
-            .and_then(|indices| self.first_rooting(indices))
+            .and_then(|indices| self.first_rooting(indices, weak))
             .map(|index| self.named[index].reason())
     }
 
-    /// A usage that is no unused declaration's roots `physical`: [`Self::reason`] is `Some`.
+    /// A usage that is no unused declaration's and not weak roots `physical`: [`Self::reason`] is `Some`.
     pub(crate) fn roots_file(&self, physical: &PhysPath) -> bool {
-        self.roots
-            .get(physical)
-            .is_some_and(|indices| self.first_rooting(indices).is_some())
+        self.reason(physical, false).is_some()
     }
 
     /// The unused declarations whose usages name `physical`, when no other usage roots it.
     pub(crate) fn unused_owners(&self, physical: &PhysPath) -> BTreeSet<String> {
         match self.roots.get(physical) {
-            Some(indices) if self.first_rooting(indices).is_none() => indices
-                .iter()
-                .filter_map(|index| self.unused_owners.get(index).cloned())
-                .collect(),
+            Some(indices)
+                if self.first_rooting(indices, false).is_none()
+                    && self.first_rooting(indices, true).is_none() =>
+            {
+                indices
+                    .iter()
+                    .filter_map(|index| self.unused_owners.get(index).cloned())
+                    .collect()
+            }
             _ => BTreeSet::new(),
         }
     }
 
-    /// Every file a usage roots, with the reason of the first usage that does.
-    pub(crate) fn reasons(&self) -> Vec<(PhysPath, String)> {
+    /// Every file a usage roots, with the reason of the first usage that does, and whether only weak usages do.
+    pub(crate) fn reasons(&self) -> Vec<(PhysPath, String, bool)> {
         self.roots
             .iter()
             .filter_map(|(physical, indices)| {
-                self.first_rooting(indices)
-                    .map(|index| (physical.clone(), self.named[index].reason()))
+                let strong = self.first_rooting(indices, false);
+                strong
+                    .or_else(|| self.first_rooting(indices, true))
+                    .map(|index| {
+                        (
+                            physical.clone(),
+                            self.named[index].reason(),
+                            strong.is_none(),
+                        )
+                    })
             })
             .collect()
     }
@@ -266,11 +278,10 @@ impl<'a> UsageRoots<'a> {
             .collect()
     }
 
-    fn first_rooting(&self, indices: &BTreeSet<usize>) -> Option<usize> {
-        indices
-            .iter()
-            .copied()
-            .find(|index| !self.unused_owners.contains_key(index))
+    fn first_rooting(&self, indices: &BTreeSet<usize>, weak: bool) -> Option<usize> {
+        indices.iter().copied().find(|index| {
+            !self.unused_owners.contains_key(index) && self.named[*index].usage.weak == weak
+        })
     }
 
     pub(crate) fn summaries(&self) -> Vec<SourceInfo> {
