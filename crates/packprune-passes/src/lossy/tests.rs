@@ -773,6 +773,110 @@ fn prune_keeps_directory_sprites_a_usage_a_model_a_font_or_the_client_names() {
     assert_eq!(bytes(&out, SCOPE), listed()[SCOPE]);
 }
 
+/// A pre-1.19.3 client (format < 12) has no atlas files: its models stitch `textures/<path>.png` directly, so a
+/// sprite one of its models names stays even when a newer view's directory listing is all that loads it there.
+#[test]
+fn prune_keeps_a_listed_texture_a_pre_atlas_view_names() {
+    let fixture = Fixture::new();
+    let mut files = listed();
+    text(
+        &mut files,
+        "pack.mcmeta",
+        r#"{"pack":{"min_format":9,"max_format":88,"description":"t"},"overlays":{"entries":[{"formats":[18,88],"directory":"new"}]}}"#,
+    );
+    let atlas = files.remove(ATLAS).unwrap();
+    files.insert(format!("new/{ATLAS}"), atlas);
+    text(
+        &mut files,
+        "assets/fx/items/scope.json",
+        r#"{"model":{"type":"minecraft:model","model":"fx:item/scope"}}"#,
+    );
+    let model =
+        |texture: &str| format!(r##"{{"textures":{{"a":"{texture}"}},"elements":[{NORTH}]}}"##);
+    text(
+        &mut files,
+        "assets/fx/models/item/scope.json",
+        &model("fx:guns/scope"),
+    );
+    files.insert(BIG.into(), files[SCOPE].clone());
+    text(
+        &mut files,
+        "new/assets/fx/models/item/scope.json",
+        &model("fx:item/big"),
+    );
+    let proof = prune_listed(&fixture, &files, &[], true);
+    assert!(has(&proof, SCOPE), "{:#?}", proof.reports[0].changes);
+}
+
+#[test]
+fn prune_keeps_a_listed_texture_whose_metadata_a_source_pins() {
+    let fixture = Fixture::new();
+    let mut files = listed();
+    let meta = format!("{SCOPE}.mcmeta");
+    text(&mut files, &meta, r#"{"texture":{"blur":true}}"#);
+    let cx = fixture.context();
+    let state = cx.analyse(pack(&files)).unwrap();
+    let kept = Kept {
+        names: BTreeSet::new(),
+        pinned: BTreeSet::from([physical(&meta)]),
+    };
+    let out = run(
+        &cx,
+        &kept,
+        &state,
+        &[Enabled {
+            pass: &super::prune::PruneUnnamedSprites,
+            scope: Scope::all(),
+            options: toml::Table::new(),
+        }],
+    )
+    .unwrap();
+    assert_eq!(bytes(&out, SCOPE), files[SCOPE]);
+    assert_eq!(bytes(&out, &meta), files[&meta]);
+}
+
+/// An atlas wider than the client's 16384 px limit still measures what a removal saves, and a region with a zero
+/// divisor is a sprite of unknown size, not one of `i64::MAX`.
+#[test]
+fn prune_measures_an_atlas_over_the_limit_and_skips_a_zero_divisor() {
+    let fixture = Fixture::new();
+    let mut files = listed();
+    let strip = |width: u32| {
+        rgba_png(&Image {
+            width,
+            height: 1,
+            rgba: [9, 9, 9, 255].repeat(width as usize),
+        })
+        .unwrap()
+    };
+    files.insert(SCOPE.into(), strip(16384));
+    files.insert("assets/fx/textures/sheet.png".into(), strip(4));
+    atlas(
+        &mut files,
+        &[
+            r#"{"type":"directory","source":"guns","prefix":"guns/"}"#.into(),
+            r#"{"type":"unstitch","resource":"fx:sheet","divisor_x":0,"divisor_y":1,"regions":[{"sprite":"fx:part","x":0,"y":0,"width":1,"height":1}]}"#.into(),
+        ],
+    );
+    let proof = prune_listed(&fixture, &files, &[], true);
+    assert!(!has(&proof, SCOPE));
+    let report = &proof.reports[0];
+    assert!(
+        report
+            .changes
+            .iter()
+            .any(|line| line.contains("the client fails to load it")),
+        "{:#?}",
+        report.changes
+    );
+    let gpu = report
+        .measured
+        .iter()
+        .find(|record| record.metric == "gpu_bytes_saved")
+        .map(|record| record.value);
+    assert!(gpu.is_some_and(|bytes| bytes > 0.0), "{report:#?}");
+}
+
 fn png_context(path: &str, quirks: Quirks) -> FileCx {
     FileCx {
         kind: FileKind::Texture,

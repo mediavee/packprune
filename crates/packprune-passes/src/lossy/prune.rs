@@ -14,6 +14,7 @@ use packprune_pass::{Edits, Loss, LossRecord, Pass, PassCx, PassError, Stage};
 use super::{Atlases, resource_file};
 
 const MAX_TEXTURE_SIZE: i64 = 16384;
+const UNBOUNDED: i64 = 1 << 24;
 const BLOCKS: &str = "minecraft:blocks";
 /// The client's default Mipmap Levels, which only the blocks atlas applies.
 const BLOCKS_MIP: u32 = 4;
@@ -65,6 +66,13 @@ impl Pass for PruneUnnamedSprites {
                         for atlas in atlases {
                             named.insert((view, *atlas, *sprite));
                         }
+                    }
+                    // A client without atlas files (format < 12) stitches `textures/<path>.png` for the name itself,
+                    // whatever the newer views' atlases list.
+                    if let Some(texture) = resource_file(cx, *sprite, "textures", ".png") {
+                        file_users
+                            .entry(texture)
+                            .or_insert_with(|| format!("a sprite name ({})", reference.reason.0));
                     }
                 }
                 Names::File { logical, .. } if !reference.reason.0.starts_with("atlas.") => {
@@ -286,6 +294,24 @@ impl Pass for PruneUnnamedSprites {
                 edits.changes.push(format!("kept {texture}: used as {why}"));
                 continue;
             }
+            let metadata: Vec<PhysPath> = physicals
+                .iter()
+                .map(|physical| {
+                    PhysPath::new(&format!("{physical}.mcmeta")).expect("metadata path")
+                })
+                .collect();
+            if physicals
+                .iter()
+                .copied()
+                .chain(&metadata)
+                .any(|path| cx.pinned.contains(path))
+            {
+                held_files += 1;
+                edits
+                    .changes
+                    .push(format!("kept {texture}: a source pins it or its metadata"));
+                continue;
+            }
             let sprites = listed.get(&texture);
             // A listed sprite goes only with its texture: a copy the globs leave keeps it.
             if sprites.is_some() && !physicals.iter().all(|path| cx.scope.contains(path)) {
@@ -483,7 +509,8 @@ fn report(
             .iter()
             .map(|entry| stitch::mip_chain_bytes(entry.image.0, entry.image.1, mip))
             .sum();
-        (stitch::stitch(&items, max_mip, MAX_TEXTURE_SIZE), native)
+        // Unbounded, so an atlas the client cannot allocate still has a size to compare.
+        (stitch::stitch(&items, max_mip, UNBOUNDED), native)
     };
     let gpu = |stitched: Option<Stitched>| stitched.map_or(0, |stitched| stitched.gpu_bytes());
     let (before, native_before) = cost(&|_| false);
@@ -521,7 +548,7 @@ fn report(
             });
         }
     }
-    edits.changes.push(format!("memory: the 26.2 stitcher's atlas at {MAX_TEXTURE_SIZE} px, with {BLOCKS_MIP} mip levels on {BLOCKS}, none elsewhere, and no anisotropic filtering; native is the decoded sprite images and their mip levels"));
+    edits.changes.push(format!("memory: the client's atlas stitcher, with {BLOCKS_MIP} mip levels on {BLOCKS}, none elsewhere, and no anisotropic filtering; native is the decoded sprite images and their mip levels"));
 }
 
 /// A sprite's frame and decoded image in `view`: the pack's file when the view shows one, else the client's, and
@@ -587,26 +614,34 @@ fn region(region: &str, (width, height): (i64, i64)) -> Option<(i64, i64)> {
     let (divisors, fields) = region.split_once(' ')?;
     let (divisor_x, divisor_y) = divisors.split_once(',')?;
     let (divisor_x, divisor_y) = (number(divisor_x, Some(1.0))?, number(divisor_y, Some(1.0))?);
+    if !(divisor_x > 0.0 && divisor_y > 0.0) {
+        return None;
+    }
     let fields: Vec<&str> = fields.split(',').collect();
     let [_, _, region_width, region_height] = fields.as_slice() else {
         return None;
     };
     let w = (number(region_width, None)? * (width as f64 / divisor_x)).floor() as i64;
     let h = (number(region_height, None)? * (height as f64 / divisor_y)).floor() as i64;
-    (w > 0 && h > 0).then_some((w, h))
+    (w > 0 && h > 0 && w <= UNBOUNDED && h <= UNBOUNDED).then_some((w, h))
 }
 
 fn describe(stitched: Option<Stitched>) -> String {
-    match stitched {
-        Some(stitched) => format!(
-            "{}x{} at mip {}, {}",
-            stitched.width,
-            stitched.height,
-            stitched.mip_level,
-            mib(stitched.gpu_bytes())
-        ),
-        None => format!("no {MAX_TEXTURE_SIZE} px texture"),
-    }
+    let Some(stitched) = stitched else {
+        return format!("over {UNBOUNDED} px");
+    };
+    let over = if stitched.width.max(stitched.height) > MAX_TEXTURE_SIZE {
+        format!(" (over {MAX_TEXTURE_SIZE} px: the client fails to load it)")
+    } else {
+        String::new()
+    };
+    format!(
+        "{}x{} at mip {}, {}{over}",
+        stitched.width,
+        stitched.height,
+        stitched.mip_level,
+        mib(stitched.gpu_bytes())
+    )
 }
 
 fn mib(bytes: u64) -> String {
