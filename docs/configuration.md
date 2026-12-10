@@ -145,9 +145,13 @@ Scans `.yml`, `.yaml`, `.json` and `.properties` files. It recognises:
 - MiniMessage `<font:…>` and `<sprite:…>` tags and JSON text components;
 - namespaced IDs under other keys.
 
-A file that does not parse (a plugin's `{}{}` data file, a YAML syntax error, a bad properties escape) does not
-refuse the run: its text is scanned instead, every rule applied quietly to each quoted or bare word, and the run
-warns once per such file. A file the source cannot open still stops the run.
+A file that does not parse (a plugin's `{}{}` data file, a YAML syntax error, a bad properties escape, a document
+past the YAML size limit) does not refuse the run: its text is scanned instead, and the run warns once per such
+file. The scan reads every run of id characters, as written and with escapes and line continuations decoded, each
+`:`-separated part and each two adjacent parts. It applies every rule, whatever the key, and the text component
+and MiniMessage font, all quietly: only the usages that match the pack show. A sprite pairs with the blocks atlas,
+the atlases named after an `atlas` word, and those written near it. A file the source cannot open still stops the
+run.
 
 For plugin-specific keys, add a profile in `<scanned folder>/packprune-profiles/<name>.json`:
 

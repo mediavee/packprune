@@ -4,13 +4,13 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use camino::{Utf8Path, Utf8PathBuf};
-use packprune_graph::{SourceError, SubCache, Usage, UsageKind};
+use packprune_graph::{SourceError, SubCache, Usage};
 use packprune_pack::RunCx;
 use serde_json::{Value, json};
 
 use crate::{PROVIDERS, configs, datapacks, keep, nexo};
 
-fn format(usages: &[Usage], cx: &RunCx) -> String {
+pub(crate) fn format(usages: &[Usage], cx: &RunCx) -> String {
     usages
         .iter()
         .map(|u| {
@@ -108,69 +108,6 @@ fn nexo_fixture_usages() {
             .filter(|u| u.location.starts_with("items/arms.yml:"))
             .all(|u| u.declares.is_some())
     );
-}
-
-/// A config no parser reads is scanned as text with a note instead of refusing the run: every usage the file would
-/// name once fixed is still named.
-#[test]
-fn unreadable_configs_are_scanned_as_text_with_a_note() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = Utf8Path::from_path(temp.path()).unwrap();
-    fs::create_dir(root.join("packprune-profiles")).unwrap();
-    fs::write(
-        root.join("packprune-profiles/models.json"),
-        r#"{"version": 1, "name": "models", "rules": [{"key": "model", "kind": "model"}]}"#,
-    )
-    .unwrap();
-    let cx = RunCx::default();
-    let yaml = "icon:\n  model: mynamespace:item/sword\n  title: '<font:fx:hud>Shop'\nsound: \"fx:click\"\ninline: {hint: Don't, font: fx:hint}\n";
-    let properties = "sound=fx:click\nmodel=mynamespace:item/sword\n";
-    for (name, valid, broken) in [
-        ("data.json", "{}\n".to_owned(), "{}{}\n".to_owned()),
-        (
-            "menu.yml",
-            yaml.to_owned(),
-            format!("{yaml}broken: [unclosed\n"),
-        ),
-        (
-            "menu.properties",
-            properties.to_owned(),
-            format!("{properties}font=\\u12XX\n"),
-        ),
-    ] {
-        let file = root.join(name);
-        fs::write(&file, valid).unwrap();
-        let parsed = configs::open(&file, &cx).unwrap().collect().unwrap();
-        fs::write(&file, broken).unwrap();
-        let (usages, notes) = crate::notes(configs::open(&file, &cx).unwrap().collect().unwrap());
-
-        assert_eq!(notes.len(), 1, "{name}: {notes:?}");
-        assert!(
-            notes[0].starts_with(&format!("{name}: not a readable config (")),
-            "{}",
-            notes[0]
-        );
-        for usage in &parsed {
-            assert!(
-                usages
-                    .iter()
-                    .any(|u| u.kind == usage.kind && u.id.0 == usage.id.0),
-                "{name}: {:?} {} not kept by\n{}",
-                usage.kind,
-                usage.id.0,
-                format(&usages, &cx)
-            );
-        }
-        if name != "data.json" {
-            assert!(
-                usages
-                    .iter()
-                    .any(|u| u.kind == UsageKind::Model && &*u.id.0 == "mynamespace:item/sword"),
-                "{name}"
-            );
-        }
-        fs::remove_file(file).unwrap();
-    }
 }
 
 #[test]

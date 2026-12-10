@@ -49,7 +49,8 @@ use camino::Utf8PathBuf;
 use packprune_graph::{IdGlob, Usage, UsageKind};
 use packprune_pack::Digest;
 
-/// The id of a note: no rule writes it, as every id a rule writes has a namespace.
+/// The id of a note. No usage a source reads from its input has it together with the rest of [`note`]'s shape:
+/// those all carry a location.
 const NOTE: &str = "\0note";
 
 /// A note on an input a source read only in part. `UsageSource` returns usages alone, so the note travels among
@@ -66,10 +67,17 @@ fn note(text: String) -> Usage {
     }
 }
 
-/// A source's usages, and apart the notes among them.
+/// A source's usages, and apart the notes among them: every caller of `collect` passes its result through this.
 pub fn notes(usages: Vec<Usage>) -> (Vec<Usage>, Vec<String>) {
-    let (notes, usages): (Vec<Usage>, Vec<Usage>) =
-        usages.into_iter().partition(|u| &*u.id.0 == NOTE);
+    let (notes, usages): (Vec<Usage>, Vec<Usage>) = usages.into_iter().partition(|u| {
+        u.kind == UsageKind::Path
+            && &*u.id.0 == NOTE
+            && u.location.is_empty()
+            && u.atlas.is_none()
+            && u.declares.is_none()
+            && u.quiet
+            && u.reason.is_some()
+    });
     (usages, notes.into_iter().filter_map(|n| n.reason).collect())
 }
 

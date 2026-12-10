@@ -370,31 +370,32 @@ fn by_kind(reached: &Reached) -> Vec<KindSummary> {
 /// those on views, then the sources' own notes.
 fn warnings(facts: &Facts<'_>) -> Vec<String> {
     let mut notes = facts.reached.warnings.clone();
+    if !facts
+        .reached
+        .sources
+        .iter()
+        .any(|source| SERVER_DATA_SOURCES.contains(&source.id.as_str()))
+    {
+        let readers = SERVER_DATA_SOURCES.join(", ");
+        let note = format!(
+            "no source reads data packs or item components: textures only they name (entity variants, camera \
+             overlays, trims, banners) look like orphans here; keep-list them or add --source <id>=<path> with \
+             {readers}"
+        );
+        let at = notes
+            .iter()
+            .position(|note| {
+                note.starts_with("views at formats ")
+                    || note.starts_with("the pack declares no view")
+            })
+            .unwrap_or(notes.len());
+        notes.insert(at, note);
+    }
     notes.extend(facts.sources.iter().flat_map(|source| {
         source
             .notes
             .iter()
             .map(move |note| format!("source {}: {note}", source.id))
     }));
-    if facts
-        .reached
-        .sources
-        .iter()
-        .any(|source| SERVER_DATA_SOURCES.contains(&source.id.as_str()))
-    {
-        return notes;
-    }
-    let readers = SERVER_DATA_SOURCES.join(", ");
-    let note = format!(
-        "no source reads data packs or item components: textures only they name (entity variants, camera overlays, \
-         trims, banners) look like orphans here; keep-list them or add --source <id>=<path> with {readers}"
-    );
-    let at = notes
-        .iter()
-        .position(|note| {
-            note.starts_with("views at formats ") || note.starts_with("the pack declares no view")
-        })
-        .unwrap_or(notes.len());
-    notes.insert(at, note);
     notes
 }
