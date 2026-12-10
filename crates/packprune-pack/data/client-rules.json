@@ -8,6 +8,9 @@
     "post_effect_textures": {"folder": "textures/effect", "suffix": ".png"},
     "shader_includes": {"folder": "shaders/include", "suffix": ""},
     "equipment_textures": {"folder": "textures/entity/equipment", "suffix": ".png"},
+    "palettes": {"folder": "textures", "suffix": ".png"},
+    "shader_import": "moj_import",
+    "element_shade": "shade",
     "tooltip_sprites": [
       {"atlases": ["minecraft:gui"], "prefix": "tooltip/", "suffix": "_background"},
       {"atlases": ["minecraft:gui"], "prefix": "tooltip/", "suffix": "_frame"}
@@ -28,6 +31,12 @@
     "post_effect_textures": {"folder": "textures/effect", "suffix": ".png"},
     "shader_includes": {"folder": "shaders/include", "suffix": ""},
     "equipment_textures": {"folder": "textures/entity/equipment", "suffix": ".png"},
+    "trim_override_textures": {"folder": "textures/trims/entity", "suffix": ".png"},
+    "palettes": {"folder": "textures/palettes", "suffix": ".png"},
+    "shader_import": "include",
+    "element_shade": "shade_direction_override",
+    "texture_meta_palettes": true,
+    "post_effects_by_id": true,
     "tooltip_sprites": [
       {"atlases": ["minecraft:gui"], "prefix": "tooltip/", "suffix": "_background"},
       {"atlases": ["minecraft:gui"], "prefix": "tooltip/", "suffix": "_frame"}

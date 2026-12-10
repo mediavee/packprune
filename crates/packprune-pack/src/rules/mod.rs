@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use serde_json::Value;
 
@@ -37,10 +38,34 @@ pub struct ClientRules {
     pub post_effect_textures: FileRule,
     pub shader_includes: FileRule,
     pub equipment_textures: FileRule,
+    /// The texture of an equipment asset's `trim_overrides` entry, under each layer like `equipment_textures`; `None`
+    /// for a client that does not read `trim_overrides`.
+    pub trim_override_textures: Option<FileRule>,
+    /// The file a palette id names: in `paletted_permutations` atlas sources and `trim_overrides`.
+    pub palettes: FileRule,
+    pub shader_import: ShaderImport,
+    /// The model element key that sets how its faces are shaded: `shade` (a boolean), or `shade_direction_override`
+    /// (a direction, 26.3), which ignores `shade`.
+    pub element_shade: String,
+    /// A texture's `.mcmeta` section `palette.base_palette` names the palette its pixels map from (26.3).
+    pub texture_meta_palettes: bool,
+    /// The server turns on a post effect by id (`/posteffect`, `ClientboundPostEffectsPacket`, 26.3): the client may
+    /// load any of them.
+    pub post_effects_by_id: bool,
     /// By special model type (`minecraft:chest`).
     pub special_textures: BTreeMap<String, TextureRule>,
     pub tooltip_sprites: Vec<SpriteRule>,
     pub code_loaded: Vec<Glob>,
+}
+
+/// The directive a shader reads another file with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShaderImport {
+    /// `#moj_import`, expanded by `GlslPreprocessor` before the driver compiles the shader.
+    #[default]
+    MojImport,
+    /// `#include`, resolved by shaderc's include callback: the name is an id, whatever its delimiters.
+    Include,
 }
 
 /// How a texture field becomes a file.
@@ -94,11 +119,32 @@ impl ClientRules {
                 )),
             ),
         };
-        let key = own.unwrap_or(newest);
+        let mut rules = Self::read(&all, own.unwrap_or(newest));
+        rules.version = version.to_owned();
+        rules.warning = warning;
+        rules
+    }
+
+    /// The rules of every version `client-rules.json` has, oldest first: what a client of any version may read.
+    pub fn every_version() -> &'static [Self] {
+        static EVERY: LazyLock<Vec<ClientRules>> = LazyLock::new(|| {
+            let all: serde_json::Map<String, Value> =
+                serde_json::from_str(CLIENT_RULES).expect("client-rules.json is JSON");
+            let mut versions: Vec<&String> = all.keys().collect();
+            versions.sort_by(|a, b| version_order(a, b));
+            versions
+                .into_iter()
+                .map(|version| ClientRules::read(&all, version))
+                .collect()
+        });
+        &EVERY
+    }
+
+    fn read(all: &serde_json::Map<String, Value>, key: &str) -> Self {
         let rules = &all[key];
         let (_, code_loaded) = CODE_LOADED
             .iter()
-            .find(|(version, _)| *version == key.as_str())
+            .find(|(version, _)| *version == key)
             .expect("every client-rules.json version has a vanilla-code-loaded file");
         let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
         let strings = |value: &Value| {
@@ -124,8 +170,8 @@ impl ClientRules {
             }
         };
         Self {
-            version: version.to_owned(),
-            warning,
+            version: key.to_owned(),
+            warning: None,
             missing_sprite: text(&rules["missing_sprite"]),
             builtin_model_prefix: text(&rules["builtin_model_prefix"]),
             model_atlases: strings(&rules["model_atlases"]),
@@ -134,6 +180,15 @@ impl ClientRules {
             post_effect_textures: file(&rules["post_effect_textures"]),
             shader_includes: file(&rules["shader_includes"]),
             equipment_textures: file(&rules["equipment_textures"]),
+            trim_override_textures: rules.get("trim_override_textures").map(file),
+            palettes: file(&rules["palettes"]),
+            shader_import: match rules["shader_import"].as_str() {
+                Some("include") => ShaderImport::Include,
+                _ => ShaderImport::MojImport,
+            },
+            element_shade: text(&rules["element_shade"]),
+            texture_meta_palettes: rules["texture_meta_palettes"].as_bool().unwrap_or(false),
+            post_effects_by_id: rules["post_effects_by_id"].as_bool().unwrap_or(false),
             special_textures: rules["special_textures"]
                 .as_object()
                 .into_iter()

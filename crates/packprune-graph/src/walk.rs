@@ -8,13 +8,14 @@ use std::sync::Arc;
 
 use packprune_pack::kinds::ResourcePath;
 use packprune_pack::meta::BlockFilter;
+use packprune_pack::rules::ShaderImport;
 use packprune_pack::{
     ClientRules, FileKind, Interner, JavaPattern, LogicalPath, PatternError, PhysPath, Pointer,
     VanillaIndex, View,
 };
 
 use crate::Names;
-use crate::atlases::ViewAtlases;
+use crate::atlases::{OTHER_PALETTE, OTHER_PALETTE_KEY, ViewAtlases};
 use crate::facts::{Act, Facts, Import, Note};
 
 /// The vanilla client below the pack, minus what the pack's `filter.block` hides.
@@ -197,6 +198,11 @@ impl<'a, 'r> Walker<'a, 'r> {
                     self.link(physical, &meta, "texture.mcmeta");
                 }
             }
+            FileKind::TextureMeta => {
+                for act in &facts.acts {
+                    self.act(physical, act);
+                }
+            }
             FileKind::Model
             | FileKind::ItemDefinition
             | FileKind::Blockstate
@@ -220,7 +226,12 @@ impl<'a, 'r> Walker<'a, 'r> {
                 }
                 let atlases = self.atlases;
                 for input in atlases.named(physical) {
-                    self.reference(physical, &input.logical, input.reason);
+                    // Another version's place of a palette: a lookup, missing only where the jar's client reads it.
+                    if matches!(input.reason, OTHER_PALETTE_KEY | OTHER_PALETTE) {
+                        self.link(physical, &input.logical, input.reason);
+                    } else {
+                        self.reference(physical, &input.logical, input.reason);
+                    }
                 }
             }
             FileKind::Shader => {
@@ -257,8 +268,12 @@ impl<'a, 'r> Walker<'a, 'r> {
                 target,
                 reason,
                 quiet_verified,
+                unverified_only,
                 ..
             } => {
+                if *unverified_only && self.verified {
+                    return;
+                }
                 if *quiet_verified && self.verified {
                     self.link(source, target, reason);
                 } else {
@@ -364,7 +379,7 @@ impl<'a, 'r> Walker<'a, 'r> {
     }
 
     /// The imports of a shader, as `ShaderManager.createPreprocessor` and `GlslPreprocessor.processImports` resolve
-    /// them.
+    /// them, or shaderc's include callback.
     fn walk_imports(
         &mut self,
         source: &'a PhysPath,
@@ -377,14 +392,21 @@ impl<'a, 'r> Walker<'a, 'r> {
         }
         let facts = Arc::clone(&self.shared.facts[source]);
         for import in &facts.imports {
+            if !reads(self.shared.rules, self.verified, import) {
+                continue;
+            }
             let (ns, folder) = self.folders[root].clone();
             let (import_path, target) =
                 resolve_import(self.shared.rules, &ns, &folder, &parent, import);
+            let reason = match import.directive {
+                ShaderImport::MojImport => "shader.import",
+                ShaderImport::Include => "shader.include",
+            };
             let Some(target) = target else {
-                self.missing(source, &import_path, "shader.import (invalid path)");
+                self.missing(source, &import_path, &format!("{reason} (invalid path)"));
                 continue;
             };
-            self.reference(source, &target, "shader.import");
+            self.reference(source, &target, reason);
             if let Some(&(_, physical)) = self.files.get(&*target)
                 && imported.insert(target)
             {
@@ -423,7 +445,14 @@ impl<'a, 'r> Walker<'a, 'r> {
     }
 }
 
-/// The import path as the chain writes it, and the logical path it names (`None`: it climbs above the root).
+/// Whether a view's client reads `import`: the jar's directive in a verified view, any in an unverified one, whose
+/// client may be of another version.
+fn reads(rules: &ClientRules, verified: bool, import: &Import) -> bool {
+    !verified || import.directive == rules.shader_import
+}
+
+/// The import path as the chain writes it, and the logical path it names (`None`: it climbs above the root, or the
+/// include id names no include).
 fn resolve_import(
     rules: &ClientRules,
     ns: &str,
@@ -431,6 +460,13 @@ fn resolve_import(
     parent: &str,
     import: &Import,
 ) -> (String, Option<String>) {
+    if import.directive == ShaderImport::Include {
+        // `ShaderManager` keys includes by the id of each `shaders/include/**.glsl` file, `.glsl` included.
+        let target = crate::json::id_parts(&import.raw)
+            .filter(|(_, path)| path.ends_with(".glsl"))
+            .map(|(ns, path)| rules.shader_includes.file(ns, path));
+        return (import.raw.to_string(), target);
+    }
     let import_path = format!("{parent}{}", import.raw);
     let target = if import.quoted {
         normalize(&format!("{folder}{import_path}")).map(|path| format!("assets/{ns}/{path}"))
@@ -462,6 +498,7 @@ pub(crate) fn shader_notes<'a>(
         };
         let mut walk = IndexWalk {
             rules,
+            verified: view.verified,
             facts,
             files: &files,
             visiting: logical.as_str(),
@@ -479,6 +516,7 @@ pub(crate) fn shader_notes<'a>(
 
 struct IndexWalk<'w, 'a> {
     rules: &'a ClientRules,
+    verified: bool,
     facts: &'a BTreeMap<PhysPath, Arc<Facts>>,
     files: &'w Files<'a>,
     visiting: &'a str,
@@ -502,6 +540,9 @@ impl<'a> IndexWalk<'_, 'a> {
         }
         let facts = Arc::clone(&self.facts[source]);
         for import in &facts.imports {
+            if !reads(self.rules, self.verified, import) {
+                continue;
+            }
             let (import_path, target) =
                 resolve_import(self.rules, self.ns, self.folder, &parent, import);
             let Some(target) = target else {

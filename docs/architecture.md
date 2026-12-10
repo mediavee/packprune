@@ -58,15 +58,18 @@ step reads it, and a failed step writes nothing.
    and so are the usage sources. The output path must not be the input, inside it, or around it.
 2. **Layout.** `PackMeta` reads the pack's format range and its overlay entries. A `View` is one format
    interval with its ordered layers. Inside a view, a logical path (`assets/...`) resolves to the file of the
-   highest layer that has it. A view whose format the given client jar matches is *verified*. An unverified
-   view keeps every `minecraft:` file and every shader rather than guess, except a `minecraft:` file whose
-   name is a UUID (an obfuscated name), which no client version ships.
+   highest layer that has it. A view whose format the given client jar matches is *verified*: it reads as
+   the jar's version in `client-rules.json`. An unverified view keeps every `minecraft:` file and every shader
+   rather than guess, except a `minecraft:` file whose name is a UUID (an obfuscated name), which no client
+   version ships, and reads what any version there reads (both palette folders, `#moj_import` and `#include`,
+   trim overrides, base palettes).
 3. **Reference graph.** Every file is tokenized into its reference-bearing tokens (`tokenize`, a pure
    function of the bytes and the kind, memoised across runs on the content digest). Each token is then
    attached to what it names in each view: namespace, folder, shader import context. Reachability runs per
    view from the roots: vanilla paths, root kinds (item definitions, fonts, `sounds.json`, equipment, lang,
-   shaders, texts, waypoint styles) and usages. Texture references resolve through atlas sources only, as the
-   client draws them. A file reached in any view is kept.
+   shaders, texts, waypoint styles, and post effects where the client may be 26.3, whose server enables
+   them by id) and usages. Model texture references resolve through atlas sources only, as the client draws
+   them. A file reached in any view is kept.
 4. **Usage sources.** Server-side data names items, models, sprites, sounds and paths that no pack file
    references. `keep` (a YAML keep-list), `configs` (plugin YAML, JSON and properties files), `datapacks` and
    `nexo` turn that data into `Usage`s, which become roots. `prune_unused` turns declared items into roots only
@@ -108,6 +111,8 @@ and `equipment` keys resolve to baked models: parent chain, elements, display, t
 by animation frame, tint and cull. The other keys are `model` (a model a source names), `font` and `glyph`,
 `sound` (files as decoded audio), `sprite` (pixels), `file` (a file read by path, compared by what its reader
 keeps: pixels, samples, lang entries, GLSL tokens, JSON tokens or bytes), `pack icon` and `pack description`.
+Each view resolves as its client reads it: the jar's version in a verified view, every version of
+`client-rules.json` in an unverified one (palette folders, trim overrides, base palettes, element shading).
 
 Renames compare under their new names through `Remap`. Only a 128-bit digest per key and view is kept, and
 differing keys are resolved again so the difference can be located (the first 50 are located). The cross-run

@@ -1,0 +1,1 @@
+{"layers":{"humanoid":[{"texture":"fx:knight"}]},"trim_overrides":[{"when":{"pattern":"minecraft:coast"},"texture":"fx:knight_coast","palette":"fx:trim/gold"}]}

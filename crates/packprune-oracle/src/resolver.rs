@@ -1,8 +1,8 @@
-//! One view of one pack, resolved as the 26.2 client bakes it: each key (an item definition,
-//! block state, equipment asset, font glyph, sound event, atlas sprite, or a file read whole) to a canonical
-//! descriptor. A model resolves to its parent chain's geometry with each drawn face's texels, texture slots, display
-//! transforms, ambient occlusion and GUI light; a face to the texel block it samples in every animation frame, its UVs
-//! relative to that block, tint and cull. What the descriptors do not hold the client does not draw.
+//! One view of one pack, resolved as the 26.2 client bakes it, or the 26.3 one where the view's client may read
+//! differently: each key (an item definition, block state, equipment asset, font glyph, sound event, atlas sprite, or a
+//! file read whole) to a canonical descriptor. A model resolves to its parent chain's geometry with each drawn face's
+//! texels, texture slots, display transforms, ambient occlusion and GUI light; a face to the texel block it samples in
+//! every animation frame, its UVs relative to that block, tint and cull. What the descriptors do not hold the client does not draw.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -14,8 +14,8 @@ use regex::Regex;
 
 use packprune_pack::ids::type_name;
 use packprune_pack::kinds::ResourcePath;
-use packprune_pack::meta::{Format, show_format};
-use packprune_pack::rules::TextureRule;
+use packprune_pack::meta::{Format, parse_format, show_format};
+use packprune_pack::rules::{FileRule, TextureRule};
 use packprune_pack::{
     Blob, ClientRules, FileKind, Interner, Layout, LogicalPath, PackInput, PhysPath, ResourceId,
     RunCx, VanillaIndex, View,
@@ -106,27 +106,27 @@ impl<'a> Ctx<'a> {
         packs: &[&PackInput],
     ) -> BTreeSet<String> {
         let mut out: BTreeSet<String> = vanilla.names.iter().cloned().collect();
+        let palettes: Vec<&FileRule> = ClientRules::every_version()
+            .iter()
+            .map(|rules| &rules.palettes)
+            .collect();
         let mut atlas = |json: &Node| {
             for source in json.path("sources").children() {
-                for field in ["resource", "palette_key"] {
-                    if let Some(id) = source
-                        .get(field)
-                        .and_then(Node::as_str)
-                        .and_then(|value| Id::parse(interner, value))
-                    {
+                let id = |node: &Node| node.as_str().and_then(|value| Id::parse(interner, value));
+                if let Some(id) = source.get("resource").and_then(id) {
+                    out.insert(id.file("textures", ".png"));
+                }
+                for texture in source.path("textures").children() {
+                    if let Some(id) = id(texture) {
                         out.insert(id.file("textures", ".png"));
                     }
                 }
-                for texture in source
-                    .path("textures")
-                    .children()
-                    .chain(source.path("permutations").children())
-                {
-                    if let Some(id) = texture
-                        .as_str()
-                        .and_then(|value| Id::parse(interner, value))
-                    {
-                        out.insert(id.file("textures", ".png"));
+                let key = source.get("palette_key").into_iter();
+                for palette in key.chain(source.path("permutations").children()) {
+                    if let Some(id) = id(palette) {
+                        for rule in &palettes {
+                            out.insert(id.file(&rule.folder, &rule.suffix));
+                        }
                     }
                 }
             }
@@ -179,6 +179,8 @@ pub(crate) struct Side<'a> {
 
 pub(crate) struct ViewState {
     pub(crate) format: Format,
+    /// The view's client is the jar's: the format has the jar's major. Another may be any version.
+    jar_client: bool,
     pub(crate) view: View,
     atlases: OnceLock<ViewAtlases>,
     /// `view.files` hashed: memo checks look up every file a memoised resolution asked for.
@@ -212,6 +214,7 @@ impl<'a> Side<'a> {
             .filter_map(|path| layout.split(path).1)
             .map(|logical| (logical.as_str().into(), logical))
             .collect();
+        let jar = parse_format(&vanilla.pack_format);
         Self {
             pack,
             layout,
@@ -222,11 +225,17 @@ impl<'a> Side<'a> {
             views: formats
                 .iter()
                 .zip(layout.views_at(formats))
-                .map(|(&format, view)| ViewState {
-                    format,
-                    view,
-                    atlases: OnceLock::new(),
-                    files: OnceLock::new(),
+                .map(|(&format, mut view)| {
+                    let jar_client = jar.is_none_or(|jar| jar.0 == format.0);
+                    // `ViewAtlases` reads palettes as every client version does in a view it is told is unverified.
+                    view.verified = jar_client;
+                    ViewState {
+                        format,
+                        jar_client,
+                        view,
+                        atlases: OnceLock::new(),
+                        files: OnceLock::new(),
+                    }
                 })
                 .collect(),
         }
@@ -925,7 +934,7 @@ impl<'r> Resolver<'r> {
             .collect();
         names.sort_by(|a, b| java_order(a, b));
         let rule = &self.ctx.rules.equipment_textures;
-        for layer in names {
+        for &layer in &names {
             let mut entries = Desc::Array(Vec::new());
             for entry in equipment.path("layers").path(layer).children() {
                 let mut resolved = canonical(entry);
@@ -943,7 +952,71 @@ impl<'r> Resolver<'r> {
         if equipment.has("layers") {
             out.set("layers", layers);
         }
+        // `EquipmentLayerRenderer.TrimTextureKey`: an override's texture under each layer, and its palette.
+        if let Some((textures, palettes)) = self.trim_override_rules()
+            && equipment.has("trim_overrides")
+        {
+            let mut overrides = Desc::Array(Vec::new());
+            for entry in equipment.path("trim_overrides").children() {
+                let mut resolved = canonical(entry);
+                let id = |field: &str| {
+                    entry
+                        .path(field)
+                        .as_str()
+                        .and_then(|value| Id::parse(self.interner(), value))
+                };
+                if let Some(id) = id("texture") {
+                    let mut by_layer = Desc::object();
+                    for layer in &names {
+                        let folder = format!("{}/{layer}", textures.folder);
+                        let image = self.image(&id.file(&folder, &textures.suffix));
+                        by_layer.set((*layer).to_owned(), image.unwrap_or_else(missing));
+                    }
+                    resolved.set("texture", by_layer);
+                }
+                if let Some(id) = id("palette") {
+                    let image = self.image(&id.file(&palettes.folder, &palettes.suffix));
+                    resolved.set("palette", image.unwrap_or_else(missing));
+                }
+                overrides.push(resolved);
+            }
+            out.set("trim_overrides", overrides);
+        }
         out
+    }
+
+    /// Where the view's client reads `trim_overrides` textures and palettes; `None` when it ignores them.
+    fn trim_override_rules(&self) -> Option<(&FileRule, &FileRule)> {
+        self.client(|rules| Some((rules.trim_override_textures.as_ref()?, &rules.palettes)))
+    }
+
+    /// Where the view's client reads the palette a texture's `.mcmeta` names; `None` when it ignores it.
+    fn texture_meta_palettes(&self) -> Option<&FileRule> {
+        self.client(|rules| rules.texture_meta_palettes.then_some(&rules.palettes))
+    }
+
+    /// The model element keys the view's client shades faces by.
+    fn element_shade_keys(&self) -> Vec<&str> {
+        if self.state.jar_client {
+            return vec![self.ctx.rules.element_shade.as_str()];
+        }
+        let mut keys: Vec<&str> = ClientRules::every_version()
+            .iter()
+            .map(|rules| rules.element_shade.as_str())
+            .collect();
+        keys.sort_unstable();
+        keys.dedup();
+        keys
+    }
+
+    /// What `read` finds in the rules of the view's client: the jar's; for a view whose client may be any version, the
+    /// newest version's that has it.
+    fn client<T: 'r>(&self, read: impl Fn(&'r ClientRules) -> Option<T>) -> Option<T> {
+        if self.state.jar_client {
+            read(&self.ctx.rules)
+        } else {
+            ClientRules::every_version().iter().rev().find_map(read)
+        }
     }
 
     // ---- models
@@ -1148,8 +1221,16 @@ impl<'r> Resolver<'r> {
             resolved
                 .set("from", float_array(&from))
                 .set("to", float_array(&to))
-                .set("rotation", rotation)
-                .set("shade", Desc::Bool(element.path("shade").as_bool(true)))
+                .set("rotation", rotation);
+            for key in self.element_shade_keys() {
+                let shade = match key {
+                    "shade" => Desc::Bool(element.path("shade").as_bool(true)),
+                    // `Direction.byName`, and a model that fails to load on any other value.
+                    _ => element.get(key).map_or(Desc::Null, canonical),
+                };
+                resolved.set(key.to_owned(), shade);
+            }
+            resolved
                 .set(
                     "light_emission",
                     Desc::Int(element.path("light_emission").as_int(0).into()),
@@ -1394,13 +1475,28 @@ impl<'r> Resolver<'r> {
     fn image(&self, logical: &str) -> Option<Desc> {
         let (bytes, digest) = self.bytes(logical)?;
         let mut out = self.pixels(&bytes, digest);
-        let meta = match self.metadata(logical) {
+        let metadata = self.metadata(logical);
+        let meta = match &metadata {
             Metadata::Absent => Desc::Null,
-            Metadata::Unparsable(digest) => Desc::str(canon::encode(&digest)),
-            Metadata::Parsed(json, ..) if exact_numbers(&json) => canonical(&json),
-            Metadata::Parsed(_, bytes, digest) => json_tokens(&bytes, digest),
+            Metadata::Unparsable(digest) => Desc::str(canon::encode(digest)),
+            Metadata::Parsed(json, ..) if exact_numbers(json) => canonical(json),
+            Metadata::Parsed(_, bytes, digest) => json_tokens(bytes, *digest),
         };
         out.set("meta", meta);
+        // `PalettedTextureManager.prepareSlot` maps the pixels from the palette `palette.base_palette` names.
+        if let Metadata::Parsed(json, ..) = &metadata
+            && let Some(rule) = self.texture_meta_palettes()
+            && let Some(id) = json
+                .path("palette")
+                .path("base_palette")
+                .as_str()
+                .and_then(|value| Id::parse(self.interner(), value))
+        {
+            let palette = self
+                .bytes(&id.file(&rule.folder, &rule.suffix))
+                .map_or_else(missing, |(bytes, digest)| self.pixels(&bytes, digest));
+            out.set("base_palette", palette);
+        }
         Some(out)
     }
 
