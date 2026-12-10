@@ -46,8 +46,32 @@ mod memo;
 mod rules;
 
 use camino::Utf8PathBuf;
-use packprune_graph::Usage;
+use packprune_graph::{IdGlob, Usage, UsageKind};
 use packprune_pack::Digest;
+
+/// The id of a note: no rule writes it, as every id a rule writes has a namespace.
+const NOTE: &str = "\0note";
+
+/// A note on an input a source read only in part. `UsageSource` returns usages alone, so the note travels among
+/// them, through the memo too, until [`notes`] takes it out.
+fn note(text: String) -> Usage {
+    Usage {
+        kind: UsageKind::Path,
+        id: IdGlob(NOTE.into()),
+        atlas: None,
+        location: String::new(),
+        reason: Some(text),
+        declares: None,
+        quiet: true,
+    }
+}
+
+/// A source's usages, and apart the notes among them.
+pub fn notes(usages: Vec<Usage>) -> (Vec<Usage>, Vec<String>) {
+    let (notes, usages): (Vec<Usage>, Vec<Usage>) =
+        usages.into_iter().partition(|u| &*u.id.0 == NOTE);
+    (usages, notes.into_iter().filter_map(|n| n.reason).collect())
+}
 
 fn refused(file: impl ToString, why: impl ToString) -> SourceError {
     SourceError::Refused(file.to_string(), why.to_string())
