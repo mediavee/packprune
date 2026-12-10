@@ -5,7 +5,8 @@ use packprune_pack::{FileKind, PhysPath};
 use packprune_pass::{Edits, Loss, Pass, PassCx, PassError, Stage};
 use rayon::prelude::*;
 
-use super::{kind, no_options};
+use super::kind;
+use crate::no_options;
 
 /// Root keys of a model no client reads: `CuboidModel$Deserializer` (26.2) asks the root object only for `parent`,
 /// `elements`, `textures`, `ambientocclusion`, `display` and `gui_light`, older clients also for `overrides`. Of

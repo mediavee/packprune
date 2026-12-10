@@ -285,6 +285,7 @@ pub fn run(
             index: state.index.clone(),
         });
         let applied = apply(cx, kept, current, pass.name(), &enabled.scope, &edits)?;
+        memo.retain(&current.pack);
         changed |= !applied.changed.is_empty();
         remap = remap.then(&applied.remap);
         current_bytes = bytes(&current.pack);

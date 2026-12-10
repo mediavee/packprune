@@ -1,11 +1,10 @@
 use std::collections::BTreeSet;
 
 use packprune_pack::PhysPath;
-use packprune_pack::json::Node;
 use packprune_pass::{Edits, Loss, Pass, PassCx, PassError, Stage};
 use rayon::prelude::*;
 
-use super::{models, text};
+use super::{models, point, text};
 
 pub struct DegenerateFaces;
 
@@ -23,7 +22,7 @@ impl Pass for DegenerateFaces {
     }
 
     fn options_schema(&self) -> schemars::Schema {
-        schemars::json_schema!({"type": "object", "additionalProperties": false})
+        crate::no_options()
     }
 
     fn run(&self, cx: &PassCx<'_>) -> Result<Edits, PassError> {
@@ -92,16 +91,4 @@ impl Pass for DegenerateFaces {
         ];
         Ok(edits)
     }
-}
-
-fn point(node: &Node) -> Option<[f32; 3]> {
-    let items = node.items();
-    if items.len() != 3 {
-        return None;
-    }
-    Some([
-        items[0].double_value()? as f32,
-        items[1].double_value()? as f32,
-        items[2].double_value()? as f32,
-    ])
 }

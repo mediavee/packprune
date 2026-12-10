@@ -10,7 +10,7 @@ use packprune_pass::{
 
 use super::downscale::{FontDownscale, resample};
 use super::trim::FontTrim;
-use crate::textures::no_options;
+use crate::no_options;
 use crate::textures::tests::support::{FONT, Files, Fixture, decode, pack, png, put, test_pack};
 
 const SHEET: &str = "assets/fx/textures/font/glyphs.png";

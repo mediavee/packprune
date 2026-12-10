@@ -15,7 +15,8 @@ use super::{
     Bitmap, Font, Grid, Readers, actual_width, advance, always, chars, glyph, has_text_shader,
     plural, provider_type, rgba,
 };
-use crate::textures::{Use, Views, no_options};
+use crate::no_options;
+use crate::textures::{Use, Views};
 
 const NAME: &str = "font-trim";
 

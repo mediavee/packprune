@@ -33,7 +33,7 @@ impl Pass for IdenticalSounds {
     }
 
     fn options_schema(&self) -> schemars::Schema {
-        schemars::json_schema!({"type": "object", "additionalProperties": false})
+        crate::no_options()
     }
 
     fn run(&self, cx: &PassCx<'_>) -> Result<Edits, PassError> {
@@ -75,11 +75,10 @@ impl Pass for IdenticalSounds {
             .flatten()
             .collect();
         if candidates.is_empty() {
-            let mut edits = Edits::default();
-            edits
-                .changes
-                .push("0 sounds merged into an identical one".into());
-            return Ok(edits);
+            return Ok(Edits {
+                changes: changes(0, 0),
+                ..Edits::default()
+            });
         }
 
         // Paths referenced by text/shader or non-rewritable file references cannot be remapped.
@@ -179,10 +178,14 @@ impl Pass for IdenticalSounds {
             }
         }
 
-        edits
-            .changes
-            .push(format!("{merged} sounds merged into an identical one"));
-        edits.changes.push(format!("{bytes} B of Ogg removed"));
+        edits.changes = changes(merged, bytes);
         Ok(edits)
     }
+}
+
+fn changes(merged: usize, bytes: usize) -> Vec<String> {
+    vec![
+        format!("{merged} sounds merged into an identical one"),
+        format!("{bytes} B of Ogg removed"),
+    ]
 }
