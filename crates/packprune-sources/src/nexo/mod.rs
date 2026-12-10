@@ -297,7 +297,11 @@ fn animated_glyph(
     let written = gif.text().map(str::trim).unwrap_or("");
     let cx = claims.cx;
     let interner = &cx.interner;
-    let Some(texture) = ResourceId::parse(interner, written).and_then(|key| {
+    // An empty value parses as `minecraft:`, which names nothing.
+    let parsed = (!written.is_empty())
+        .then(|| ResourceId::parse(interner, written))
+        .flatten();
+    let Some(texture) = parsed.and_then(|key| {
         let mut key = key.display(interner).to_string();
         if !key.ends_with(".gif") {
             key.push_str(".gif");
