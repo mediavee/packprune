@@ -50,9 +50,26 @@ pub struct Quantization {
     pub dithering: f32,
 }
 
+/// The image; a wrong CRC on a critical chunk is an error (png skips ancillary ones). [`decode_stb`] reads such a
+/// file as stb_image does.
 pub fn decode(bytes: &[u8]) -> Result<Image, CodecError> {
+    decode_checked(bytes, true)
+}
+
+/// The image as stb_image decodes it, which skips every chunk CRC: a PNG with a wrong CRC still loads.
+pub fn decode_stb(bytes: &[u8]) -> Result<Image, CodecError> {
+    decode_checked(bytes, false)
+}
+
+/// The image as the client of `options` reads it: critical chunk CRCs are checked only for `javax.imageio`.
+fn decode_for(bytes: &[u8], options: &Options) -> Result<Image, CodecError> {
+    decode_checked(bytes, options.imageio)
+}
+
+fn decode_checked(bytes: &[u8], check_crc: bool) -> Result<Image, CodecError> {
     validate_transparency(bytes)?;
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
+    decoder.ignore_checksums(!check_crc);
     decoder.set_limits(png::Limits {
         bytes: MAX_DECODED_BYTES,
     });
@@ -232,6 +249,7 @@ fn build_oxipng_options(options: &Options) -> oxipng::Options {
     oxi.bit_depth_reduction = !options.keep_bit_depth;
     oxi.grayscale_reduction = !options.keep_grayscale && !options.keep_color_type;
     oxi.optimize_alpha = options.optimize_alpha;
+    oxi.fix_errors = !options.imageio;
     oxi.max_decompressed_size = Some(MAX_DECODED_BYTES);
     oxi.fast_evaluation = true;
     oxi.filters = [
@@ -254,7 +272,7 @@ fn build_oxipng_options(options: &Options) -> oxipng::Options {
 /// Fast PNG optimisation using rich filter search and libdeflate level 12 (no Zopfli).
 /// Returns the optimised PNG bytes (guaranteed <= `bytes.len()`) and the decoded input image.
 pub fn optimise_fast(bytes: &[u8], options: &Options) -> Result<(Vec<u8>, Image), CodecError> {
-    let before = decode(bytes)?;
+    let before = decode_for(bytes, options)?;
     let out = optimise_fast_with_decoded(bytes, &before, options)?;
     Ok((out, before))
 }
@@ -274,7 +292,7 @@ fn optimise_fast_with_decoded(
     };
     let oxi = build_oxipng_options(options);
     let out = oxipng::optimize_from_memory(source, &oxi).map_err(|e| invalid("PNG", e))?;
-    if !options.optimize_alpha && decode(&out)? != *before {
+    if !options.optimize_alpha && decode_for(&out, options)? != *before {
         return Err(invalid("PNG", "optimisation changed client-decoded pixels"));
     }
     Ok(if out.len() < bytes.len() {
@@ -397,14 +415,14 @@ fn split_idat_chunks(bytes: &[u8]) -> Option<(&[u8], Vec<u8>, &[u8])> {
 }
 
 pub fn optimise(bytes: &[u8], options: &Options) -> Result<Vec<u8>, CodecError> {
-    let before = decode(bytes)?;
+    let before = decode_for(bytes, options)?;
     let fast = optimise_fast_with_decoded(bytes, &before, options)?;
     let pixels = before.width as usize * before.height as usize;
     let out = match search(&fast, pixels, options)? {
         Some(out) => out,
         None => zopfli_idat(&fast, pixels, options.effort)?,
     };
-    if out != fast && !options.optimize_alpha && decode(&out)? != before {
+    if out != fast && !options.optimize_alpha && decode_for(&out, options)? != before {
         return Err(invalid("PNG", "optimisation changed client-decoded pixels"));
     }
     Ok(if out.len() < bytes.len() {
@@ -767,6 +785,61 @@ mod tests {
             writer.write_image_data(pixels).unwrap();
         }
         out
+    }
+
+    /// `bytes` with the CRC of its first `kind` chunk wrong.
+    fn with_wrong_crc(mut bytes: Vec<u8>, kind: &[u8; 4]) -> Vec<u8> {
+        let mut pos = 8;
+        loop {
+            let len = u32::from_be_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
+            if &bytes[pos + 4..pos + 8] == kind {
+                bytes[pos + 8 + len] ^= 0xff;
+                return bytes;
+            }
+            pos += 12 + len;
+        }
+    }
+
+    #[test]
+    fn a_wrong_crc_is_optimised_for_stb_and_kept_for_imageio() {
+        // Grey RGBA, which oxipng shrinks, with a large ICC profile after IHDR, as some editors write it.
+        let rgba: Vec<u8> = (0..=255u8).flat_map(|v| [v, v, v, 255]).collect();
+        let mut clean = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut clean, 16, 16);
+            encoder.set_color(png::ColorType::Rgba);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&rgba).unwrap();
+        }
+        let mut profile = b"icc\0\0".to_vec();
+        let noise: Vec<u8> = iter::repeat_with(noise(7)).take(2048).collect();
+        profile.extend(zopfli_zlib(&noise, NonZeroU64::MIN).unwrap());
+        let mut tagged = clean[..33].to_vec();
+        write_chunk(&mut tagged, b"iCCP", &profile).unwrap();
+        tagged.extend_from_slice(&clean[33..]);
+        let image = decode(&clean).unwrap();
+
+        let ancillary = with_wrong_crc(tagged, b"iCCP");
+        let critical = with_wrong_crc(clean, b"IDAT");
+        assert_eq!(
+            decode(&ancillary).unwrap(),
+            image,
+            "png skips ancillary CRCs"
+        );
+        assert!(decode(&critical).is_err());
+        for bytes in [ancillary, critical] {
+            assert_eq!(decode_stb(&bytes).unwrap(), image);
+            for options in [Options::default(), SEARCHED] {
+                let out = optimise(&bytes, &options).unwrap();
+                assert!(out.len() < bytes.len());
+                assert_eq!(decode(&out).unwrap(), image, "CRCs written right");
+                let imageio = Options {
+                    imageio: true,
+                    ..options
+                };
+                assert!(optimise(&bytes, &imageio).is_err());
+            }
+        }
     }
 
     #[test]

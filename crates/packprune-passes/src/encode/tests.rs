@@ -213,6 +213,36 @@ fn png_keeps_the_colour_type_of_banner_and_shield_layers_under_their_quirk() {
     assert_eq!(color_type(&output), 0, "not a banner layer");
 }
 
+/// `grey_png` with a `tEXt` chunk after `IHDR` whose CRC is wrong.
+fn wrong_ancillary_crc_png() -> Vec<u8> {
+    let clean = grey_png();
+    let text = [b"Comment\0".as_slice(), &[b'x'; 512]].concat();
+    let mut out = clean[..33].to_vec();
+    out.extend((text.len() as u32).to_be_bytes());
+    out.extend(b"tEXt");
+    out.extend(&text);
+    out.extend([0; 4]);
+    out.extend(&clean[33..]);
+    out
+}
+
+#[test]
+fn png_optimises_a_wrong_ancillary_crc_for_stb_and_keeps_it_for_imageio() {
+    let input = wrong_ancillary_crc_png();
+    let path = "assets/a/textures/b.png";
+    let output = run("png", &input, path, Quirks::default(), "effort = 0").unwrap();
+    assert!(output.len() < input.len());
+    assert_eq!(
+        png::decode(&output).unwrap(),
+        png::decode_stb(&input).unwrap()
+    );
+    let imageio = Quirks {
+        imageio_textures: true,
+        ..Quirks::default()
+    };
+    assert_eq!(run("png", &input, path, imageio, "effort = 0"), None);
+}
+
 #[test]
 fn png_refuses_an_effort_that_is_not_a_byte() {
     let error = optimiser("png")
