@@ -184,19 +184,48 @@ impl FileOptimizer for Png {
             return Ok(None);
         }
         // An input the codec refuses (a corrupt chunk, say) stays as it is, as the lossless optimiser leaves it.
-        let Ok(before) = png::decode(input) else {
+        let Ok(mut before) = png::decode(input) else {
             return Ok(None);
         };
+        if matches!(self, Self::Alpha) {
+            let Some(max_hidden) = clear_transparent_in_place(&mut before) else {
+                return Ok(None);
+            };
+            // Only RGB under alpha = 0 changed, so premultiplied SSIM is 1.0 and premultiplied max_delta is 0
+            // by construction; unpremultiplied max_delta is `max_hidden` because `codec.optimize_alpha` is false.
+            let accepted = options.min_ssim.is_none_or(|limit| 1.0 >= limit)
+                && options.max_delta.is_none_or(|limit| max_hidden <= limit);
+            if !accepted {
+                return Ok(None);
+            }
+            let pixels = before.width as usize * before.height as usize;
+            let fast = png::optimise_raw_fast(&before, &codec).map_err(failed)?;
+            drop(before);
+            if options.effort > 0 && fast.len() * 95 >= input.len() * 100 {
+                return Ok(None);
+            }
+            let bytes = if options.effort > 0 {
+                png::zopfli_idat(&fast, pixels, options.effort).map_err(failed)?
+            } else {
+                fast
+            };
+            if bytes.len() >= input.len() {
+                return Ok(None);
+            }
+            return Ok(Some(Optimised {
+                bytes,
+                loss: Some(LossRecord {
+                    key: cx.path.to_string(),
+                    metric: "max_delta".into(),
+                    value: f64::from(max_hidden),
+                }),
+            }));
+        }
         let pixels;
+        let mut decoded_after = None;
         // The lossless optimisers ran first, so the input is what a candidate must beat.
         let fast = match self {
-            Self::Alpha => {
-                let Some(cleared) = png::clear_transparent(&before) else {
-                    return Ok(None);
-                };
-                pixels = cleared.width as usize * cleared.height as usize;
-                png::optimise_raw_fast(&cleared, &codec).map_err(failed)?
-            }
+            Self::Alpha => unreachable!("handled above"),
             Self::Quantize => {
                 let Some(candidate) =
                     png::quantize(&before, &options.quantization).map_err(failed)?
@@ -204,7 +233,12 @@ impl FileOptimizer for Png {
                     return Ok(None);
                 };
                 pixels = before.width as usize * before.height as usize;
-                png::optimise_fast(&candidate, &codec).map_err(failed)?.0
+                let (fast, after) = png::optimise_fast(&candidate, &codec).map_err(failed)?;
+                // When effort == 0 no Zopfli pass runs, so `fast` is final and already verified equal to `after`.
+                if options.effort == 0 {
+                    decoded_after = Some(after);
+                }
+                fast
             }
             Self::SingleColor => {
                 // B1 guard: colormaps (256-wide LUTs), font sheets (cell size sets glyph advance & height), and
@@ -240,11 +274,18 @@ impl FileOptimizer for Png {
         if options.effort > 0 && fast.len() * 95 >= input.len() * 100 {
             return Ok(None);
         }
-        let bytes = png::zopfli_idat(&fast, pixels, options.effort).map_err(failed)?;
+        let bytes = if options.effort > 0 {
+            png::zopfli_idat(&fast, pixels, options.effort).map_err(failed)?
+        } else {
+            fast
+        };
         if bytes.len() >= input.len() {
             return Ok(None);
         }
-        let after = png::decode(&bytes).map_err(failed)?;
+        let after = match decoded_after {
+            Some(image) => image,
+            None => png::decode(&bytes).map_err(failed)?,
+        };
         let loss =
             metrics::image_loss(&before, &after, after.width, after.height).map_err(failed)?;
         let delta = if before.width == after.width && before.height == after.height {
@@ -266,23 +307,30 @@ impl FileOptimizer for Png {
         }
         let record = (before != after).then(|| LossRecord {
             key: cx.path.to_string(),
-            metric: if matches!(self, Self::Alpha) {
-                "max_delta"
-            } else {
-                "ssim"
-            }
-            .into(),
-            value: if matches!(self, Self::Alpha) {
-                f64::from(delta)
-            } else {
-                loss.ssim
-            },
+            metric: "ssim".into(),
+            value: loss.ssim,
         });
         Ok(Some(Optimised {
             bytes,
             loss: record,
         }))
     }
+}
+
+/// Zeroes RGB of fully transparent pixels in place and returns the largest cleared channel value,
+/// or `None` when every transparent pixel already has RGB = (0, 0, 0).
+fn clear_transparent_in_place(image: &mut png::Image) -> Option<u8> {
+    let mut max_hidden = 0u8;
+    for pixel in image.rgba.as_chunks_mut::<4>().0 {
+        if pixel[3] == 0 {
+            let hidden = pixel[0].max(pixel[1]).max(pixel[2]);
+            if hidden > 0 {
+                max_hidden = max_hidden.max(hidden);
+                pixel[..3].fill(0);
+            }
+        }
+    }
+    (max_hidden > 0).then_some(max_hidden)
 }
 
 /// Textures whose pixel dimensions carry semantic meaning in the client: colormaps (256-wide LUTs), font sheets

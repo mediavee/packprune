@@ -1,5 +1,6 @@
 use std::f64::consts::{PI, TAU};
 
+use rayon::prelude::*;
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex;
 
@@ -60,18 +61,16 @@ pub fn image_loss(
     let sx_b = map_axis(after.width, width);
     let sy_b = map_axis(after.height, height);
 
-    let mut ssim = 0.0;
-    let mut max_delta = 0.0f64;
-    // Rolling ring buffer of `h` rows of 5 horizontal 7-wide sums: [sum_a, sum_b, sum_a2, sum_b2, sum_ab].
-    // Uses ~1 MiB even for 4096x4096 (vs 256 MiB for full-plane f64 buffers) and O(w+h) per pixel (~50x faster).
-    let mut ring = vec![[0.0f64; 5]; h * out_w];
-    let mut row_a = vec![0.0f64; width];
-    let mut row_b = vec![0.0f64; width];
     let bw = before.width as usize;
     let aw = after.width as usize;
 
-    for channel in 0..4 {
+    let eval_channel = |channel: usize,
+                        ring: &mut [[f64; 5]],
+                        row_a: &mut [f64],
+                        row_b: &mut [f64]|
+     -> (f64, f64) {
         let mut total = 0.0;
+        let mut ch_max_delta = 0.0f64;
         for y in 0..height {
             let base_a = sy_a[y] * bw;
             let base_b = sy_b[y] * aw;
@@ -81,7 +80,7 @@ pub fn image_loss(
                     let vb = f64::from(after.rgba[(base_b + sx_b[x]) * 4 + 3]);
                     row_a[x] = va;
                     row_b[x] = vb;
-                    max_delta = max_delta.max((va - vb).abs());
+                    ch_max_delta = ch_max_delta.max((va - vb).abs());
                 }
             } else {
                 for x in 0..width {
@@ -91,7 +90,7 @@ pub fn image_loss(
                     let vb = f64::from(pb[channel]) * f64::from(pb[3]) / 255.0;
                     row_a[x] = va;
                     row_b[x] = vb;
-                    max_delta = max_delta.max((va - vb).abs());
+                    ch_max_delta = ch_max_delta.max((va - vb).abs());
                 }
             }
             let slot = (y % h) * out_w;
@@ -133,7 +132,43 @@ pub fn image_loss(
                 }
             }
         }
+        (total, ch_max_delta)
+    };
+
+    // Below 128×128, parallel dispatch overhead outweighs 4-channel work; above it, run the 4 independent
+    // channels in parallel and accumulate in fixed order 0..4 so floats stay bit-identical.
+    const PARALLEL_PIXELS: usize = 128 * 128;
+    let per_channel: [(f64, f64); 4] =
+        if width * height >= PARALLEL_PIXELS && rayon::current_num_threads() > 1 {
+            let results: Vec<(f64, f64)> = (0..4usize)
+                .into_par_iter()
+                .map(|channel| {
+                    let mut ring = vec![[0.0f64; 5]; h * out_w];
+                    let mut row_a = vec![0.0f64; width];
+                    let mut row_b = vec![0.0f64; width];
+                    eval_channel(channel, &mut ring, &mut row_a, &mut row_b)
+                })
+                .collect();
+            [results[0], results[1], results[2], results[3]]
+        } else {
+            // Rolling ring buffer of `h` rows of 5 horizontal 7-wide sums: [sum_a, sum_b, sum_a2, sum_b2, sum_ab].
+            // Uses ~1 MiB even for 4096x4096 (vs 256 MiB for full-plane f64 buffers) and O(w+h) per pixel (~50x faster).
+            let mut ring = vec![[0.0f64; 5]; h * out_w];
+            let mut row_a = vec![0.0f64; width];
+            let mut row_b = vec![0.0f64; width];
+            [
+                eval_channel(0, &mut ring, &mut row_a, &mut row_b),
+                eval_channel(1, &mut ring, &mut row_a, &mut row_b),
+                eval_channel(2, &mut ring, &mut row_a, &mut row_b),
+                eval_channel(3, &mut ring, &mut row_a, &mut row_b),
+            ]
+        };
+
+    let mut ssim = 0.0;
+    let mut max_delta = 0.0f64;
+    for (total, ch_max) in per_channel {
         ssim += (total / windows) / 4.0;
+        max_delta = max_delta.max(ch_max);
     }
     Ok(ImageLoss {
         ssim,
@@ -439,6 +474,44 @@ mod tests {
             assert!((loss.ssim - ssim).abs() < 1e-12);
             assert_eq!(loss.max_delta, delta);
         }
+    }
+
+    #[test]
+    fn image_loss_parallel_matches_single_thread_bit_exact() {
+        let side = 160u32;
+        let pixels = |mul: u32| -> Vec<u8> {
+            (0..side * side)
+                .flat_map(|i| {
+                    [
+                        ((i * mul) % 256) as u8,
+                        ((i * (mul + 13)) % 256) as u8,
+                        ((i * (mul + 29)) % 256) as u8,
+                        ((i * (mul + 47) + 1) % 256) as u8,
+                    ]
+                })
+                .collect()
+        };
+        let before = Image {
+            width: side,
+            height: side,
+            rgba: pixels(11),
+        };
+        let after = Image {
+            width: side,
+            height: side,
+            rgba: pixels(17),
+        };
+        let eval = |threads| {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap()
+                .install(|| image_loss(&before, &after, side, side).unwrap())
+        };
+        let single = eval(1);
+        let parallel = eval(4);
+        assert_eq!(single.ssim.to_bits(), parallel.ssim.to_bits());
+        assert_eq!(single.max_delta, parallel.max_delta);
     }
 
     #[test]

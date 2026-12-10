@@ -919,3 +919,73 @@ fn png_single_color_shrinks_exact_kxk_pixel_art_upscale_and_guards_colormaps() {
     assert!(!cmap_measured);
     assert_eq!(cmap_out, input);
 }
+
+#[test]
+fn png_alpha_shortcut_matches_full_image_loss() {
+    let mut rgba = Vec::with_capacity(32 * 32 * 4);
+    for i in 0..32 * 32u32 {
+        let pixel = match i % 4 {
+            0 => [((i * 7) % 200) as u8, ((i * 13) % 180) as u8, 173, 0],
+            1 => [10, 20, 30, 128],
+            2 => [200, 150, 100, 255],
+            _ => [0, 0, 0, 0],
+        };
+        rgba.extend_from_slice(&pixel);
+    }
+    let before = Image {
+        width: 32,
+        height: 32,
+        rgba,
+    };
+    let input = rgba_png(&before).unwrap();
+    let optimiser = super::optimisers()
+        .into_iter()
+        .find(|pass| pass.name() == "png-alpha")
+        .unwrap();
+    let optimised = optimiser
+        .optimise(
+            &input,
+            &png_context(BIG, Quirks::default()),
+            &"effort = 0".parse().unwrap(),
+        )
+        .unwrap()
+        .expect("png-alpha shrinks hidden RGB");
+    let after = png::decode(&optimised.bytes).unwrap();
+    let full =
+        packprune_codec::metrics::image_loss(&before, &after, after.width, after.height).unwrap();
+    assert_eq!(full.ssim, 1.0);
+    assert_eq!(full.max_delta, 0);
+    let expected_delta = before
+        .rgba
+        .iter()
+        .zip(&after.rgba)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max()
+        .unwrap();
+    let record = optimised.loss.expect("loss record present");
+    assert_eq!(record.metric, "max_delta");
+    assert_eq!(record.value, f64::from(expected_delta));
+    // Threshold check at boundary: exact max_delta accepts, one below rejects.
+    let accept_at = format!("effort = 0\nmax_delta = {expected_delta}");
+    assert!(
+        optimiser
+            .optimise(
+                &input,
+                &png_context(BIG, Quirks::default()),
+                &accept_at.parse().unwrap(),
+            )
+            .unwrap()
+            .is_some()
+    );
+    let reject_below = format!("effort = 0\nmax_delta = {}", expected_delta - 1);
+    assert!(
+        optimiser
+            .optimise(
+                &input,
+                &png_context(BIG, Quirks::default()),
+                &reject_below.parse().unwrap(),
+            )
+            .unwrap()
+            .is_none()
+    );
+}
