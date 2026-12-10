@@ -808,6 +808,7 @@ fn force_included(
                 reason: Some("force_include".into()),
                 declares: None,
                 quiet: false,
+                weak: false,
             });
         } else {
             forced.ignored.insert(path.clone(), glob.to_owned());

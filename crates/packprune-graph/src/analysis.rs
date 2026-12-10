@@ -107,10 +107,12 @@ fn uuid_named(logical: &str) -> bool {
         })
 }
 
-/// The roots of one view, in its logical order, and what only unused declarations name, by declaration.
+/// The roots of one view, in its logical order, what only weak usages root, and what only unused declarations name,
+/// by declaration.
 #[derive(Default)]
 struct ViewRoots<'a> {
     roots: Vec<&'a str>,
+    weak: Vec<&'a str>,
     unused: BTreeMap<String, Vec<&'a str>>,
 }
 
@@ -225,7 +227,7 @@ pub(crate) fn analyse(inputs: &Inputs<'_>) -> Result<Reached, Refused> {
                 usages.roots_file(physical) || own().is_some()
             } else {
                 match usages
-                    .reason(physical)
+                    .reason(physical, false)
                     .or_else(|| own().map(Cow::into_owned))
                 {
                     Some(why) => {
@@ -238,6 +240,8 @@ pub(crate) fn analyse(inputs: &Inputs<'_>) -> Result<Reached, Refused> {
             if rooted {
                 first_root.entry(physical).or_insert(rank);
                 found.roots.push(logical.as_str());
+            } else if usages.reason(physical, true).is_some() {
+                found.weak.push(logical.as_str());
             } else {
                 for owner in usages.unused_owners(physical) {
                     found
@@ -251,7 +255,7 @@ pub(crate) fn analyse(inputs: &Inputs<'_>) -> Result<Reached, Refused> {
         view_roots.push(found);
     }
 
-    let walked: Vec<(Found<'_>, Loaded)> = (0..layout.views.len())
+    let walked: Vec<(Found<'_>, Loaded, Vec<&PhysPath>)> = (0..layout.views.len())
         .into_par_iter()
         .map(|rank| {
             let rooted =
@@ -267,10 +271,19 @@ pub(crate) fn analyse(inputs: &Inputs<'_>) -> Result<Reached, Refused> {
                 walker.enqueue(logical);
             }
             walker.run();
+            // A weak usage roots its file only when the walk from the other roots does not reach it.
+            let mut weak = Vec::new();
+            for &logical in &view_roots[rank].weak {
+                if !walker.reached(logical) {
+                    weak.push(view_files[rank][logical].1);
+                    walker.enqueue(logical);
+                }
+            }
+            walker.run();
             for (owner, logicals) in &view_roots[rank].unused {
                 walker.run_unused(owner, logicals);
             }
-            (walker.found, atlases[rank].loaded())
+            (walker.found, atlases[rank].loaded(), weak)
         })
         .collect();
 
@@ -281,7 +294,7 @@ pub(crate) fn analyse(inputs: &Inputs<'_>) -> Result<Reached, Refused> {
     let mut not_stitched: BTreeMap<NotStitchedAt<'_>, ViewSet> = BTreeMap::new();
     let mut unused: BTreeMap<PhysPath, BTreeSet<String>> = BTreeMap::new();
     let mut atlas_loaded: BTreeMap<&PhysPath, BTreeSet<String>> = BTreeMap::new();
-    for (rank, (found, loaded)) in walked.iter().enumerate() {
+    for (rank, (found, loaded, weak)) in walked.iter().enumerate() {
         let id = layout.views[rank].id;
         reached.extend(found.reached.iter().copied());
         for (from, to, why) in &found.edges {
@@ -303,6 +316,11 @@ pub(crate) fn analyse(inputs: &Inputs<'_>) -> Result<Reached, Refused> {
                 .insert((*owner).to_owned());
         }
         read.extend(found.read.iter().map(|&physical| physical.clone()));
+        for &physical in weak {
+            if let Some(why) = usages.reason(physical, true) {
+                roots.entry(physical.clone()).or_insert(why);
+            }
+        }
         for (logical, ids) in loaded {
             if let Some(&(_, physical)) = view_files[rank].get(&**logical) {
                 atlas_loaded
@@ -313,8 +331,10 @@ pub(crate) fn analyse(inputs: &Inputs<'_>) -> Result<Reached, Refused> {
         }
     }
     // A file a usage names that no view shows (a shadowed or undeclared copy) is still kept.
-    for (physical, why) in usages.reasons() {
-        roots.entry(physical).or_insert(why);
+    for (physical, why, weak) in usages.reasons() {
+        if !(weak && reached.contains(&physical)) {
+            roots.entry(physical).or_insert(why);
+        }
     }
 
     let mut entries = BTreeMap::new();

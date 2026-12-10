@@ -210,6 +210,7 @@ impl Fixture {
                     reason: None,
                     declares: None,
                     quiet: false,
+                    weak: false,
                 })
                 .collect(),
         }];

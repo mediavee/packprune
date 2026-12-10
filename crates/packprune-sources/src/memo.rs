@@ -36,6 +36,7 @@ pub(crate) fn encode(collected: &Collected, cx: &RunCx) -> Vec<u8> {
                 usage.reason,
                 usage.declares,
                 usage.quiet,
+                usage.weak,
             ])
         })
         .collect();
@@ -63,7 +64,8 @@ pub(crate) fn decode(bytes: &[u8], cx: &RunCx) -> Option<Collected> {
         .as_array()?
         .iter()
         .map(|usage| {
-            let [kind, id, atlas, location, reason, declares, quiet] = usage.as_array()?.as_slice()
+            let [kind, id, atlas, location, reason, declares, quiet, weak] =
+                usage.as_array()?.as_slice()
             else {
                 return None;
             };
@@ -85,6 +87,7 @@ pub(crate) fn decode(bytes: &[u8], cx: &RunCx) -> Option<Collected> {
                 reason: optional(reason)?,
                 declares: optional(declares)?,
                 quiet: quiet.as_bool()?,
+                weak: weak.as_bool()?,
             })
         })
         .collect::<Option<_>>()?;

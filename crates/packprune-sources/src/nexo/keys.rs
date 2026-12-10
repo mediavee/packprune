@@ -8,6 +8,16 @@ pub(super) enum Form {
 }
 use Form::*;
 
+/// When Nexo reads a name. `Build`: only to write pack files that name the target themselves (a font provider, a
+/// model, a blockstate, an equipment asset, `sounds.json`), so the usage is weak. `Runtime`: also in what the server
+/// sends players (item components, text components, sound events).
+#[derive(Clone, Copy)]
+pub(super) enum Read {
+    Build,
+    Runtime,
+}
+use Read::*;
+
 pub(super) const ITEMS: &str = "items";
 pub(super) const GLYPHS: &str = "glyphs";
 pub(super) const SOUNDS: &str = "sounds.yml";
@@ -71,15 +81,17 @@ pub(super) struct Rule {
     pub form: Form,
     pub each: bool,
     pub note: &'static str,
+    pub read: Read,
 }
 impl Rule {
-    fn id(path: impl Into<String>, kind: UsageKind, form: Form) -> Self {
+    fn id(path: impl Into<String>, kind: UsageKind, form: Form, read: Read) -> Self {
         Self {
             path: path.into(),
             kinds: vec![kind],
             form,
             each: false,
             note: "",
+            read,
         }
     }
     fn model_texture(path: impl Into<String>, form: Form) -> Self {
@@ -89,29 +101,31 @@ impl Rule {
             form,
             each: false,
             note: "a model, or a texture when no such model exists",
+            read: Build,
         }
     }
 }
 
 pub(super) fn item_rules() -> Vec<Rule> {
     let mut out = vec![
-        Rule::id("Pack.parent_model", Model, AsWritten),
-        Rule::id("Pack.parent", Model, AsWritten),
-        Rule::id(PACK_MODEL, Model, DropExtension),
-        Rule::id("Pack.texture", Sprite, DropExtension),
+        Rule::id("Pack.parent_model", Model, AsWritten, Build),
+        Rule::id("Pack.parent", Model, AsWritten, Build),
+        Rule::id(PACK_MODEL, Model, DropExtension, Build),
+        Rule::id("Pack.texture", Sprite, DropExtension, Build),
         Rule {
             path: "Pack.textures".into(),
             kinds: vec![Sprite],
             form: DropExtension,
             each: true,
             note: "",
+            read: Build,
         },
         Rule::model_texture("Pack.pulling_models", AsWritten),
         Rule::model_texture("Pack.pulling_textures", DropExtension),
         Rule::model_texture("Pack.damaged_models", AsWritten),
         Rule::model_texture("Pack.damaged_textures", DropExtension),
-        Rule::id("Pack.composite_models", Model, AsWritten),
-        Rule::id("Pack.composite_textures", Model, DropExtension),
+        Rule::id("Pack.composite_models", Model, AsWritten, Build),
+        Rule::id("Pack.composite_textures", Model, DropExtension, Build),
     ];
     for state in [
         "broken", "blocking", "throwing", "cast", "charged", "firework", "dyeable",
@@ -146,7 +160,9 @@ pub(super) fn item_rules() -> Vec<Rule> {
         ("Mechanics.furniture.storage.open_sound", SoundEvent),
         ("Mechanics.furniture.storage.close_sound", SoundEvent),
     ] {
-        out.push(Rule::id(path, kind, AsWritten));
+        // A model is only ever written into the blockstates Nexo builds; the others are sent to players.
+        let read = if kind == Model { Build } else { Runtime };
+        out.push(Rule::id(path, kind, AsWritten, read));
     }
     for mechanic in ["furniture", "custom_block"] {
         for sound in ["place", "break", "step", "hit", "fall"] {
@@ -154,6 +170,7 @@ pub(super) fn item_rules() -> Vec<Rule> {
                 format!("Mechanics.{mechanic}.block_sounds.{sound}_sound"),
                 SoundEvent,
                 AsWritten,
+                Runtime,
             ));
         }
     }

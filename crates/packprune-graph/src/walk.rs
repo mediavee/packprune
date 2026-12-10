@@ -165,6 +165,11 @@ impl<'a, 'r> Walker<'a, 'r> {
         }
     }
 
+    /// Whether a run so far reached `logical`.
+    pub(crate) fn reached(&self, logical: &str) -> bool {
+        self.seen.contains(logical)
+    }
+
     pub(crate) fn run(&mut self) {
         while let Some(logical) = self.queue.pop_front() {
             self.visit(logical);

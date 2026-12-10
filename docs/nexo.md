@@ -67,6 +67,13 @@ Then **restart the server**: `nexo reload pack` does not reread `executable_path
   rebuild an unchanged pack.
 - With obfuscation, the `nexo` source reads Nexo's mappings and follows the new names
   ([details](configuration.md#nexo)). Keep `Pack.obfuscation.cache: true`: without it Nexo writes no mappings.
+- Nexo reads glyph textures, item textures and models, armor layers, custom block models and sound files only to
+  build the pack. packprune keeps these files, but may rename, pack or merge them like any file the pack names; one
+  that only Nexo's configuration names keeps its name. Item definitions, fonts, equipment, camera overlays, tooltip
+  styles and sound events reach players by name, so they keep theirs.
+- Optimise the pack Nexo builds, not packprune's output. With obfuscation, the mappings no longer match the files
+  packprune renamed, so Nexo usages keep their original names, and a file only Nexo's configuration names would be
+  dropped.
 - packprune's own cache is `.packprune-cache` beside its config. A new binary never reuses an old one's
   entries.
 - The last report is in `reports/latest/` beside the config.
