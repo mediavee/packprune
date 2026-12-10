@@ -306,3 +306,10 @@ check, and the config schema drift check against `docs/packprune.schema.json`. P
 - `scripts/determinism`: every fixture pack optimised four times, cold and warm on its own cache with
   `--threads 1` and `--threads 8`. All four runs must succeed and the zips must be byte-identical.
   `scripts/determinism <pack> <optimise args>` runs the same proof on any pack.
+
+The `bench` workflow (pushes to `main` that touch `crates/`, `bench/` or the workflow, and `workflow_dispatch`) also
+runs the corpus tests: the `#[ignore]`d tests that read a real pack, the client jar or `java`, each on every pack of
+`bench/packs.tsv` with the inputs and outputs `bench/run` leaves in its work dir. Their module docs name the
+variables; the `Corpus tests` step of `.github/workflows/bench.yml` sets them all. To replay it locally, run
+`bench/run "$RUNNER_TEMP/bench" "$PACK"`, then that step's `run` script, with `RUNNER_TEMP` (a fresh directory per
+pack: the graph test reads every zip in `out/`) and `PACK` (a slug of `bench/packs.tsv`) exported.

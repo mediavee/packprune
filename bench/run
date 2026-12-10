@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Times PackSquash and packprune on the public packs of packs.tsv, one run at a time, and writes
 # <work>/results.tsv. Usage: PACKSQUASH=<binary> PACKPRUNE=<binary> bench/run <work dir> [pack...]
+# It leaves in <work>: packs/<pack>.zip, extract/<pack>/ (the pack unzipped), vanilla/client-26.2.jar and
+# vanilla/32.json (its asset index), out/<pack>.<run>.zip and .log; the corpus tests in bench.yml read them.
 set -uo pipefail
 bench=$(cd "$(dirname "$0")" && pwd)
 work=$(mkdir -p "$1" && cd "$1" && pwd)
