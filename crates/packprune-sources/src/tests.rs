@@ -380,7 +380,8 @@ fn nexo_gif_glyphs_follow_their_animation_mode() {
          sized:\n  gif: fx:anim/sized\n  height: 8\n\
          shader:\n  gif: anim/shader\n  type: Shader\n\
          sprite:\n  gif: fx:anim/sprite\n  ascent: 7\n  type: SPRITE\n\
-         bad:\n  gif: FX:Bad\n",
+         bad:\n  gif: FX:Bad\n\
+         empty:\n  gif: \"\"\n",
     )
     .unwrap();
     let usages = nexo::open(root, &cx).unwrap().collect().unwrap().usages;
@@ -392,10 +393,11 @@ fn nexo_gif_glyphs_follow_their_animation_mode() {
          font | nexo:gifs/shader |  | glyphs/a.yml:7 | glyph shader: the font Nexo draws the gif frames in\n\
          sprite | minecraft:anim/shader |  | glyphs/a.yml:8 | glyph shader gif frames\n\
          sprite | fx:anim/sprite | minecraft:gui | glyphs/a.yml:11 | glyph sprite gif, sent to players as a gui sprite\n\
-         sprite | FX:Bad |  | glyphs/a.yml:15 | unresolvable: glyph bad gif is not a resource id: a placeholder or an invalid key\n"
+         sprite | FX:Bad |  | glyphs/a.yml:15 | unresolvable: glyph bad gif is not a resource id: a placeholder or an invalid key\n\
+         sprite | gif |  | glyphs/a.yml:17 | unresolvable: glyph empty gif is not a resource id: a placeholder or an invalid key\n"
     );
     let weak: Vec<bool> = usages.iter().map(|u| u.weak).collect();
-    assert_eq!(weak, [false, false, true, false, true, false, false]);
+    assert_eq!(weak, [false, false, true, false, true, false, false, false]);
 
     fs::write(
         root.join("settings.yml"),

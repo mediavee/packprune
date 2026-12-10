@@ -9,7 +9,7 @@ Small packs and inputs shared by every crate's tests, read-only.
 | `sounds/` | Ogg files of the sound passes and codec tests |
 | `sources/configs/<case>/` | plugin config inputs and their expected usages |
 | `sources/datapacks/<case>/` | data pack inputs and their expected usages |
-| `sources/nexo/` | a Nexo plugin folder, its built pack, the expected usages |
+| `sources/nexo/` | a Nexo plugin folder; its expected usages are in `crates/packprune-sources/src/nexo/fixture-usages.json` |
 | `sources/combined/` | a pack with a plugins folder and data packs, every source at once |
 
 `expect.txt` has one line per expectation, `<what> <argument>`: a file status (`reached`, `orphan`, `unused`,
