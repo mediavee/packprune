@@ -330,7 +330,8 @@ fn splice_keeps_every_byte_outside_the_ranges() {
 }
 
 /// The splice round trip on every JSON and mcmeta of corpus packs: an identity rewrite gives the file back byte for
-/// byte, and setting every string to its own text keeps every byte outside the strings.
+/// byte, and setting every string to its own text keeps every byte outside the strings. A file the strict grammar
+/// refuses is invalid, kept as it is, so it has nothing to round-trip.
 /// `PACKPRUNE_JSON_CORPUS` lists pack zips, `;`-separated.
 #[test]
 #[ignore = "requires PACKPRUNE_JSON_CORPUS (`;`-separated pack zips)"]
@@ -338,14 +339,18 @@ fn corpus_round_trips_keep_every_byte() {
     let zips = std::env::var("PACKPRUNE_JSON_CORPUS").expect("PACKPRUNE_JSON_CORPUS");
     for zip in zips.split(';') {
         let pack = crate::PackInput::open(zip.into(), &crate::Limits::default()).unwrap();
-        let mut files = 0;
+        let (mut files, mut invalid) = (0, 0);
         for (path, entry) in &pack.files {
             let name = path.as_str();
             if !(name.ends_with(".json") || name.ends_with(".mcmeta")) {
                 continue;
             }
-            files += 1;
             let json = &entry.blob[..];
+            if validate(json).is_err() {
+                invalid += 1;
+                continue;
+            }
+            files += 1;
             assert_eq!(
                 rewrite_numbers(json, |token, _| Some(token.text.to_string())).unwrap(),
                 json,
@@ -394,7 +399,7 @@ fn corpus_round_trips_keep_every_byte() {
             .unwrap();
             assert_eq!(texts, strings, "{name}");
         }
-        eprintln!("{zip}: {files} files");
+        eprintln!("{zip}: {files} files, {invalid} invalid");
     }
 }
 
