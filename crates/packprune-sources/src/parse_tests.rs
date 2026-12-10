@@ -27,7 +27,11 @@ fn cases(names: &[&str]) {
             .iter()
             .find(|p| p.id == case["source"].as_str().unwrap())
             .unwrap();
-        let usages = (provider.open)(root, &cx).unwrap().collect().unwrap();
+        let usages = (provider.open)(root, &cx)
+            .unwrap()
+            .collect()
+            .unwrap()
+            .usages;
         assert_eq!(
             serde_json::to_value(rows(&usages, &cx)).unwrap(),
             case["expected"],

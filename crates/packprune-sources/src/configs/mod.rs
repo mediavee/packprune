@@ -6,7 +6,7 @@ mod tags;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use packprune_codec::properties;
-use packprune_graph::{NoCache, SourceError, SubCache, Usage, UsageSource};
+use packprune_graph::{Collected, NoCache, SourceError, SubCache, Usage, UsageSource};
 use packprune_pack::{Digest, RunCx};
 
 use crate::{
@@ -17,10 +17,9 @@ use crate::{
 };
 use profile::Profile;
 
-const STEP: &str = "configs-file";
+const STEP: &str = "configs-file-v2";
 
-/// Opens the source on a folder or one file. A file no parser reads is scanned as text and its usages carry a note
-/// saying so: take the notes out with [`crate::notes`] before using the usages.
+/// Opens the source on a folder or one file. A file no parser reads is scanned as text, with a note saying so.
 pub fn open(path: &Utf8Path, cx: &RunCx) -> Result<Box<dyn UsageSource>, SourceError> {
     Ok(Box::new(Configs {
         inputs: vec![path.to_owned()],
@@ -51,11 +50,11 @@ impl UsageSource for Configs {
         self.excluded.extend_from_slice(dirs);
     }
 
-    fn collect(&self) -> Result<Vec<Usage>, SourceError> {
+    fn collect(&self) -> Result<Collected, SourceError> {
         collect(&self.inputs[0], &self.cx, &self.excluded, &NoCache)
     }
 
-    fn collect_memoised(&self, memo: &dyn SubCache) -> Result<Vec<Usage>, SourceError> {
+    fn collect_memoised(&self, memo: &dyn SubCache) -> Result<Collected, SourceError> {
         collect(&self.inputs[0], &self.cx, &self.excluded, memo)
     }
 }
@@ -173,9 +172,9 @@ fn collect(
     cx: &RunCx,
     excluded: &[Utf8PathBuf],
     memo: &dyn SubCache,
-) -> Result<Vec<Usage>, SourceError> {
+) -> Result<Collected, SourceError> {
     let (root, profiles, profiles_digest, files) = selection(path, cx, excluded)?;
-    let mut out = Vec::new();
+    let mut out = Collected::default();
     for file in files {
         let relative = relative(&file, &root);
         let applicable: Vec<_> = profiles
@@ -191,35 +190,57 @@ fn collect(
         hash_part(&mut key, relative.as_bytes());
         hash_part(&mut key, blake3::hash(&bytes).as_bytes());
         let key = key.finalize();
-        if let Some(usages) = memo
+        let read = match memo
             .get(STEP, key.as_bytes())
             .and_then(|value| memo::decode(&value, cx))
         {
-            out.extend(usages);
-            continue;
-        }
-        let mut usages = Vec::new();
-        match parse(&file, &bytes) {
-            Ok(strings) => scan(strings, relative, &applicable, &profiles, cx, &mut usages),
-            Err(error) => {
-                usages = raw::usages(&bytes, relative, &applicable, cx).ok_or_else(|| {
-                    refused(
-                        &file,
-                        format!(
-                            "not a readable config: {error}; more than {} distinct words to read it as text",
-                            raw::MAX_VALUES
-                        ),
-                    )
-                })?;
-                usages.push(crate::note(format!(
-                    "{relative}: not a readable config ({error}); every id-like word in it is read as a usage"
-                )));
+            Some(read) => read,
+            None => {
+                let read = read(&file, &bytes, relative, &applicable, &profiles, cx)?;
+                memo.put(STEP, key.as_bytes(), &memo::encode(&read, cx));
+                read
             }
-        }
-        memo.put(STEP, key.as_bytes(), &memo::encode(&usages, cx));
-        out.extend(usages);
+        };
+        out.usages.extend(read.usages);
+        out.notes.extend(read.notes);
     }
-    Ok(rules::unique(out))
+    out.usages = rules::unique(out.usages);
+    Ok(out)
+}
+
+/// One config file's usages, scanned as text with a note when no parser reads it.
+fn read(
+    file: &Utf8Path,
+    bytes: &[u8],
+    relative: &str,
+    applicable: &[&Profile],
+    profiles: &[Profile],
+    cx: &RunCx,
+) -> Result<Collected, SourceError> {
+    match parse(file, bytes) {
+        Ok(strings) => {
+            let mut usages = Vec::new();
+            scan(strings, relative, applicable, profiles, cx, &mut usages);
+            Ok(usages.into())
+        }
+        Err(error) => {
+            let usages = raw::usages(bytes, relative, applicable, cx).ok_or_else(|| {
+                refused(
+                    file,
+                    format!(
+                        "not a readable config: {error}; more than {} distinct words to read it as text",
+                        raw::MAX_VALUES
+                    ),
+                )
+            })?;
+            Ok(Collected {
+                usages,
+                notes: vec![format!(
+                    "{relative}: not a readable config ({error}); every id-like word in it is read as a usage"
+                )],
+            })
+        }
+    }
 }
 
 /// The usages of every selected file as the text scan reads it, parsable or not.

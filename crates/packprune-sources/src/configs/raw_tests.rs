@@ -5,7 +5,7 @@ use std::fs;
 use std::time::{Duration, Instant};
 
 use camino::{Utf8Path, Utf8PathBuf};
-use packprune_graph::{Usage, UsageKind};
+use packprune_graph::{Collected, Usage, UsageKind};
 use packprune_pack::{ResourceId, RunCx};
 
 use crate::tests::format;
@@ -51,7 +51,7 @@ fn the_text_scan_keeps_every_usage_of_the_config_fixtures() {
             continue;
         }
         let cx = RunCx::default();
-        let parsed = super::open(&input, &cx).unwrap().collect().unwrap();
+        let parsed = super::open(&input, &cx).unwrap().collect().unwrap().usages;
         let text = super::text_usages(&input, &cx).unwrap();
         assert_superset(input.as_str(), &parsed, &text, &cx);
         cases += 1;
@@ -67,7 +67,10 @@ fn assert_text_scan_keeps(name: &str, valid: &str) {
     let file = root.join(name);
     let cx = RunCx::default();
     fs::write(&file, valid).unwrap();
-    let (parsed, notes) = crate::notes(super::open(&file, &cx).unwrap().collect().unwrap());
+    let Collected {
+        usages: parsed,
+        notes,
+    } = super::open(&file, &cx).unwrap().collect().unwrap();
     assert!(notes.is_empty(), "{name} must parse: {notes:?}");
     assert!(!parsed.is_empty(), "{name} names nothing");
     let breaker = match file.extension() {
@@ -76,7 +79,10 @@ fn assert_text_scan_keeps(name: &str, valid: &str) {
         _ => "\nbroken: [unclosed\n",
     };
     fs::write(&file, format!("{valid}{breaker}")).unwrap();
-    let (text, notes) = crate::notes(super::open(&file, &cx).unwrap().collect().unwrap());
+    let Collected {
+        usages: text,
+        notes,
+    } = super::open(&file, &cx).unwrap().collect().unwrap();
     assert_eq!(notes.len(), 1, "{name}: {notes:?}");
     assert!(
         notes[0].starts_with(&format!("{name}: not a readable config (")),
@@ -188,7 +194,7 @@ fn a_large_broken_file_is_scanned_in_bounded_time_and_usages() {
         fs::write(&file, &text).unwrap();
         let cx = RunCx::default();
         let started = Instant::now();
-        let (usages, notes) = crate::notes(super::open(&file, &cx).unwrap().collect().unwrap());
+        let Collected { usages, notes } = super::open(&file, &cx).unwrap().collect().unwrap();
         let elapsed = started.elapsed();
         assert!(
             elapsed < Duration::from_secs(30),
@@ -210,7 +216,7 @@ fn a_line_of_angle_brackets_is_scanned_in_linear_time() {
     .unwrap();
     let cx = RunCx::default();
     let started = Instant::now();
-    let (usages, notes) = crate::notes(super::open(&file, &cx).unwrap().collect().unwrap());
+    let Collected { usages, notes } = super::open(&file, &cx).unwrap().collect().unwrap();
     assert!(
         started.elapsed() < Duration::from_secs(5),
         "{:?}",
@@ -240,7 +246,7 @@ fn a_broken_file_past_the_word_limit_is_refused() {
         fs::write(&file, format!("[ {}", text.join(" "))).unwrap();
         let collected = super::open(&file, &cx).unwrap().collect();
         if readable {
-            let (_, notes) = crate::notes(collected.unwrap());
+            let notes = collected.unwrap().notes;
             assert_eq!(notes.len(), 1, "{words}: {notes:?}");
         } else {
             let Err(crate::SourceError::Refused(at, why)) = collected else {
@@ -260,15 +266,4 @@ fn a_broken_file_past_the_word_limit_is_refused() {
             );
         }
     }
-}
-
-/// Only a note's exact shape is taken out: a usage a source read keeps its location.
-#[test]
-fn notes_take_out_only_notes() {
-    let note = crate::note("a note".into());
-    let mut read = note.clone();
-    read.location = "keep.yml:3".into();
-    let (usages, notes) = crate::notes(vec![note, read]);
-    assert_eq!(notes, ["a note"]);
-    assert_eq!(usages.len(), 1);
 }

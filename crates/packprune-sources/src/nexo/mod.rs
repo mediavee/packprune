@@ -3,7 +3,7 @@ mod keys;
 mod mappings;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use packprune_graph::{SourceError, Usage, UsageKind, UsageSource};
+use packprune_graph::{Collected, SourceError, Usage, UsageKind, UsageSource};
 use packprune_pack::{Digest, PackInput, ResourceId, RunCx};
 
 use crate::{
@@ -62,12 +62,12 @@ impl UsageSource for Nexo {
         self.base.input_digest(input)
     }
 
-    fn collect(&self) -> Result<Vec<Usage>, SourceError> {
-        let usages = self.base.collect()?;
-        Ok(match &self.mapping {
-            Some(mapping) => mapping.translate(usages),
-            None => usages,
-        })
+    fn collect(&self) -> Result<Collected, SourceError> {
+        let mut collected = self.base.collect()?;
+        if let Some(mapping) = &self.mapping {
+            collected.usages = mapping.translate(collected.usages);
+        }
+        Ok(collected)
     }
 
     fn bind_pack(&mut self, pack: &PackInput) -> Option<String> {
