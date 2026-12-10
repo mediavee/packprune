@@ -180,7 +180,11 @@ impl Lz77Store {
         self.append_store_item(litlen, pos);
     }
 
-    /// Does LZ77 using an algorithm similar to gzip, with lazy matching.
+    /// Does LZ77 using an algorithm similar to gzip, with lazy matching, rather than
+    /// with the slow but better "squeeze" implementation.
+    /// The result is placed in the `Lz77Store`.
+    /// If instart is larger than 0, it uses values before instart as starting
+    /// dictionary.
     pub fn greedy(&mut self, h: &mut ZopfliHash, in_data: &[u8], instart: usize, inend: usize) {
         if instart == inend {
             return;
@@ -577,6 +581,25 @@ fn find_longest_match_core<const RECORD_RUNS: bool>(
     }
 }
 
+/// Gets a score of the length given the distance. Typically, the score of the
+/// length is the length itself, but if the distance is very long, decrease the
+/// score of the length a bit to make up for the fact that long distances use large
+/// amounts of extra bits.
+///
+/// This is not an accurate score, it is a heuristic only for the greedy LZ77
+/// implementation. More accurate cost models are employed later. Making this
+/// heuristic more accurate may hurt rather than improve compression.
+///
+/// The two direct uses of this heuristic are:
+/// -avoid using a length of 3 in combination with a long distance. This only has
+///  an effect if length == 3.
+/// -make a slightly better choice between the two options of the lazy matching.
+///
+/// Indirectly, this affects:
+/// -the block split points if the default of block splitting first is used, in a
+///  rather unpredictable way
+/// -the first zopfli run, so it affects the chance of the first run being closer
+///  to the optimal output
 #[inline(always)]
 const fn get_length_score(length: i32, distance: i32) -> i32 {
     if distance > 1024 {

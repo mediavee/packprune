@@ -47,8 +47,10 @@ Wired through `[patch.crates-io]` in the workspace `Cargo.toml` so both direct c
      and rejects hash collisions on both `array[pos + bestlength]` and `array[pos]`.
 5. **Incremental blocksplitter (`src/blocksplitter.rs`)**:
    - Lowered the linear-scan cutoff in `blocksplit_lz77` from 1 024 to 64 (using the 9-point search
-     above 64, which cuts split evaluations dramatically on small 16×16/32×32 PNGs and JSON models
-     within <= 0.002% output size).
+     above 64, which cuts split evaluations dramatically on small 16×16/32×32 PNGs and JSON models;
+     measured full-pack output deltas vs upstream 0.8.4: `faithful-32x` -0.0101%, `guns-plus-plus`
+     -0.0063%, `ctm-overhaul` +0.0021%, `enhanced-audio` +0.00005%; 200 small PNG IDAT micro-bench
+     +0.0269%).
    - `find_minimum_small` (`end - start < 64`) maintains left/right histograms, byte ranges and
      fixed-tree bit counts in O(1) per step instead of recomputing them from scratch.
 

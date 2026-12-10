@@ -127,6 +127,13 @@ fn estimate_cost(lz77: &Lz77Store, lstart: usize, lend: usize) -> f64 {
     calculate_block_size_auto_type(lz77, lstart, lend)
 }
 
+/// Finds next block to try to split, the largest of the available ones.
+/// The largest is chosen to make sure that if only a limited amount of blocks is
+/// requested, their sizes are spread evenly.
+/// lz77size: the size of the LL77 data, which is the size of the done array here.
+/// done: array indicating which blocks starting at that position are no longer
+///     splittable (splitting them increases rather than decreases cost).
+/// splitpoints: the splitpoints found so far.
 fn find_largest_splittable_block(
     lz77size: usize,
     done: &[u8],
@@ -153,6 +160,7 @@ fn find_largest_splittable_block(
     found
 }
 
+/// Prints the block split points as decimal and hex values in the terminal.
 #[inline]
 fn print_block_split_points(lz77: &Lz77Store, lz77splitpoints: &[usize]) {
     if !log_enabled!(log::Level::Debug) {
@@ -194,6 +202,7 @@ fn print_block_split_points(lz77: &Lz77Store, lz77splitpoints: &[usize]) {
 
 /// Does blocksplitting on LZ77 data.
 /// The output splitpoints are indices in the LZ77 data.
+/// maxblocks: set a limit to the amount of blocks. Set to 0 to mean no limit.
 pub fn blocksplit_lz77(lz77: &Lz77Store, maxblocks: u16, splitpoints: &mut Vec<usize>) {
     if lz77.size() < 10 {
         return;
@@ -246,6 +255,13 @@ pub fn blocksplit_lz77(lz77: &Lz77Store, maxblocks: u16, splitpoints: &mut Vec<u
 
 /// Does blocksplitting on uncompressed data.
 /// The output splitpoints are indices in the uncompressed bytes.
+///
+/// in_data: uncompressed input data
+/// instart: where to start splitting
+/// inend: where to end splitting (not inclusive)
+/// maxblocks: maximum amount of blocks to split into, or 0 for no limit
+/// splitpoints: dynamic array to put the resulting split point coordinates into.
+///   The coordinates are indices in the input array.
 pub fn blocksplit(
     in_data: &[u8],
     instart: usize,

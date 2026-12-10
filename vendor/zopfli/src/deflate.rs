@@ -23,6 +23,15 @@ use crate::{
 /// A DEFLATE encoder powered by the Zopfli algorithm that compresses data written
 /// to it to the specified sink. Most users will find using [`compress`](crate::compress)
 /// easier and more performant.
+///
+/// The data will be compressed as soon as possible, without trying to fill a
+/// backreference window. As a consequence, frequent short writes may cause more
+/// DEFLATE blocks to be emitted with less optimal Huffman trees, which can hurt
+/// compression and runtime. If they are a concern, short writes can be conveniently
+/// dealt with by wrapping this encoder with a [`BufWriter`](std::io::BufWriter), as done
+/// by the [`new_buffered`](DeflateEncoder::new_buffered) method. An adequate write size
+/// would be >32 KiB, which allows the second complete chunk to leverage a full-sized
+/// backreference window.
 pub struct DeflateEncoder<W: Write> {
     options: Options,
     btype: BlockType,
@@ -59,11 +68,20 @@ impl<W: Write> DeflateEncoder<W> {
     }
 
     /// Encodes any pending chunks of data and writes them to the sink,
-    /// consuming the encoder and returning the wrapped sink.
+    /// consuming the encoder and returning the wrapped sink. The sink
+    /// will have received a complete DEFLATE stream when this method
+    /// returns.
+    ///
+    /// The encoder is automatically [`finish`](Self::finish)ed when
+    /// dropped, but explicitly finishing it with this method allows
+    /// handling I/O errors.
     pub fn finish(mut self) -> Result<W, Error> {
         self.__finish().map(|sink| sink.unwrap())
     }
 
+    /// Compresses the chunk stored at `window_and_chunk`. This includes
+    /// a rolling window of the last `ZOPFLI_WINDOW_SIZE` data bytes, if
+    /// available.
     #[inline]
     fn compress_chunk(&mut self, is_last: bool) -> Result<(), Error> {
         deflate_part(
@@ -77,7 +95,14 @@ impl<W: Write> DeflateEncoder<W> {
         )
     }
 
+    /// Sets the next chunk that will be compressed by the next
+    /// call to `compress_chunk` and updates the rolling data window
+    /// accordingly.
     fn set_chunk(&mut self, chunk: &[u8]) {
+        // Remove bytes exceeding the window size. Start with the
+        // oldest bytes, which are at the beginning of the buffer.
+        // The buffer length is then the position where the chunk
+        // we've just received starts
         self.window_and_chunk.drain(
             ..self
                 .window_and_chunk
@@ -91,6 +116,11 @@ impl<W: Write> DeflateEncoder<W> {
         self.have_chunk = true;
     }
 
+    /// Encodes the last chunk and finishes any partial bits.
+    /// The encoder will be unusable for further compression
+    /// after this method returns. This is intended to be an
+    /// implementation detail of the `Drop` trait and
+    /// [`finish`](Self::finish) method.
     fn __finish(&mut self) -> Result<Option<W>, Error> {
         if self.bitwise_writer.is_none() {
             return Ok(None);
@@ -110,6 +140,9 @@ impl<W: Write> DeflateEncoder<W> {
     }
 
     /// Gets a mutable reference to the underlying writer.
+    ///
+    /// Note that mutating the output/input state of the stream may corrupt
+    /// this object, so care must be taken when using this method.
     pub fn get_mut(&mut self) -> &mut W {
         &mut self.bitwise_writer.as_mut().unwrap().out
     }
@@ -137,6 +170,7 @@ impl<W: Write> Drop for DeflateEncoder<W> {
     }
 }
 
+// Boilerplate to make latest Rustdoc happy: https://github.com/rust-lang/rust/issues/117796
 #[cfg(all(doc, feature = "std"))]
 impl<W: crate::io::Write> std::io::Write for DeflateEncoder<W> {
     fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
@@ -148,6 +182,15 @@ impl<W: crate::io::Write> std::io::Write for DeflateEncoder<W> {
     }
 }
 
+/// Deflate a part, to allow for chunked, streaming compression with [`DeflateEncoder`].
+/// It is possible to call this function multiple times in a row, shifting
+/// instart and inend to next bytes of the data. If instart is larger than 0, then
+/// previous bytes are used as the initial dictionary for LZ77.
+/// This function will usually output multiple deflate blocks. If final is true, then
+/// the final bit will be set on the last block.
+/// Like deflate, but allows to specify start and end byte with instart and
+/// inend. Only that part is compressed, but earlier bytes are still used for the
+/// back window.
 fn deflate_part<W: Write>(
     options: &Options,
     btype: BlockType,
@@ -157,6 +200,9 @@ fn deflate_part<W: Write>(
     inend: usize,
     bitwise_writer: &mut BitwiseWriter<W>,
 ) -> Result<(), Error> {
+    /* If btype=Dynamic is specified, it tries all block types. If a lesser btype is
+    given, then however it forces that one. Neither of the lesser types needs
+    block splitting as they have no dynamic huffman trees. */
     match btype {
         BlockType::Uncompressed => {
             add_non_compressed_block(final_block, in_data, instart, inend, bitwise_writer)
@@ -193,10 +239,25 @@ fn deflate_part<W: Write>(
 #[derive(Default)]
 pub enum BlockType {
     /// Non-compressed blocks (BTYPE=00).
+    ///
+    /// The input data will be divided into chunks up to 64 KiB big and
+    /// stored in the DEFLATE stream without compression. This is mainly
+    /// useful for test and development purposes.
     Uncompressed,
     /// Compressed blocks with fixed Huffman codes (BTYPE=01).
+    ///
+    /// The input data will be compressed into DEFLATE blocks using a fixed
+    /// Huffman tree defined in the DEFLATE specification. This provides fast
+    /// but poor compression, as the Zopfli algorithm is not actually used.
     Fixed,
     /// Select the most space-efficient block types for the input data.
+    /// This is the recommended type for the vast majority of Zopfli
+    /// applications.
+    ///
+    /// This mode lets the Zopfli algorithm choose the combination of block
+    /// types that minimizes data size. The emitted block types may be
+    /// [`Uncompressed`](Self::Uncompressed) or [`Fixed`](Self::Fixed), in
+    /// addition to compressed with dynamic Huffman codes (BTYPE=10).
     #[default]
     Dynamic,
 }
@@ -299,6 +360,16 @@ fn optimize_huffman_for_rle(counts: &mut [usize]) -> bool {
     changed
 }
 
+// Ensures there are at least 2 distance codes to support buggy decoders.
+// Zlib 1.2.1 and below have a bug where it fails if there isn't at least 1
+// distance code (with length > 0), even though it's valid according to the
+// deflate spec to have 0 distance codes. On top of that, some mobile phones
+// require at least two distance codes. To support these decoders too (but
+// potentially at the cost of a few bytes), add dummy code lengths of 1.
+// References to this bug can be found in the changelog of
+// Zlib 1.2.2 and here: http://www.jonof.id.au/forum/index.php?topic=515.0.
+//
+// d_lengths: the 32 lengths of the distance codes.
 fn patch_distance_codes_for_buggy_decoders(d_lengths: &mut [u32]) {
     let num_dist_codes = d_lengths
         .iter()
@@ -691,6 +762,14 @@ fn add_dynamic_tree<W: Write>(
     )
 }
 
+/// Adds a deflate block with the given LZ77 data to the output.
+/// `btype`: the block type, must be `Fixed` or `Dynamic`
+/// `final_block`: whether to set the "final" bit on this block, must be the last block
+/// `lstart`: where to start in the LZ77 data
+/// `lend`: where to end in the LZ77 data (not inclusive)
+/// `expected_data_size`: the uncompressed block size, used for assert, but you can
+///   set it to `0` to not do the assertion.
+/// `bitwise_writer`: writer responsible for appending bits
 #[allow(clippy::too_many_arguments)]
 fn add_lz77_block<W: Write>(
     btype: BlockType,
@@ -869,6 +948,9 @@ fn get_dynamic_lengths(
     get_dynamic_lengths_from_counts(&ll_counts, &d_counts)
 }
 
+/// Adds all lit/len and dist codes from the lists as huffman symbols. Does not add
+/// end code 256. `expected_data_size` is the uncompressed block size, used for
+/// assert, but you can set it to `0` to not do the assertion.
 #[allow(clippy::too_many_arguments)]
 fn add_lz77_data<W: Write>(
     lz77: &Lz77Store,
@@ -1171,6 +1253,8 @@ fn blocksplit_attempt<W: Write>(
     add_all_blocks(&splitpoints, &lz77, final_block, in_data, bitwise_writer)
 }
 
+/// Since an uncompressed block can be max 65535 in size, it actually adds
+/// multiple blocks if needed.
 fn add_non_compressed_block<W: Write>(
     final_block: bool,
     in_data: &[u8],

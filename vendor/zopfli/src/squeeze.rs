@@ -1,6 +1,11 @@
 //! The squeeze functions do enhanced LZ77 compression by optimal parsing with a
 //! cost model, rather than greedily choosing the longest length or using a single
 //! step of lazy matching like regular implementations.
+//!
+//! Since the cost model is based on the Huffman tree that can only be calculated
+//! after the LZ77 data is generated, there is a chicken and egg problem, and
+//! multiple runs are done with updated cost models to converge to a better
+//! solution.
 
 use alloc::vec::Vec;
 #[cfg(feature = "std")]
@@ -216,6 +221,11 @@ impl SymbolStats {
         self.litlens[256] = 1; // End symbol.
     }
 
+    /// Calculates the entropy of each symbol, based on the counts of each symbol. The
+    /// result is similar to the result of `length_limited_code_lengths`, but with the
+    /// actual theoretical bit lengths according to the entropy. Since the resulting
+    /// values are fractional, they cannot be used to encode the tree specified by
+    /// DEFLATE.
     fn calculate_entropy(&mut self) {
         fn calculate_and_store_entropy(count: &[usize], bitlengths: &mut [f64]) {
             let n = count.len();
@@ -497,7 +507,14 @@ fn get_best_lengths_cached(
     debug_assert!(costs[blocksize] >= 0.0);
 }
 
-/// Optimal LZ77 for the fixed Huffman tree (single pass, no match cache needed).
+/// Does the same as `lz77_optimal`, but optimized for the fixed tree of the
+/// deflate standard.
+/// The fixed tree never gives the best compression. But this gives the best
+/// possible LZ77 encoding possible with the fixed tree.
+/// This does not create or output any fixed tree, only LZ77 data optimized for
+/// using with a fixed tree.
+/// If `instart` is larger than `0`, it uses values before `instart` as starting
+/// dictionary.
 pub fn lz77_optimal_fixed(in_data: &[u8], instart: usize, inend: usize, store: &mut Lz77Store) {
     let cost_table = CostTable::fixed();
     with_hash(|h| {

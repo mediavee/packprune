@@ -397,45 +397,118 @@ mod test {
         assert_eq!(output, answer);
     }
 
-    #[test]
-    fn fast_path_matches_package_merge_on_skewed_and_tied_inputs() {
-        // Test skewed Fibonacci-like frequencies (exceeds max_bits = 7 and max_bits = 15)
-        // and tied frequencies against boundary_pm_solve directly.
-        let mut fib = [0usize; 32];
-        fib[0] = 1;
-        fib[1] = 1;
-        for i in 2..25 {
-            fib[i] = fib[i - 1] + fib[i - 2];
+    /// Independent textbook Larmore-Hirschberg package-merge reference (does not share code with
+    /// `try_unconstrained_huffman` or `boundary_pm_solve`).
+    fn reference_package_merge(frequencies: &[usize], max_bits: usize) -> Vec<u32> {
+        let active: Vec<(usize, usize)> = frequencies
+            .iter()
+            .enumerate()
+            .filter_map(|(sym, &w)| (w != 0).then_some((w, sym)))
+            .collect();
+        let n = active.len();
+        let mut out = vec![0u32; frequencies.len()];
+        if n <= 2 {
+            for &(_, sym) in &active {
+                out[sym] = 1;
+            }
+            return out;
         }
-        let mut fast = [0u32; 32];
-        let mut pm = [0u32; 32];
-        for max_bits in [7, 15] {
-            length_limited_code_lengths_into(&fib, max_bits, &mut fast);
-            // Run boundary_pm_solve directly on the same sorted leaves.
-            let mut leaves: Vec<Leaf> = fib
+        let max_bits = cmp::min(n - 1, max_bits);
+        let mut prev_packages: Vec<(usize, Vec<usize>)> = Vec::new();
+        for level in 0..max_bits {
+            let mut items: Vec<(usize, Vec<usize>)> = active
                 .iter()
-                .enumerate()
-                .filter_map(|(i, &w)| {
-                    (w != 0).then_some(Leaf {
-                        weight: w,
-                        count: i as u16,
-                    })
+                .map(|&(w, sym)| (w, vec![sym]))
+                .chain(prev_packages)
+                .collect();
+            items.sort_by_key(|(w, _)| *w);
+            if level + 1 == max_bits {
+                for (_, syms) in items.into_iter().take(2 * n - 2) {
+                    for sym in syms {
+                        out[sym] += 1;
+                    }
+                }
+                return out;
+            }
+            prev_packages = items
+                .chunks_exact(2)
+                .map(|pair| {
+                    let mut syms = pair[0].1.clone();
+                    syms.extend_from_slice(&pair[1].1);
+                    (pair[0].0 + pair[1].0, syms)
                 })
                 .collect();
-            leaves.sort_unstable_by_key(|l| (l.weight, l.count));
-            pm.fill(0);
-            boundary_pm_solve(&leaves, cmp::min(leaves.len() - 1, max_bits), &mut pm);
-            assert_eq!(fast, pm);
+        }
+        out
+    }
+
+    fn assert_valid_and_optimal(frequencies: &[usize], max_bits: usize) {
+        let actual = length_limited_code_lengths(frequencies, max_bits);
+        let reference = reference_package_merge(frequencies, max_bits);
+        let active = frequencies.iter().filter(|&&f| f != 0).count();
+
+        let mut kraft = 0u64;
+        let mut actual_cost = 0u128;
+        let mut ref_cost = 0u128;
+        for (&freq, (&len, &rlen)) in frequencies.iter().zip(actual.iter().zip(reference.iter())) {
+            if freq == 0 {
+                assert_eq!(len, 0);
+            } else {
+                assert!((1..=max_bits as u32).contains(&len));
+                kraft += 1u64 << (max_bits as u32 - len);
+                actual_cost += freq as u128 * len as u128;
+                ref_cost += freq as u128 * rlen as u128;
+            }
+        }
+        if active >= 2 {
+            assert_eq!(
+                kraft,
+                1u64 << max_bits,
+                "incomplete or over-subscribed code"
+            );
+        }
+        assert_eq!(actual_cost, ref_cost, "non-optimal code length cost");
+    }
+
+    #[test]
+    fn code_lengths_match_independent_package_merge_reference() {
+        // Fibonacci alphabets from 3..=25 symbols hit both the unconstrained fast path and the
+        // length-limited package-merge fallback at max_bits = 7 and max_bits = 15.
+        for count in 3..=25 {
+            let mut fib = vec![0usize; count + 4];
+            fib[0] = 1;
+            fib[1] = 1;
+            for i in 2..count {
+                fib[i] = fib[i - 1] + fib[i - 2];
+            }
+            for max_bits in [5, 7, 15] {
+                if (1usize << max_bits) >= count {
+                    assert_valid_and_optimal(&fib, max_bits);
+                }
+            }
         }
 
-        // Pseudo-random frequency tables (deterministic LCG)
+        // Uniform, all-equal, and geometric distributions across small and medium alphabets.
+        for count in [3, 4, 7, 16, 19, 32] {
+            let equal = vec![5usize; count];
+            assert_valid_and_optimal(&equal, 7);
+            assert_valid_and_optimal(&equal, 15);
+
+            let geom: Vec<usize> = (0..count).map(|i| 1usize << (i.min(20))).collect();
+            assert_valid_and_optimal(&geom, 7);
+            assert_valid_and_optimal(&geom, 15);
+        }
+
+        // Pseudo-random frequency tables (deterministic LCG): verify Kraft sum, length bound,
+        // optimality against textbook package-merge, and exact tie-breaking parity when the
+        // unconstrained fast path applies.
         let mut seed = 0x1234_5678_9abc_def0u64;
-        for _ in 0..500 {
-            let mut freqs = [0usize; 64];
+        for _ in 0..300 {
+            let mut freqs = [0usize; 32];
             let mut active = 0;
             for f in &mut freqs {
                 seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-                if (seed >> 60) < 6 {
+                if (seed >> 60) < 8 {
                     *f = ((seed >> 32) & 0x3F) as usize + 1;
                     active += 1;
                 }
@@ -443,38 +516,31 @@ mod test {
             if active < 3 {
                 continue;
             }
-            let mut leaves: Vec<Leaf> = freqs
-                .iter()
-                .enumerate()
-                .filter_map(|(i, &w)| {
-                    (w != 0).then_some(Leaf {
-                        weight: w,
-                        count: i as u16,
-                    })
-                })
-                .collect();
-            leaves.sort_unstable_by_key(|l| (l.weight, l.count));
-
-            for max_bits in [7, 15] {
+            for max_bits in [5, 7, 15] {
                 if (1usize << max_bits) < active {
                     continue;
                 }
-                let mut fast_out = [0u32; 64];
-                let mut pm_out = [0u32; 64];
-                length_limited_code_lengths_into(&freqs, max_bits, &mut fast_out);
-                boundary_pm_solve(&leaves, cmp::min(active - 1, max_bits), &mut pm_out);
-                let fast_cost: usize = freqs
+                assert_valid_and_optimal(&freqs, max_bits);
+
+                // When the unconstrained fast path succeeds, also verify it matches `boundary_pm_solve`.
+                let mut leaves: Vec<Leaf> = freqs
                     .iter()
-                    .zip(fast_out.iter())
-                    .map(|(&f, &l)| f * l as usize)
-                    .sum();
-                let pm_cost: usize = freqs
-                    .iter()
-                    .zip(pm_out.iter())
-                    .map(|(&f, &l)| f * l as usize)
-                    .sum();
-                assert_eq!(fast_cost, pm_cost);
-                assert!(fast_out.iter().all(|&l| l as usize <= max_bits));
+                    .enumerate()
+                    .filter_map(|(i, &w)| {
+                        (w != 0).then_some(Leaf {
+                            weight: w,
+                            count: i as u16,
+                        })
+                    })
+                    .collect();
+                leaves.sort_unstable_by_key(|l| (l.weight, l.count));
+                let eff_max = cmp::min(active - 1, max_bits);
+                let mut fast_out = [0u32; 32];
+                if try_unconstrained_huffman(&leaves, eff_max, &mut fast_out) {
+                    let mut pm_out = [0u32; 32];
+                    boundary_pm_solve(&leaves, eff_max, &mut pm_out);
+                    assert_eq!(fast_out, pm_out);
+                }
             }
         }
     }

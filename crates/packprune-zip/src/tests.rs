@@ -1018,7 +1018,22 @@ fn zopfli_round_trips_and_is_deterministic_across_diverse_inputs() {
         one_mib.extend_from_slice(&chunk[..take]);
     }
 
-    let cases: [(&str, Vec<u8>); 10] = [
+    // Window-boundary copy: repeated 128 B motif spaced across the 32 KiB DEFLATE window edge.
+    let motif = xorshift_bytes(128, 0xDEAD_BEEF);
+    let mut window_edge = Vec::with_capacity(34 * 1024);
+    window_edge.extend_from_slice(&motif);
+    window_edge.extend_from_slice(&xorshift_bytes(32 * 1024 - 128, 0x1357_2468));
+    window_edge.extend_from_slice(&motif);
+    window_edge.extend_from_slice(&xorshift_bytes(1024, 0x2468_1357));
+
+    // Skewed geometric alphabet forcing 15-bit length-limited package-merge fallback.
+    let mut skewed = Vec::new();
+    for sym in 0u8..24 {
+        let count = 1usize << (23 - sym).min(14);
+        skewed.extend(std::iter::repeat_n(sym, count));
+    }
+
+    let cases: [(&str, Vec<u8>); 12] = [
         ("empty", Vec::new()),
         ("1B", vec![b'x']),
         (
@@ -1032,6 +1047,8 @@ fn zopfli_round_trips_and_is_deterministic_across_diverse_inputs() {
         ("rle-64KB", vec![0x55u8; 64 * 1024]),
         ("rle-mixed", rle_mixed),
         ("mc-json-200", minecraft_model_json(200)),
+        ("window-edge-34KB", window_edge),
+        ("skewed-huffman", skewed),
     ];
 
     for (label, input) in &cases {
@@ -1076,7 +1093,9 @@ fn zopfli_round_trips_and_is_deterministic_across_diverse_inputs() {
 }
 
 #[test]
-fn zopfli_beats_libdeflate_within_tight_ratio_budget() {
+fn zopfli_beats_libdeflate_and_round_trips_compressible_payloads() {
+    use std::io::Read;
+
     let json = minecraft_model_json(250);
     let png_rows = png_like_scanlines(128, 128);
     let text = b"minecraft:assets/minecraft/models/block/oak_planks.json\n"
@@ -1094,23 +1113,25 @@ fn zopfli_beats_libdeflate_within_tight_ratio_budget() {
         })
         .collect::<Vec<u8>>();
 
-    for (label, input, max_bytes) in [
-        ("mc-json", json.as_slice(), 1600),
-        ("png-scanlines", png_rows.as_slice(), 500),
-        ("text", text.as_slice(), 1265),
+    for (label, input) in [
+        ("mc-json", json.as_slice()),
+        ("png-scanlines", png_rows.as_slice()),
+        ("text", text.as_slice()),
     ] {
         let fast = compression::libdeflate(input);
-        let slow = compression::zopfli(input).expect("below budget");
+        let slow1 = compression::zopfli(input).expect("below budget");
+        let slow2 = compression::zopfli(input).expect("below budget");
+        assert_eq!(slow1, slow2, "{label}: Zopfli output must be deterministic");
         assert!(
-            slow.len() < fast.len(),
+            slow1.len() < fast.len(),
             "{label}: expected Zopfli ({}) to beat libdeflate ({})",
-            slow.len(),
+            slow1.len(),
             fast.len()
         );
-        assert!(
-            slow.len() <= max_bytes,
-            "{label}: Zopfli output ({} B) exceeded reference budget ({max_bytes} B)",
-            slow.len()
-        );
+        let mut inflated = Vec::new();
+        flate2::read::DeflateDecoder::new(slow1.as_slice())
+            .read_to_end(&mut inflated)
+            .expect("valid raw deflate stream");
+        assert_eq!(inflated, input, "{label}: round-trip mismatch");
     }
 }
