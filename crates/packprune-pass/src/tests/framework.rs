@@ -697,3 +697,49 @@ fn a_move_that_changes_the_kind_is_tokenized_again() {
 
     assert_index_rebuilt(&cx, &outcome.state);
 }
+
+#[test]
+fn pass_memo_reuses_parsed_json_until_content_digest_changes() {
+    let fx = Fixture::new();
+    let cx = fx.cx();
+    let state = cx.analyse(pack(&files())).unwrap();
+    let target = phys(BASE_MODEL);
+    let ptrs = std::sync::Arc::new(std::sync::Mutex::new(Vec::<usize>::new()));
+    let record =
+        |ptrs: std::sync::Arc<std::sync::Mutex<Vec<usize>>>, target: PhysPath, edit_after: bool| {
+            Edit {
+                loss: Loss::Lossless,
+                edits: Box::new(move |pcx| {
+                    let node = pcx.memo.json(&pcx.pack.files[&target]).unwrap();
+                    ptrs.lock()
+                        .unwrap()
+                        .push(std::sync::Arc::as_ptr(&node) as usize);
+                    let mut edits = Edits::default();
+                    if edit_after {
+                        edits.replaced.insert(
+                            target.clone(),
+                            br#"{"display":{"gui":{"rotation":[0,0,0]}}}"#.to_vec().into(),
+                        );
+                    }
+                    edits
+                }),
+            }
+        };
+    let p1 = record(std::sync::Arc::clone(&ptrs), target.clone(), false);
+    let p2 = record(std::sync::Arc::clone(&ptrs), target.clone(), true);
+    let p3 = record(std::sync::Arc::clone(&ptrs), target, false);
+
+    let outcome = run(
+        &cx,
+        &Kept::of(&state),
+        &state,
+        &[enabled(&p1), enabled(&p2), enabled(&p3)],
+    )
+    .unwrap();
+
+    let seen = ptrs.lock().unwrap();
+    assert_eq!(seen.len(), 3);
+    assert_eq!(seen[0], seen[1], "unchanged file reuses the same Arc<Node>");
+    assert_ne!(seen[1], seen[2], "edited file misses by new digest");
+    assert_eq!(outcome.reports.len(), 3);
+}

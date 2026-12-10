@@ -6,7 +6,7 @@ use packprune_pass::{Edits, Loss, Pass, PassCx, PassError, Stage};
 use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 
-use super::{identical::key, models, text};
+use super::{Model, models, text};
 
 const MINIMUM: usize = 2;
 const NAMESPACE: &str = "packprune";
@@ -67,17 +67,23 @@ impl Pass for SharedElements {
                         Some(s.to_owned())
                     }
                 };
-                let elem_key = key(elements);
-                Some((model.layer.clone(), parent, elem_key, model))
+                let elem_digest = json::canonical_digest(elements);
+                Some((model.layer.clone(), parent, elem_digest, model))
             })
             .collect();
-        let mut groups: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        for (layer, parent, elem_key, model) in keyed {
-            groups
-                .entry((layer, parent, elem_key))
+        let mut by_digest: BTreeMap<_, Vec<Model<'_>>> = BTreeMap::new();
+        for (layer, parent, elem_digest, model) in keyed {
+            by_digest
+                .entry((layer, parent, elem_digest))
                 .or_default()
                 .push(model);
         }
+        let mut groups: Vec<(Option<String>, Vec<Model<'_>>)> = by_digest
+            .into_iter()
+            .filter(|(_, group)| group.len() >= MINIMUM)
+            .map(|((_, parent, _), group)| (parent, group))
+            .collect();
+        groups.sort_by(|a, b| a.1[0].physical.cmp(b.1[0].physical));
 
         let parents_prefix = format!("assets/{NAMESPACE}/{PARENTS}");
         let mut holders: BTreeMap<LogicalPath, Vec<_>> = BTreeMap::new();
@@ -91,14 +97,12 @@ impl Pass for SharedElements {
 
         let mut edits = Edits::default();
         let (mut parents, mut children) = (0, 0);
-        for ((_, existing_parent, _), group) in groups {
-            if group.len() < MINIMUM {
-                continue;
-            }
+        let mut jobs: Vec<(&PhysPath, bool, String)> = Vec::new();
+        for (existing_parent, group) in &groups {
             let first = &group[0];
             let block = String::from_utf8(json::write(first.json.path("elements")))
                 .expect("serialized JSON is UTF-8");
-            let file = match &existing_parent {
+            let file = match existing_parent {
                 Some(old_parent) => {
                     let mut pbuf = Vec::new();
                     let mut w = json::Writer::new(&mut pbuf);
@@ -118,13 +122,18 @@ impl Pass for SharedElements {
             let path = PhysPath::new(&format!("{folder}{logical}"))
                 .expect("valid layer and generated model path");
 
-            let wanted = key(&json::parse(file.as_bytes()).expect("serialized elements JSON"));
             let held = holders.get(&logical).map_or(&[][..], Vec::as_slice);
-            if held.iter().any(|physical| {
-                json::parse(&cx.pack.files[*physical].blob)
-                    .map_or(true, |json| key(&json) != wanted)
-            }) {
-                continue;
+            if !held.is_empty() {
+                let wanted = json::canonical_digest(
+                    &json::parse(file.as_bytes()).expect("serialized elements JSON"),
+                );
+                if held.iter().any(|physical| {
+                    cx.memo
+                        .json(&cx.pack.files[*physical])
+                        .is_none_or(|node| json::canonical_digest(&node) != wanted)
+                }) {
+                    continue;
+                }
             }
 
             let takers: Vec<_> = group
@@ -154,25 +163,32 @@ impl Pass for SharedElements {
                 edits.added.insert(path, file.into_bytes().into());
                 parents += 1;
             }
-            let mut drop_fields = BTreeSet::from(["/elements".to_owned()]);
-            if existing_parent.is_some() {
-                drop_fields.insert("/parent".to_owned());
-            }
-            let rewritten: Vec<(PhysPath, Vec<u8>)> = takers
-                .par_iter()
-                .map(|model| {
-                    let bytes = text::edit(
-                        &cx.pack.files[model.physical].blob,
-                        &drop_fields,
-                        Some(("parent", &parent_id)),
-                    );
-                    (model.physical.clone(), bytes)
-                })
-                .collect();
-            for (physical, bytes) in rewritten {
-                edits.replaced.insert(physical, bytes.into());
+            let had_parent = existing_parent.is_some();
+            for model in &takers {
+                jobs.push((model.physical, had_parent, parent_id.clone()));
             }
             children += takers.len();
+        }
+        let drop_elements = BTreeSet::from(["/elements".to_owned()]);
+        let drop_both = BTreeSet::from(["/elements".to_owned(), "/parent".to_owned()]);
+        let rewritten: Vec<(PhysPath, Vec<u8>)> = jobs
+            .par_iter()
+            .map(|(physical, had_parent, parent_id)| {
+                let drop_fields = if *had_parent {
+                    &drop_both
+                } else {
+                    &drop_elements
+                };
+                let bytes = text::edit(
+                    &cx.pack.files[*physical].blob,
+                    drop_fields,
+                    Some(("parent", parent_id.as_str())),
+                );
+                ((*physical).clone(), bytes)
+            })
+            .collect();
+        for (physical, bytes) in rewritten {
+            edits.replaced.insert(physical, bytes.into());
         }
         edits.changes = vec![
             format!("{parents} elements parents added"),

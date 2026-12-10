@@ -8,9 +8,11 @@
 //! default `Gson`) read leniently, with the grammar of `lenient.rs`. A file the strict grammar refuses is invalid and
 //! kept as it is.
 
-use std::borrow::Cow;
+use std::borrow::{Borrow, Cow};
 use std::collections::BTreeMap;
 use std::ops::Range;
+
+use rayon::iter::{IntoParallelIterator, ParallelIterator};
 
 mod java;
 mod lenient;
@@ -21,7 +23,7 @@ mod tests;
 mod write;
 
 pub use java::{java_double, java_float};
-pub use node::{Member, Node, Seg, Value, parse, parse_lenient};
+pub use node::{Member, Node, Seg, Value, canonical_digest, parse, parse_lenient};
 pub use scan::Path;
 pub use write::{Writer, write};
 
@@ -37,6 +39,10 @@ impl Pointer {
 
 /// `name` appended to `out` as one pointer segment, escaped as RFC 6901 (and Jackson) does: `~` as `~0`, `/` as `~1`.
 pub fn push_segment(out: &mut String, name: &str) {
+    if !name.contains(['~', '/']) {
+        out.push_str(name);
+        return;
+    }
     for c in name.chars() {
         match c {
             '~' => out.push_str("~0"),
@@ -49,6 +55,12 @@ pub fn push_segment(out: &mut String, name: &str) {
 /// The text of one escaped pointer segment.
 pub fn unescape_segment(segment: &str) -> String {
     segment.replace("~1", "/").replace("~0", "~")
+}
+
+impl Borrow<str> for Pointer {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -92,30 +104,39 @@ impl JsonError {
 /// error. Several root values are read one after the other.
 pub fn visit<'a>(
     json: &'a [u8],
-    mut visitor: impl FnMut(&Token<'a>, &Path),
+    mut visitor: impl FnMut(&Token<'a>, &Path<'a>),
 ) -> Result<(), JsonError> {
     scan::visit(json, &mut visitor)
+}
+
+/// Calls `visitor` with every token of `json` without populating property names or array indexes on [`Path`];
+/// `path.depth()` stays exact.
+pub fn visit_tokens<'a>(
+    json: &'a [u8],
+    mut visitor: impl FnMut(&Token<'a>, &Path<'a>),
+) -> Result<(), JsonError> {
+    scan::visit_tokens(json, &mut visitor)
 }
 
 /// [`visit`] with the grammar of the files the client reads with a lenient Gson (fonts and lang files): Gson 2.14's
 /// `JsonReader` in `LENIENT` strictness, see [`lenient`].
 pub fn visit_lenient<'a>(
     json: &'a [u8],
-    mut visitor: impl FnMut(&Token<'a>, &Path),
+    mut visitor: impl FnMut(&Token<'a>, &Path<'a>),
 ) -> Result<(), JsonError> {
     lenient::visit(json, &mut visitor)
 }
 
 /// True when `json` is a token stream [`edit`] can edit: zero or more root values.
 pub fn parses(json: &[u8]) -> bool {
-    visit(json, |_, _| {}).is_ok()
+    scan::visit_tokens(json, &mut |_, _| {}).is_ok()
 }
 
 /// Whether a pack file is valid JSON (Jackson `readTree`): at most one root value. An empty file passes.
 pub fn validate(json: &[u8]) -> Result<(), JsonError> {
     let mut roots = 0;
     let mut extra = None;
-    visit(json, |token, path| {
+    scan::visit_tokens(json, &mut |token, path| {
         if path.depth() == 0 && !matches!(token.kind, TokenKind::EndObject | TokenKind::EndArray) {
             roots += 1;
             if roots == 2 && extra.is_none() {
@@ -183,10 +204,21 @@ pub fn edit(
     strings: &BTreeMap<Pointer, String>,
     fields: &BTreeMap<Pointer, Vec<Field>>,
 ) -> Result<Vec<u8>, EditError> {
+    let max_string_depth = strings
+        .keys()
+        .map(|p| p.0.bytes().filter(|&b| b == b'/').count())
+        .max()
+        .unwrap_or(0);
+    let max_field_depth = fields
+        .keys()
+        .map(|p| p.0.bytes().filter(|&b| b == b'/').count())
+        .max()
+        .unwrap_or(0);
     let mut splices = Vec::new();
     let mut found = 0;
     // Per open object: whether it has a member, so an added field needs a comma before it.
     let mut members: Vec<bool> = Vec::new();
+    let mut ptr = String::new();
     visit(json, |token, path| match token.kind {
         TokenKind::Name => {
             if let Some(last) = members.last_mut() {
@@ -194,8 +226,9 @@ pub fn edit(
             }
         }
         TokenKind::StartObject => members.push(false),
-        TokenKind::String if !strings.is_empty() => {
-            if let Some(value) = strings.get(&path.pointer()) {
+        TokenKind::String if !strings.is_empty() && path.depth() <= max_string_depth => {
+            path.write_pointer(&mut ptr);
+            if let Some(value) = strings.get(ptr.as_str()) {
                 splices.push(Splice {
                     range: token.span.clone(),
                     bytes: quote(value).into_bytes(),
@@ -205,24 +238,24 @@ pub fn edit(
         }
         TokenKind::EndObject => {
             let populated = members.pop().unwrap_or(false);
-            if let Some(added) = (!fields.is_empty())
-                .then(|| fields.get(&path.pointer()))
-                .flatten()
-            {
-                let mut text = String::new();
-                for (index, field) in added.iter().enumerate() {
-                    if populated || index > 0 {
-                        text.push(',');
+            if !fields.is_empty() && path.depth() <= max_field_depth {
+                path.write_pointer(&mut ptr);
+                if let Some(added) = fields.get(ptr.as_str()) {
+                    let mut text = String::new();
+                    for (index, field) in added.iter().enumerate() {
+                        if populated || index > 0 {
+                            text.push(',');
+                        }
+                        text.push_str(&quote(&field.name));
+                        text.push(':');
+                        text.push_str(&quote(&field.value));
                     }
-                    text.push_str(&quote(&field.name));
-                    text.push(':');
-                    text.push_str(&quote(&field.value));
+                    splices.push(Splice {
+                        range: token.span.start..token.span.start,
+                        bytes: text.into_bytes(),
+                    });
+                    found += 1;
                 }
-                splices.push(Splice {
-                    range: token.span.start..token.span.start,
-                    bytes: text.into_bytes(),
-                });
-                found += 1;
             }
         }
         _ => {}
@@ -236,11 +269,40 @@ pub fn edit(
     Ok(splice(json, splices))
 }
 
+/// One file target for [`edit_many`].
+pub struct EditItem<'a, K> {
+    pub key: K,
+    pub bytes: &'a [u8],
+    pub strings: &'a BTreeMap<Pointer, String>,
+    pub fields: &'a BTreeMap<Pointer, Vec<Field>>,
+}
+
+/// Runs [`edit`] across many files in parallel, returning results merged in key order (and on error, the first error
+/// in input order) so output stays deterministic across thread counts.
+pub fn edit_many<'a, K: Clone + Ord + Send + Sync>(
+    items: Vec<EditItem<'a, K>>,
+) -> Result<BTreeMap<K, Vec<u8>>, (K, EditError)> {
+    let results: Vec<(K, Result<Vec<u8>, EditError>)> = items
+        .into_par_iter()
+        .map(|item| (item.key, edit(item.bytes, item.strings, item.fields)))
+        .collect();
+    let mut out = BTreeMap::new();
+    for (key, res) in results {
+        match res {
+            Ok(edited) => {
+                out.insert(key, edited);
+            }
+            Err(error) => return Err((key, error)),
+        }
+    }
+    Ok(out)
+}
+
 /// Each number `rewrite` gives a new text for replaced by it; `None`, or the
 /// same text, keeps the token.
 pub fn rewrite_numbers(
     json: &[u8],
-    mut rewrite: impl FnMut(&Token<'_>, &Path) -> Option<String>,
+    mut rewrite: impl FnMut(&Token<'_>, &Path<'_>) -> Option<String>,
 ) -> Result<Vec<u8>, JsonError> {
     let mut splices = Vec::new();
     visit(json, |token, path| {

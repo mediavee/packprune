@@ -3,7 +3,10 @@
 //! (`StreamReadConstraints` defaults).
 
 use std::borrow::Cow;
+use std::fmt::Write as _;
 use std::ops::Range;
+
+use smallvec::SmallVec;
 
 use super::{JsonError, Pointer, Token, TokenKind, push_segment};
 
@@ -13,33 +16,38 @@ const MAX_STRING_LEN: usize = 100_000_000;
 const MAX_NAME_LEN: usize = 50_000;
 
 /// Where a token sits: the property names and array indexes leading to it.
-pub struct Path {
-    pub(super) frames: Vec<Frame>,
+pub struct Path<'a> {
+    pub(super) frames: SmallVec<[Frame<'a>; 16]>,
 }
 
-pub(super) enum Frame {
-    Object(Option<String>),
+pub(super) enum Frame<'a> {
+    Object(Option<Cow<'a, str>>),
     Array(Option<usize>),
 }
 
-impl Path {
-    /// The RFC 6901 pointer of the current token, as Jackson's `pathAsPointer`: a container's own pointer on its start
-    /// and end tokens, a property's value pointer on its name.
-    pub fn pointer(&self) -> Pointer {
-        let mut out = String::new();
+impl Path<'_> {
+    /// Writes the RFC 6901 pointer of the current token into `out` after clearing it, avoiding allocations across calls.
+    pub fn write_pointer(&self, out: &mut String) {
+        out.clear();
         for frame in &self.frames {
             match frame {
                 Frame::Object(Some(name)) => {
                     out.push('/');
-                    push_segment(&mut out, name);
+                    push_segment(out, name);
                 }
                 Frame::Array(Some(index)) => {
-                    out.push('/');
-                    out.push_str(&index.to_string());
+                    let _ = write!(out, "/{index}");
                 }
                 _ => {}
             }
         }
+    }
+
+    /// The RFC 6901 pointer of the current token, as Jackson's `pathAsPointer`: a container's own pointer on its start
+    /// and end tokens, a property's value pointer on its name.
+    pub fn pointer(&self) -> Pointer {
+        let mut out = String::new();
+        self.write_pointer(&mut out);
         Pointer(out.into_boxed_str())
     }
 
@@ -51,14 +59,33 @@ impl Path {
 
 pub(super) fn visit<'a>(
     json: &'a [u8],
-    visitor: &mut dyn FnMut(&Token<'a>, &Path),
+    visitor: &mut impl FnMut(&Token<'a>, &Path<'a>),
 ) -> Result<(), JsonError> {
     let start = encoding_start(json)?;
-    Scanner {
+    Scanner::<'a, true> {
         bytes: json,
         pos: start,
-        path: Path { frames: Vec::new() },
-        expect_comma: Vec::new(),
+        path: Path {
+            frames: SmallVec::new(),
+        },
+        expect_comma: SmallVec::new(),
+    }
+    .run(visitor)
+}
+
+/// Visits every token without populating property names or array indexes on [`Path`]; `path.depth()` stays exact.
+pub(super) fn visit_tokens<'a>(
+    json: &'a [u8],
+    visitor: &mut impl FnMut(&Token<'a>, &Path<'a>),
+) -> Result<(), JsonError> {
+    let start = encoding_start(json)?;
+    Scanner::<'a, false> {
+        bytes: json,
+        pos: start,
+        path: Path {
+            frames: SmallVec::new(),
+        },
+        expect_comma: SmallVec::new(),
     }
     .run(visitor)
 }
@@ -95,16 +122,16 @@ fn utf16(pair: u32) -> bool {
     pair & 0xFF00 == 0 || pair & 0x00FF == 0
 }
 
-struct Scanner<'a> {
+struct Scanner<'a, const TRACK_PATH: bool> {
     bytes: &'a [u8],
     pos: usize,
-    path: Path,
+    path: Path<'a>,
     /// Per open container: whether an entry was read, so the next one needs a comma.
-    expect_comma: Vec<bool>,
+    expect_comma: SmallVec<[bool; 16]>,
 }
 
-impl<'a> Scanner<'a> {
-    fn run(mut self, visitor: &mut dyn FnMut(&Token<'a>, &Path)) -> Result<(), JsonError> {
+impl<'a, const TRACK_PATH: bool> Scanner<'a, TRACK_PATH> {
+    fn run(mut self, visitor: &mut impl FnMut(&Token<'a>, &Path<'a>)) -> Result<(), JsonError> {
         loop {
             let Some(c) = self.skip_ws()? else {
                 if self.path.frames.is_empty() {
@@ -152,13 +179,10 @@ impl<'a> Scanner<'a> {
                 }
                 let start = self.pos;
                 let (name, end) = self.name()?;
-                if let Some(Frame::Object(current)) = self.path.frames.last_mut() {
+                if TRACK_PATH && let Some(Frame::Object(current)) = self.path.frames.last_mut() {
                     *current = Some(name.clone());
                 }
-                visitor(
-                    &token(TokenKind::Name, start..end, Cow::Owned(name)),
-                    &self.path,
-                );
+                visitor(&token(TokenKind::Name, start..end, name), &self.path);
                 let colon = self
                     .skip_ws()?
                     .ok_or_else(|| self.error("unexpected end of input"))?;
@@ -169,7 +193,7 @@ impl<'a> Scanner<'a> {
                 c = self
                     .skip_ws()?
                     .ok_or_else(|| self.error("unexpected end of input"))?;
-            } else if let Some(Frame::Array(index)) = self.path.frames.last_mut() {
+            } else if TRACK_PATH && let Some(Frame::Array(index)) = self.path.frames.last_mut() {
                 *index = Some(index.map_or(0, |index| index + 1));
             }
             self.value(c, visitor)?;
@@ -179,7 +203,7 @@ impl<'a> Scanner<'a> {
     fn value(
         &mut self,
         c: u8,
-        visitor: &mut dyn FnMut(&Token<'a>, &Path),
+        visitor: &mut impl FnMut(&Token<'a>, &Path<'a>),
     ) -> Result<(), JsonError> {
         let start = self.pos;
         let token = match c {
@@ -412,7 +436,7 @@ impl<'a> Scanner<'a> {
 
     /// A property name from its opening quote. Jackson collects its bytes, escapes re-encoded as UTF-8 with
     /// surrogate pairs required, then decodes them (`parseEscapedName`, `addName`).
-    fn name(&mut self) -> Result<(String, usize), JsonError> {
+    fn name(&mut self) -> Result<(Cow<'a, str>, usize), JsonError> {
         let body = self.pos + 1;
         if let Some(offset) = self.bytes[body..]
             .iter()
@@ -424,7 +448,7 @@ impl<'a> Scanner<'a> {
                 return Err(self.error("name longer than 50000 bytes"));
             }
             self.pos = body + offset + 1;
-            return Ok((text.to_owned(), self.pos));
+            return Ok((Cow::Borrowed(text), self.pos));
         }
         self.pos = body;
         let mut raw = Vec::new();
@@ -461,7 +485,7 @@ impl<'a> Scanner<'a> {
             return Err(self.error("name longer than 50000 bytes"));
         }
         let units = name_units(&raw).map_err(|why| self.error(why))?;
-        Ok((String::from_utf16_lossy(&units), self.pos))
+        Ok((Cow::Owned(String::from_utf16_lossy(&units)), self.pos))
     }
 
     fn next_byte(&mut self) -> Result<u8, JsonError> {

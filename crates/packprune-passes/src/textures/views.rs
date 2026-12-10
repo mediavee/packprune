@@ -1,16 +1,19 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use packprune_graph::atlases::{AtlasFile, Sprite, VanillaAtlases, VanillaLayer, ViewAtlases};
 use packprune_pack::json::{Node, Value};
 use packprune_pack::{FileKind, Interner, PhysPath, ResourceId, View};
 use packprune_pass::{PassCx, PassError};
 
+struct CachedAtlases(Vec<ViewAtlases>);
+
 /// The pack's views as a pass reads them: the files each shows, the vanilla client below the
 /// pack, and each view's atlases.
 pub(crate) struct Views<'a> {
     pub list: &'a [View],
     layer: VanillaLayer<'a>,
-    atlases: Vec<ViewAtlases>,
+    atlases: Arc<CachedAtlases>,
 }
 
 impl<'a> Views<'a> {
@@ -19,27 +22,29 @@ impl<'a> Views<'a> {
         let failed = |why: String| PassError::Failed { pass, why };
         let layer = VanillaLayer::new(cx.vanilla, &cx.layout.meta.filters)
             .map_err(|error| failed(error.to_string()))?;
-        let vanilla = VanillaAtlases::with_layer(cx.run, &layer)
-            .map_err(|error| failed(error.to_string()))?;
-        let files: BTreeMap<&PhysPath, AtlasFile> = cx
-            .layout
-            .kinds
-            .iter()
-            .filter(|(_, kind)| **kind == FileKind::Atlas)
-            .filter_map(|(path, _)| {
-                Some((
-                    path,
-                    AtlasFile::parse(cx.run, &cx.pack.files.get(path)?.blob)?,
-                ))
-            })
-            .collect();
-        let atlases = cx
-            .layout
-            .views
-            .iter()
-            .map(|view| ViewAtlases::build(cx.run, &vanilla, view, |path| files.get(path)))
-            .collect::<Result<_, _>>()
-            .map_err(|error| failed(error.to_string()))?;
+        let atlases = cx.memo.get_or_try_insert(cx.pack.digest, 0, || {
+            let vanilla = VanillaAtlases::with_layer(cx.run, &layer)
+                .map_err(|error| failed(error.to_string()))?;
+            let files: BTreeMap<&PhysPath, AtlasFile> = cx
+                .layout
+                .kinds
+                .iter()
+                .filter(|(_, kind)| **kind == FileKind::Atlas)
+                .filter_map(|(path, _)| {
+                    Some((
+                        path,
+                        AtlasFile::parse(cx.run, &cx.pack.files.get(path)?.blob)?,
+                    ))
+                })
+                .collect();
+            cx.layout
+                .views
+                .iter()
+                .map(|view| ViewAtlases::build(cx.run, &vanilla, view, |path| files.get(path)))
+                .collect::<Result<Vec<_>, _>>()
+                .map(CachedAtlases)
+                .map_err(|error| failed(error.to_string()))
+        })?;
         Ok(Self {
             list: &cx.layout.views,
             layer,
@@ -53,7 +58,7 @@ impl<'a> Views<'a> {
     }
 
     pub(crate) fn atlases(&self, view: usize) -> &ViewAtlases {
-        &self.atlases[view]
+        &self.atlases.0[view]
     }
 
     /// Every sprite of `atlas` in `view` with its id, by id text.
@@ -63,7 +68,7 @@ impl<'a> Views<'a> {
         atlas: &str,
         interner: &Interner,
     ) -> Vec<(ResourceId, &Sprite)> {
-        self.atlases[view]
+        self.atlases.0[view]
             .sprites(atlas, interner)
             .into_iter()
             .map(|(id, sprite)| {

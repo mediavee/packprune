@@ -12,6 +12,7 @@ use packprune_pack::{
 
 mod apply;
 mod harness;
+mod memo;
 mod run;
 
 #[cfg(test)]
@@ -19,6 +20,7 @@ mod tests;
 
 pub use apply::Refusal;
 pub use harness::{Proof, prove};
+pub use memo::PassMemo;
 pub use run::{Analysed, Context, Enabled, Kept, Outcome, PassReport, RunError, order, run};
 
 pub use packprune_graph::{NoCache, SubCache};
@@ -99,6 +101,7 @@ pub struct PassCx<'a> {
     pub scope: &'a Scope,
     pub options: &'a toml::Table,
     pub cache: &'a dyn SubCache,
+    pub memo: &'a PassMemo,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -135,6 +138,18 @@ pub struct Edits {
     pub sprite_remaps: BTreeMap<ResourceId, ResourceId>,
     pub changes: Vec<String>,
     pub loss: Vec<LossRecord>,
+}
+
+impl Edits {
+    /// True when the pass requested no file edit, move or remap.
+    pub fn is_empty(&self) -> bool {
+        self.replaced.is_empty()
+            && self.removed.is_empty()
+            && self.added.is_empty()
+            && self.moves.is_empty()
+            && self.file_remaps.is_empty()
+            && self.sprite_remaps.is_empty()
+    }
 }
 
 pub struct FileCx {

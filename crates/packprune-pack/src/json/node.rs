@@ -6,7 +6,10 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 
-use super::{JsonError, Path, Token, TokenKind, java_double, lenient, scan};
+use smallvec::SmallVec;
+
+use super::{JsonError, Token, TokenKind, java_double, lenient, scan};
+use crate::Digest;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
@@ -55,35 +58,50 @@ pub enum Seg<'a> {
 
 /// Jackson `readTree` with the strict grammar: at most one root value, an empty file is the missing node.
 pub fn parse(json: &[u8]) -> Result<Node, JsonError> {
-    build(|visitor| scan::visit(json, visitor))
+    let mut builder = TreeBuilder::new();
+    scan::visit_tokens(json, &mut |token, _| builder.push(token))?;
+    builder.finish()
 }
 
 /// [`parse`] with the grammar of [`super::visit_lenient`], the one Gson's `JsonParser` reads a font with. An empty
 /// file is the missing node, as Gson's `null`.
 pub fn parse_lenient(json: &[u8]) -> Result<Node, JsonError> {
-    build(|visitor| lenient::visit(json, visitor))
+    let mut builder = TreeBuilder::new();
+    lenient::visit(json, &mut |token, _| builder.push(token))?;
+    builder.finish()
 }
 
-fn build<'a>(
-    walk: impl FnOnce(&mut dyn FnMut(&Token<'a>, &Path)) -> Result<(), JsonError>,
-) -> Result<Node, JsonError> {
-    let span = |range: &Range<usize>| range.start as u32..range.end as u32;
-    // Each open container with the member name it is the value of, and an object's members by name once it has
-    // enough of them that looking a repeated name up member by member would cost more.
-    type Open = (
-        Option<(Box<str>, Range<u32>)>,
-        Node,
-        HashMap<Box<str>, usize>,
-    );
-    const INDEXED: usize = 16;
-    let mut stack: Vec<Open> = Vec::new();
-    let mut name: Option<(Box<str>, Range<u32>)> = None;
-    let mut root: Option<Node> = None;
-    let mut extra = None;
-    walk(&mut |token, _| {
+// Each open container with the member name it is the value of, and an object's members by name once it has
+// enough of them that looking a repeated name up member by member would cost more.
+type Open = (
+    Option<(Box<str>, Range<u32>)>,
+    Node,
+    HashMap<Box<str>, usize>,
+);
+
+struct TreeBuilder {
+    stack: SmallVec<[Open; 16]>,
+    name: Option<(Box<str>, Range<u32>)>,
+    root: Option<Node>,
+    extra: Option<usize>,
+}
+
+impl TreeBuilder {
+    fn new() -> Self {
+        Self {
+            stack: SmallVec::new(),
+            name: None,
+            root: None,
+            extra: None,
+        }
+    }
+
+    fn push(&mut self, token: &Token<'_>) {
+        const INDEXED: usize = 16;
+        let span = |range: &Range<usize>| range.start as u32..range.end as u32;
         let node = match token.kind {
             TokenKind::Name => {
-                name = Some((token.text.as_ref().into(), span(&token.span)));
+                self.name = Some((token.text.as_ref().into(), span(&token.span)));
                 return;
             }
             TokenKind::StartObject | TokenKind::StartArray => {
@@ -92,8 +110,8 @@ fn build<'a>(
                 } else {
                     Value::Array(Vec::new())
                 };
-                stack.push((
-                    name.take(),
+                self.stack.push((
+                    self.name.take(),
                     Node {
                         value,
                         span: span(&token.span),
@@ -103,9 +121,9 @@ fn build<'a>(
                 return;
             }
             TokenKind::EndObject | TokenKind::EndArray => {
-                let (own, mut node, _) = stack.pop().expect("balanced by the grammar");
+                let (own, mut node, _) = self.stack.pop().expect("balanced by the grammar");
                 node.span.end = token.span.end as u32;
-                name = own;
+                self.name = own;
                 node
             }
             kind => Node {
@@ -120,7 +138,7 @@ fn build<'a>(
                 span: span(&token.span),
             },
         };
-        match stack.last_mut() {
+        match self.stack.last_mut() {
             Some((
                 _,
                 Node {
@@ -129,7 +147,7 @@ fn build<'a>(
                 },
                 names,
             )) => {
-                let (key, name_span) = name.take().expect("a member has a name");
+                let (key, name_span) = self.name.take().expect("a member has a name");
                 if names.is_empty() && members.len() >= INDEXED {
                     names.extend(
                         members
@@ -165,17 +183,88 @@ fn build<'a>(
                 },
                 _,
             )) => items.push(node),
-            _ if root.is_none() => root = Some(node),
-            _ => extra = extra.or(Some(token.span.start)),
+            _ if self.root.is_none() => self.root = Some(node),
+            _ => self.extra = self.extra.or(Some(token.span.start)),
         }
-    })?;
-    if let Some(offset) = extra {
-        return Err(JsonError::new(
-            offset,
-            "trailing token after the root value",
-        ));
     }
-    Ok(root.unwrap_or(MISSING.clone()))
+
+    fn finish(self) -> Result<Node, JsonError> {
+        if let Some(offset) = self.extra {
+            return Err(JsonError::new(
+                offset,
+                "trailing token after the root value",
+            ));
+        }
+        Ok(self.root.unwrap_or(MISSING.clone()))
+    }
+}
+
+/// Canonical streaming blake3 digest of `node`: object member order is ignored, every JSON value variant stays
+/// distinct (e.g. `Int(1)` != `Double(1.0)`), and all `NaN` doubles canonicalize together.
+pub fn canonical_digest(node: &Node) -> Digest {
+    let mut hasher = blake3::Hasher::new();
+    hash_node(node, &mut hasher);
+    Digest(*hasher.finalize().as_bytes())
+}
+
+fn hash_node(node: &Node, hasher: &mut blake3::Hasher) {
+    match &node.value {
+        Value::Object(members) => {
+            hasher.update(b"O");
+            hasher.update(&(members.len() as u64).to_le_bytes());
+            let mut sorted: SmallVec<[&Member; 16]> = members.iter().collect();
+            sorted.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+            for member in sorted {
+                hasher.update(&(member.name.len() as u64).to_le_bytes());
+                hasher.update(member.name.as_bytes());
+                hash_node(&member.node, hasher);
+            }
+        }
+        Value::Array(items) => {
+            hasher.update(b"A");
+            hasher.update(&(items.len() as u64).to_le_bytes());
+            for item in items {
+                hash_node(item, hasher);
+            }
+        }
+        Value::String(text) => {
+            hasher.update(b"S");
+            hasher.update(&(text.len() as u64).to_le_bytes());
+            hasher.update(text.as_bytes());
+        }
+        Value::Int(value) => {
+            hasher.update(b"i");
+            hasher.update(&value.to_le_bytes());
+        }
+        Value::Long(value) => {
+            hasher.update(b"l");
+            hasher.update(&value.to_le_bytes());
+        }
+        Value::Big(text) => {
+            hasher.update(b"b");
+            hasher.update(&(text.len() as u64).to_le_bytes());
+            hasher.update(text.as_bytes());
+        }
+        Value::Double(value) => {
+            hasher.update(b"d");
+            let bits = if value.is_nan() {
+                f64::NAN.to_bits()
+            } else {
+                value.to_bits()
+            };
+            hasher.update(&bits.to_le_bytes());
+        }
+        Value::Bool(value) => {
+            hasher.update(b"B");
+            hasher.update(&[u8::from(*value)]);
+        }
+        Value::Null => {
+            hasher.update(b"N");
+        }
+        Value::Missing => {
+            hasher.update(b"M");
+        }
+    }
 }
 
 fn integer(text: &str) -> Value {

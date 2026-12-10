@@ -52,6 +52,11 @@ impl Pass for FontPack {
 
     fn run(&self, cx: &PassCx<'_>) -> Result<Edits, PassError> {
         let views = Views::new(cx, NAME)?;
+        if !cx.layout.kinds.values().any(|kind| *kind == FileKind::Font) {
+            let mut edits = Edits::default();
+            edits.changes.push("0 font sheets packed into grids".into());
+            return Ok(edits);
+        }
         let usage = Use::new(cx, &views);
         let readers = Readers::new(cx, &usage);
         let fonts = if atlas_lists_sheet_dir(cx) {

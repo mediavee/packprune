@@ -1,4 +1,6 @@
-use packprune_pack::json::{self, Node};
+use std::sync::Arc;
+
+use packprune_pack::json::Node;
 use packprune_pack::{FileKind, Layer, LogicalPath, PhysPath};
 use packprune_pass::{Pass, PassCx};
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
@@ -38,10 +40,10 @@ struct Model<'a> {
     physical: &'a PhysPath,
     logical: LogicalPath,
     layer: Layer,
-    json: Node,
+    json: Arc<Node>,
 }
 
-/// Every model file that parses as an object, in path order, parsed in parallel.
+/// Every model file that parses as an object, in path order, parsed in parallel through the run memo.
 fn models<'a>(cx: &'a PassCx<'_>) -> Vec<Model<'a>> {
     cx.pack
         .files
@@ -51,7 +53,7 @@ fn models<'a>(cx: &'a PassCx<'_>) -> Vec<Model<'a>> {
                 return None;
             }
             let (layer, logical) = cx.layout.split(physical);
-            let json = json::parse(&entry.blob).ok()?;
+            let json = cx.memo.json(entry)?;
             json.is_object().then_some(Model {
                 physical,
                 logical: logical?,

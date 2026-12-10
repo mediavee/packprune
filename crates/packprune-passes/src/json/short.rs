@@ -1,6 +1,4 @@
-use std::collections::BTreeMap;
-
-use packprune_pack::json::{self, Pointer, TokenKind};
+use packprune_pack::json::{self, Splice, TokenKind};
 use packprune_pack::{FileKind, PhysPath, ResourceId};
 use packprune_pass::{Edits, Loss, Pass, PassCx, PassError, Stage};
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
@@ -46,90 +44,100 @@ impl Pass for ShortJson {
     }
 
     fn run(&self, cx: &PassCx<'_>) -> Result<Edits, PassError> {
-        // Each file is read on its own, in parallel; the results are taken in path order.
-        let prefixes: BTreeMap<&PhysPath, BTreeMap<Pointer, String>> = cx
-            .index
-            .all()
-            .par_iter()
-            .filter_map(|(file, references)| {
-                if !KINDS.contains(&kind(cx, file)) {
-                    return None;
-                }
-                let entry = cx.pack.files.get(file)?;
-                // A reference's value is the string token at its span; a bound path or an implicit sprite name has
-                // none.
-                let mut strings = BTreeMap::new();
-                json::visit(&entry.blob, |token, path| {
-                    if token.kind == TokenKind::String {
-                        strings.insert(token.span.start, (path.pointer(), token.text.to_string()));
-                    }
-                })
-                .ok()?;
-                let mut dropped = BTreeMap::new();
-                for reference in references {
-                    let Some((pointer, value)) = strings.get(&(reference.span.start as usize))
-                    else {
-                        continue;
-                    };
-                    let Some(path) = value.strip_prefix(PREFIX) else {
-                        continue;
-                    };
-                    let canonical = ResourceId::parse(&cx.run.interner, path)
-                        .is_some_and(|id| id.display(&cx.run.interner).to_string() == *value);
-                    if canonical {
-                        dropped.insert(pointer.clone(), path.to_owned());
-                    }
-                }
-                (!dropped.is_empty()).then_some((file, dropped))
-            })
-            .collect();
-
-        let none = BTreeMap::new();
-        let rewritten: Vec<Result<Rewrite<'_>, PassError>> = cx
+        let interner = &cx.run.interner;
+        // Each file is scanned once in parallel for both float shortening and default-namespace stripping.
+        let rewritten: Vec<Rewrite<'_>> = cx
             .pack
             .files
             .par_iter()
             .filter(|(path, _)| KINDS.contains(&kind(cx, path)))
             .map(|(path, entry)| {
                 let bytes: &[u8] = &entry.blob;
-                if !json::parses(bytes) {
-                    return Ok(Rewrite::Unreadable(path));
-                }
-                let mut numbers = 0;
-                let shorter = json::rewrite_numbers(bytes, |token, _| {
-                    let text = (token.kind == TokenKind::Float)
-                        .then(|| shortest(&token.text))
-                        .flatten();
-                    numbers += usize::from(text.is_some());
-                    text
-                })
-                .map_err(|e| failed(path, e))?;
-                let strings = prefixes.get(path).unwrap_or(&none);
-                let shorter = if strings.is_empty() {
-                    shorter
+                let refs = cx.index.references(path);
+                let ref_starts: Vec<usize> = if refs.is_empty() {
+                    Vec::new()
                 } else {
-                    json::edit(&shorter, strings, &BTreeMap::new()).map_err(|e| failed(path, e))?
+                    let mut starts: Vec<usize> =
+                        refs.iter().map(|r| r.span.start as usize).collect();
+                    starts.sort_unstable();
+                    starts.dedup();
+                    starts
                 };
-                Ok(Rewrite::Read {
+                let mut ref_cursor = 0usize;
+                let mut splices: Vec<Splice> = Vec::new();
+                let mut numbers = 0usize;
+                let mut dropped = 0usize;
+                let visited = json::visit_tokens(bytes, |token, _| match token.kind {
+                    TokenKind::Float => {
+                        if let Some(text) = shortest(&token.text)
+                            && text != token.text
+                        {
+                            splices.push(Splice {
+                                range: token.span.clone(),
+                                bytes: text.into_bytes(),
+                            });
+                            numbers += 1;
+                        }
+                    }
+                    TokenKind::String if ref_cursor < ref_starts.len() => {
+                        while ref_cursor < ref_starts.len()
+                            && ref_starts[ref_cursor] < token.span.start
+                        {
+                            ref_cursor += 1;
+                        }
+                        if ref_cursor < ref_starts.len()
+                            && ref_starts[ref_cursor] == token.span.start
+                        {
+                            ref_cursor += 1;
+                            if let Some(rest) = token.text.strip_prefix(PREFIX)
+                                && ResourceId::parse(interner, rest).is_some_and(|id| {
+                                    interner.resolve(id.ns) == "minecraft"
+                                        && interner.resolve(id.path) == rest
+                                })
+                            {
+                                splices.push(Splice {
+                                    range: token.span.clone(),
+                                    bytes: json::quote(rest).into_bytes(),
+                                });
+                                dropped += 1;
+                            }
+                        }
+                    }
+                    _ => {}
+                });
+                if visited.is_err() {
+                    return Rewrite::Unreadable(path);
+                }
+                let edited = if splices.is_empty() {
+                    None
+                } else {
+                    let out = json::splice(bytes, splices);
+                    (out != bytes).then_some(out)
+                };
+                Rewrite::Read {
                     path,
-                    bytes: (shorter != bytes).then_some(shorter),
+                    bytes: edited,
                     numbers,
-                })
+                    dropped,
+                }
             })
             .collect();
         let mut edits = Edits::default();
         let mut numbers = 0;
+        let mut dropped = 0;
         let mut files = 0;
         let mut unreadable = Vec::new();
         for rewrite in rewritten {
-            match rewrite? {
+            match rewrite {
                 Rewrite::Unreadable(path) => unreadable.push(path.as_str()),
                 Rewrite::Read {
                     path,
                     bytes,
                     numbers: shortened,
+                    dropped: prefixes,
                 } => {
                     numbers += shortened;
+                    dropped += prefixes;
                     if let Some(bytes) = bytes {
                         edits.replaced.insert(path.clone(), bytes.into());
                         files += 1;
@@ -137,7 +145,6 @@ impl Pass for ShortJson {
                 }
             }
         }
-        let dropped: usize = prefixes.values().map(BTreeMap::len).sum();
         edits.changes.push(format!("{numbers} numbers shortened"));
         edits
             .changes
@@ -163,20 +170,24 @@ enum Rewrite<'a> {
         path: &'a PhysPath,
         bytes: Option<Vec<u8>>,
         numbers: usize,
+        dropped: usize,
     },
-}
-
-fn failed(path: &PhysPath, error: impl std::fmt::Display) -> PassError {
-    PassError::Failed {
-        pass: "short-json",
-        why: format!("{path}: {error}"),
-    }
 }
 
 /// The shortest text of the same double that also parses to the same float, as the client reads most numbers;
 /// `None` when `text` is already that. A negative zero is left as written: compared bit for bit, `0` is another
 /// value, and `-0` an integer to most readers, which drop its sign.
 pub(crate) fn shortest(text: &str) -> Option<String> {
+    // Plain decimals of <=14 digits without a trailing zero or `0.00...` prefix already round-trip uniquely
+    // through f64 at their shortest length (ULP < 0.03 of the last digit's place, and scientific form is no shorter).
+    let abs = text.strip_prefix('-').unwrap_or(text);
+    if abs.len() <= 15
+        && !abs.ends_with('0')
+        && !abs.starts_with("0.00")
+        && !abs.as_bytes().iter().any(|&b| b == b'e' || b == b'E')
+    {
+        return None;
+    }
     let value: f64 = text.parse().ok()?;
     if !value.is_finite() {
         return None;

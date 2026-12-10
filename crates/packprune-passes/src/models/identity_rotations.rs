@@ -1,11 +1,11 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use packprune_pack::json::{self, Node};
+use packprune_pack::json::Node;
 use packprune_pack::{FileKind, Interner, PhysPath, ResourceId};
 use packprune_pass::{Edits, Loss, Pass, PassCx, PassError, Stage};
 use rayon::prelude::*;
 
-use super::{models, text};
+use super::{Model, models, text};
 
 /// Removes Blockbench/modern zero-angle element `rotation` objects (both single-axis `angle == 0` and 26.2 Euler
 /// `x == 0 && y == 0 && z == 0`, no `rescale`) when exact f32 emulation of `FaceBakery.bakeVertex` confirms
@@ -33,8 +33,8 @@ impl Pass for IdentityRotations {
     }
 
     fn run(&self, cx: &PassCx<'_>) -> Result<Edits, PassError> {
-        let rotated_by_blockstate = blockstate_rotated_models(cx);
         let all_models = models(cx);
+        let rotated_by_blockstate = blockstate_rotated_models(cx, &all_models);
         let rewritten: Vec<(PhysPath, usize, usize, Vec<u8>)> = all_models
             .par_iter()
             .filter_map(|model| {
@@ -190,30 +190,36 @@ fn point(node: &Node) -> Option<[f32; 3]> {
 
 /// Every model logical path referenced by any blockstate with a non-zero `x` or `y` rotation, plus every model in its
 /// parent chain (conservatively collected across all pack blockstates).
-fn blockstate_rotated_models(cx: &PassCx<'_>) -> BTreeSet<String> {
+fn blockstate_rotated_models(cx: &PassCx<'_>, all_models: &[Model<'_>]) -> BTreeSet<String> {
     let mut rotated = BTreeSet::new();
     let interner = &cx.run.interner;
     for (physical, entry) in &cx.pack.files {
         if cx.layout.kinds.get(physical) != Some(&FileKind::Blockstate) {
             continue;
         }
-        if let Ok(root) = json::parse(&entry.blob) {
+        if let Some(root) = cx.memo.json(entry) {
             collect_rotated(&root, interner, &mut rotated);
         }
+    }
+    if rotated.is_empty() {
+        return rotated;
+    }
+    let mut by_logical: BTreeMap<&str, Vec<&Model<'_>>> = BTreeMap::new();
+    for model in all_models {
+        by_logical
+            .entry(model.logical.as_str())
+            .or_default()
+            .push(model);
     }
     // Propagate up parent chains so a rotated child protects any parent defining its elements.
     let mut parents: BTreeSet<String> = rotated.clone();
     let mut frontier: Vec<String> = rotated.into_iter().collect();
     while let Some(logical) = frontier.pop() {
-        for (physical, entry) in &cx.pack.files {
-            if cx.layout.kinds.get(physical) != Some(&FileKind::Model) {
-                continue;
-            }
-            if cx.layout.split(physical).1.as_ref().map(|l| l.as_str()) != Some(logical.as_str()) {
-                continue;
-            }
-            if let Ok(root) = json::parse(&entry.blob)
-                && let Some(parent) = root.path("parent").as_str()
+        let Some(entries) = by_logical.get(logical.as_str()) else {
+            continue;
+        };
+        for model in entries {
+            if let Some(parent) = model.json.path("parent").as_str()
                 && let Some(id) = ResourceId::parse(interner, parent)
             {
                 let parent_logical = format!(

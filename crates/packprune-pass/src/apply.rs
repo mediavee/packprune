@@ -660,19 +660,32 @@ fn rewrite_references(
     let files: BTreeSet<&PhysPath> = strings.keys().chain(fields.keys()).collect();
     let none_strings = BTreeMap::new();
     let none_fields = BTreeMap::new();
-    files
-        .into_iter()
-        .map(|file| {
-            let bytes = &pack.files[file].blob;
-            json::edit(
-                bytes,
-                strings.get(file).unwrap_or(&none_strings),
-                fields.get(file).unwrap_or(&none_fields),
-            )
-            .map(|edited| (file.clone(), edited))
-            .map_err(|error| Rewrite::Splice(file.clone(), error.to_string()))
-        })
-        .collect()
+    if files.len() <= 1 {
+        files
+            .into_iter()
+            .map(|file| {
+                let bytes = &pack.files[file].blob;
+                json::edit(
+                    bytes,
+                    strings.get(file).unwrap_or(&none_strings),
+                    fields.get(file).unwrap_or(&none_fields),
+                )
+                .map(|edited| (file.clone(), edited))
+                .map_err(|error| Rewrite::Splice(file.clone(), error.to_string()))
+            })
+            .collect()
+    } else {
+        let items = files
+            .into_iter()
+            .map(|file| json::EditItem {
+                key: file.clone(),
+                bytes: &pack.files[file].blob[..],
+                strings: strings.get(file).unwrap_or(&none_strings),
+                fields: fields.get(file).unwrap_or(&none_fields),
+            })
+            .collect();
+        json::edit_many(items).map_err(|(file, error)| Rewrite::Splice(file, error.to_string()))
+    }
 }
 
 /// The `ns:path` that names `logical` from a reference to `<folder>/*<suffix>`.

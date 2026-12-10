@@ -716,3 +716,56 @@ fn the_writer_separates_values_and_members_as_a_generator() {
         r#"{"n":0.1,"x":"NaN","l":[{},null]}"#
     );
 }
+
+#[test]
+fn canonical_digest_ignores_member_order_and_distinguishes_number_kinds() {
+    let a = parse(br#"{"b": [1, 1.0, "1"], "a": {"x": true, "y": null}}"#).unwrap();
+    let b = parse(br#"{"a": {"y": null, "x": true}, "b": [1, 1.0, "1"]}"#).unwrap();
+    let c = parse(br#"{"a": {"y": null, "x": true}, "b": [1.0, 1.0, "1"]}"#).unwrap();
+    let d = parse(br#"{"a": {"y": null, "x": true}, "b": [1, -0.0, "1"]}"#).unwrap();
+    let e = parse(br#"{"a": {"y": null, "x": true}, "b": [1, 0.0, "1"]}"#).unwrap();
+    assert_eq!(canonical_digest(&a), canonical_digest(&b));
+    assert_ne!(canonical_digest(&a), canonical_digest(&c));
+    assert_ne!(canonical_digest(&d), canonical_digest(&e));
+}
+
+#[test]
+fn edit_many_preserves_key_order_and_reports_first_error() {
+    let s1 = BTreeMap::from([(Pointer::new("/a"), "x".to_owned())]);
+    let s2 = BTreeMap::from([(Pointer::new("/b"), "y".to_owned())]);
+    let empty_f = BTreeMap::new();
+    let ok = edit_many(vec![
+        EditItem {
+            key: "f1",
+            bytes: br#"{"a":"1"}"#,
+            strings: &s1,
+            fields: &empty_f,
+        },
+        EditItem {
+            key: "f2",
+            bytes: br#"{"b":"2"}"#,
+            strings: &s2,
+            fields: &empty_f,
+        },
+    ])
+    .unwrap();
+    assert_eq!(ok["f1"], br#"{"a":"x"}"#);
+    assert_eq!(ok["f2"], br#"{"b":"y"}"#);
+
+    let err = edit_many(vec![
+        EditItem {
+            key: "f1",
+            bytes: br#"{"a":1}"#,
+            strings: &s1,
+            fields: &empty_f,
+        },
+        EditItem {
+            key: "f2",
+            bytes: br#"{"b":2}"#,
+            strings: &s2,
+            fields: &empty_f,
+        },
+    ])
+    .unwrap_err();
+    assert_eq!(err.0, "f1");
+}
