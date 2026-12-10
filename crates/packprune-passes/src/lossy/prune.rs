@@ -1,11 +1,22 @@
+//! prune-unnamed-sprites: an atlas stitches every sprite its sources load, named or not, and the client holds each in
+//! GPU and native memory. This pass removes the `single` sources nothing names, and the pack textures a `directory`
+//! source lists when nothing names the sprite they make, so that the listing no longer finds them.
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use packprune_graph::Names;
+use packprune_graph::atlases::{Sprite, ViewAtlases};
+use packprune_graph::stitch::{self, Item, Stitched};
 use packprune_pack::json::{self, Splice};
-use packprune_pack::{LogicalPath, PhysPath, ResourceId, ViewSet};
-use packprune_pass::{Edits, Loss, Pass, PassCx, PassError, Stage};
+use packprune_pack::{LogicalPath, PhysPath, ResourceId, TextureSize, View, ViewId, ViewSet};
+use packprune_pass::{Edits, Loss, LossRecord, Pass, PassCx, PassError, Stage};
 
 use super::{Atlases, resource_file};
+
+const MAX_TEXTURE_SIZE: i64 = 16384;
+const BLOCKS: &str = "minecraft:blocks";
+/// The client's default Mipmap Levels, which only the blocks atlas applies.
+const BLOCKS_MIP: u32 = 4;
 
 pub(super) struct PruneUnnamedSprites;
 
@@ -135,34 +146,62 @@ impl Pass for PruneUnnamedSprites {
                 dropped.push(single);
             }
         }
+        let interner = &cx.run.interner;
         let dropped_keys: BTreeSet<_> = dropped
             .iter()
             .flat_map(|single| {
                 single.views.iter().map(move |view| {
                     (
                         view,
-                        single.atlas.display(&cx.run.interner).to_string(),
-                        single.sprite.display(&cx.run.interner).to_string(),
+                        single.atlas.display(interner).to_string(),
+                        single.sprite.display(interner).to_string(),
                     )
                 })
             })
             .collect();
-        let textures: BTreeSet<_> = dropped
-            .iter()
-            .map(|single| single.texture.clone())
-            .collect();
+        // Sprites a directory source lists from a pack texture and nothing names, by texture; the textures another
+        // sprite still needs.
+        let mut listed: BTreeMap<LogicalPath, BTreeSet<(ViewId, String, String)>> = BTreeMap::new();
+        let mut kept_listed = BTreeMap::<&str, BTreeSet<(String, String)>>::new();
         let mut held = BTreeSet::new();
-        for (view, atlases) in &atlases.views {
-            for atlas in atlases.atlas_ids() {
-                for (id, sprite) in atlases.sprites(atlas, &cx.run.interner) {
-                    for input in &sprite.inputs {
-                        let Ok(logical) = LogicalPath::new(&input.logical) else {
-                            continue;
+        for view in &cx.layout.views {
+            let view_atlases = &atlases.views[&view.id];
+            for atlas in view_atlases.atlas_ids() {
+                let atlas_id = ResourceId::parse(interner, atlas);
+                for (id, sprite) in view_atlases.sprites(atlas, interner) {
+                    let key = (view.id, atlas.to_owned(), id);
+                    if let Some(texture) = listing(view, sprite) {
+                        let sprite_id = ResourceId::parse(interner, &key.2);
+                        let why = match (atlas_id, sprite_id) {
+                            (Some(atlas_id), Some(sprite_id))
+                                if named.contains(&(view.id, atlas_id, sprite_id)) =>
+                            {
+                                Some("a reference of the pack names it")
+                            }
+                            (_, Some(sprite_id))
+                                if atlases.vanilla.sprite(atlas, sprite_id).is_some() =>
+                            {
+                                Some("vanilla's sprite")
+                            }
+                            (Some(_), Some(_)) => stays(cx, &texture),
+                            _ => Some("its id does not parse"),
                         };
-                        if textures.contains(&logical)
-                            && !(input.reason == "atlas.single"
-                                && dropped_keys.contains(&(*view, atlas.to_owned(), id.clone())))
-                        {
+                        match why {
+                            Some(why) => {
+                                kept_listed.entry(why).or_default().insert((key.1, key.2));
+                                held.insert(texture);
+                            }
+                            None => {
+                                listed.entry(texture).or_default().insert(key);
+                            }
+                        }
+                        continue;
+                    }
+                    for input in &sprite.inputs {
+                        if input.reason == "atlas.single" && dropped_keys.contains(&key) {
+                            continue;
+                        }
+                        if let Ok(logical) = LogicalPath::new(&input.logical) {
                             held.insert(logical);
                         }
                     }
@@ -207,13 +246,33 @@ impl Pass for PruneUnnamedSprites {
             for single in singles {
                 edits.changes.push(format!(
                     "{file}: removed {} of {}",
-                    single.sprite.display(&cx.run.interner),
-                    single.atlas.display(&cx.run.interner)
+                    single.sprite.display(interner),
+                    single.atlas.display(interner)
                 ));
             }
         }
+        let textures: BTreeSet<_> = dropped
+            .iter()
+            .map(|single| single.texture.clone())
+            .chain(listed.keys().cloned())
+            .collect();
         let (mut bytes, mut files, mut held_files) = (0, 0, 0);
+        // Every sprite removed, by view and atlas.
+        let mut removed: BTreeMap<(ViewId, String), BTreeSet<String>> = BTreeMap::new();
+        for (view, atlas, sprite) in &dropped_keys {
+            removed
+                .entry((*view, atlas.clone()))
+                .or_default()
+                .insert(sprite.clone());
+        }
+        let mut removed_listed = BTreeSet::new();
         for texture in textures {
+            let physicals: BTreeSet<_> = cx
+                .layout
+                .views
+                .iter()
+                .filter_map(|view| view.files.get(&texture))
+                .collect();
             let why = file_users
                 .get(&texture)
                 .map(String::as_str)
@@ -227,12 +286,15 @@ impl Pass for PruneUnnamedSprites {
                 edits.changes.push(format!("kept {texture}: used as {why}"));
                 continue;
             }
-            let physicals: BTreeSet<_> = cx
-                .layout
-                .views
-                .iter()
-                .filter_map(|view| view.files.get(&texture))
-                .collect();
+            let sprites = listed.get(&texture);
+            // A listed sprite goes only with its texture: a copy the globs leave keeps it.
+            if sprites.is_some() && !physicals.iter().all(|path| cx.scope.contains(path)) {
+                held_files += 1;
+                edits
+                    .changes
+                    .push(format!("kept {texture}: outside the pass's globs"));
+                continue;
+            }
             for physical in physicals {
                 for path in [
                     physical.clone(),
@@ -247,22 +309,50 @@ impl Pass for PruneUnnamedSprites {
                     }
                 }
             }
-        }
-        if dropped.is_empty() && kept.is_empty() {
-            edits.changes.push("no single atlas source in scope".into());
-        } else {
-            for (why, count) in kept {
-                edits
-                    .changes
-                    .push(format!("kept {count} sprite{}: {why}", plural(count)));
+            for (view, atlas, sprite) in sprites.into_iter().flatten() {
+                removed
+                    .entry((*view, atlas.clone()))
+                    .or_default()
+                    .insert(sprite.clone());
+                if removed_listed.insert((atlas.clone(), sprite.clone())) {
+                    edits
+                        .changes
+                        .push(format!("{texture}: removed {sprite} of {atlas}"));
+                }
             }
+        }
+        if dropped.is_empty() && kept.is_empty() && listed.is_empty() && kept_listed.is_empty() {
+            edits
+                .changes
+                .push("no single or directory-listed atlas sprite in scope".into());
+            return Ok(edits);
+        }
+        for (why, count) in kept {
+            edits
+                .changes
+                .push(format!("kept {count} sprite{}: {why}", plural(count)));
+        }
+        for (why, sprites) in kept_listed {
+            let count = sprites.len();
             edits.changes.push(format!(
-                "{} sprite{} removed, {files} file{} removed ({bytes} B), {held_files} file{} kept as used otherwise",
-                dropped.len(),
-                plural(dropped.len()),
-                plural(files),
-                plural(held_files)
+                "kept {count} listed sprite{}: {why}",
+                plural(count)
             ));
+        }
+        let count = dropped.len() + removed_listed.len();
+        edits.changes.push(format!(
+            "{count} sprite{} removed, {files} file{} removed ({bytes} B), {held_files} file{} kept as used otherwise",
+            plural(count),
+            plural(files),
+            plural(held_files)
+        ));
+        if let Some(view) = measured_view(&cx.layout.views) {
+            let view_atlases = &atlases.views[&view.id];
+            for ((at, atlas), sprites) in &removed {
+                if *at == view.id {
+                    report(cx, view, view_atlases, atlas, sprites, &mut edits);
+                }
+            }
         }
         Ok(edits)
     }
@@ -274,4 +364,252 @@ struct Options {}
 
 fn plural(count: usize) -> &'static str {
     if count == 1 { "" } else { "s" }
+}
+
+/// The pack texture `view` shows that a directory source lists as this sprite alone.
+fn listing(view: &View, sprite: &Sprite) -> Option<LogicalPath> {
+    let [input] = sprite.inputs.as_slice() else {
+        return None;
+    };
+    if input.reason != "atlas.directory" {
+        return None;
+    }
+    LogicalPath::new(&input.logical)
+        .ok()
+        .filter(|logical| view.files.contains_key(logical))
+}
+
+/// Why a texture keeps its name whatever names its sprite: a usage source or a root names it, it replaces a vanilla
+/// file, or the client's code loads that path.
+fn stays(cx: &PassCx<'_>, texture: &LogicalPath) -> Option<&'static str> {
+    if cx.kept_names.contains(texture) || cx.vanilla.has(texture.as_str()) {
+        Some("its texture is a name that stays")
+    } else if cx
+        .rules
+        .code_loaded
+        .iter()
+        .any(|glob| glob.matches(texture.as_str()))
+    {
+        Some("the client's code loads its texture by name")
+    } else {
+        None
+    }
+}
+
+/// The view the client cost is measured in: the jar's, else the newest.
+fn measured_view(views: &[View]) -> Option<&View> {
+    views
+        .iter()
+        .find(|view| view.verified)
+        .or_else(|| views.iter().max_by_key(|view| view.formats.max))
+}
+
+/// A sprite as the stitcher and native memory see it.
+struct Entry {
+    namespace: String,
+    value: String,
+    frame: (i64, i64),
+    image: (i64, i64),
+}
+
+/// The atlas before and after, and what each removed sprite alone saves, ranked by GPU then native bytes.
+fn report(
+    cx: &PassCx<'_>,
+    view: &View,
+    atlases: &ViewAtlases,
+    atlas: &str,
+    removed: &BTreeSet<String>,
+    edits: &mut Edits,
+) {
+    let mut entries = vec![(
+        "minecraft:missingno".to_owned(),
+        Entry {
+            namespace: "minecraft".into(),
+            value: "missingno".into(),
+            frame: (16, 16),
+            image: (16, 16),
+        },
+    )];
+    let mut unknown = 0;
+    for (id, sprite) in atlases.sprites(atlas, &cx.run.interner) {
+        match size(cx, view, sprite) {
+            Some((frame, image)) => {
+                let (namespace, value) = id.split_once(':').unwrap_or(("minecraft", &id));
+                let entry = Entry {
+                    namespace: namespace.into(),
+                    value: value.into(),
+                    frame,
+                    image,
+                };
+                entries.push((id, entry));
+            }
+            // The client skips a pack PNG it cannot read; a client sprite has a size once a jar is given.
+            None => {
+                let in_pack = sprite
+                    .inputs
+                    .first()
+                    .and_then(|input| LogicalPath::new(&input.logical).ok())
+                    .is_some_and(|logical| view.files.contains_key(&logical));
+                unknown += usize::from(!in_pack);
+            }
+        }
+    }
+    let label = format!("{atlas} in view {}", view.name);
+    if unknown > 0 {
+        edits.changes.push(format!(
+            "{label}: memory not measured: the size of {unknown} client sprite{} is unknown",
+            plural(unknown)
+        ));
+        return;
+    }
+    let max_mip = if atlas == BLOCKS { BLOCKS_MIP } else { 0 };
+    let cost = |without: &dyn Fn(&str) -> bool| {
+        let kept: Vec<&Entry> = entries
+            .iter()
+            .filter(|(id, _)| !without(id))
+            .map(|(_, entry)| entry)
+            .collect();
+        let items: Vec<Item<'_>> = kept
+            .iter()
+            .map(|entry| Item {
+                width: entry.frame.0,
+                height: entry.frame.1,
+                namespace: &entry.namespace,
+                value: &entry.value,
+            })
+            .collect();
+        let mip = stitch::mip_level(&items, max_mip);
+        let native: u64 = kept
+            .iter()
+            .map(|entry| stitch::mip_chain_bytes(entry.image.0, entry.image.1, mip))
+            .sum();
+        (stitch::stitch(&items, max_mip, MAX_TEXTURE_SIZE), native)
+    };
+    let gpu = |stitched: Option<Stitched>| stitched.map_or(0, |stitched| stitched.gpu_bytes());
+    let (before, native_before) = cost(&|_| false);
+    let (after, native_after) = cost(&|id| removed.contains(id));
+    edits.changes.push(format!(
+        "{label}: {} to {} GPU, {} to {} native",
+        describe(before),
+        describe(after),
+        mib(native_before),
+        mib(native_after)
+    ));
+    let mut savings: Vec<(u64, u64, &String)> = removed
+        .iter()
+        .map(|sprite| {
+            let (alone, native) = cost(&|id| id == sprite);
+            (
+                gpu(before).saturating_sub(gpu(alone)),
+                native_before.saturating_sub(native),
+                sprite,
+            )
+        })
+        .collect();
+    savings.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(a.2.cmp(b.2)));
+    for (gpu, native, sprite) in savings {
+        edits.changes.push(format!(
+            "{atlas} {sprite}: removing it alone saves {} GPU and {} native",
+            mib(gpu),
+            mib(native)
+        ));
+        for (metric, value) in [("gpu_bytes_saved", gpu), ("native_bytes_saved", native)] {
+            edits.loss.push(LossRecord {
+                key: format!("{atlas} {sprite}"),
+                metric: metric.into(),
+                value: value as f64,
+            });
+        }
+    }
+    edits.changes.push(format!("memory: the 26.2 stitcher's atlas at {MAX_TEXTURE_SIZE} px, with {BLOCKS_MIP} mip levels on {BLOCKS}, none elsewhere, and no anisotropic filtering; native is the decoded sprite images and their mip levels"));
+}
+
+/// A sprite's frame and decoded image in `view`: the pack's file when the view shows one, else the client's, and
+/// metadata from the pack at or above the texture as `FallbackResourceManager` reads it. `None` when unknown.
+fn size(cx: &PassCx<'_>, view: &View, sprite: &Sprite) -> Option<((i64, i64), (i64, i64))> {
+    let input = sprite.inputs.first()?;
+    let logical = LogicalPath::new(&input.logical).ok()?;
+    let physical = view.files.get(&logical);
+    let size = match physical {
+        Some(physical) => TextureSize::of_png(&cx.pack.files.get(physical)?.blob)?,
+        None => *cx.vanilla.textures.get(&*input.logical)?,
+    };
+    let image = (i64::from(size.width), i64::from(size.height));
+    if !sprite.region.is_empty() {
+        let frame = region(&sprite.region, image)?;
+        return Some((frame, frame));
+    }
+    if sprite.inputs.len() > 1 {
+        return Some((image, image));
+    }
+    let meta = format!("{}.mcmeta", input.logical);
+    let bytes = match LogicalPath::new(&meta)
+        .ok()
+        .and_then(|meta| view.files.get(&meta))
+    {
+        Some(path) => Some(&*cx.pack.files.get(path)?.blob),
+        None if physical.is_none() => cx.vanilla.texture_meta.get(&meta).map(Vec::as_slice),
+        None => None,
+    };
+    let frame = match bytes {
+        Some(bytes) => animation(bytes, image)?.unwrap_or(image),
+        None => image,
+    };
+    Some((frame, image))
+}
+
+/// The frame of an `animation` section (`AnimationMetadataSection`), `Some(None)` without one.
+fn animation(bytes: &[u8], (width, height): (i64, i64)) -> Option<Option<(i64, i64)>> {
+    let tree = json::parse(bytes).ok()?;
+    let Some(animation) = tree.get("animation") else {
+        return Some(None);
+    };
+    let field = |name: &str| animation.get(name).map(|node| i64::from(node.as_int(0)));
+    let frame = match (field("width"), field("height")) {
+        (Some(frame_width), frame_height) => (frame_width, frame_height.unwrap_or(height)),
+        (None, Some(frame_height)) => (width, frame_height),
+        (None, None) => (width.min(height), width.min(height)),
+    };
+    (frame.0 > 0 && frame.1 > 0).then_some(Some(frame))
+}
+
+/// The size of an unstitch region, `"<divisor_x>,<divisor_y> <x>,<y>,<width>,<height>"` as the graph writes it, in
+/// the client's `floor(width * image_width / divisor_x)`.
+fn region(region: &str, (width, height): (i64, i64)) -> Option<(i64, i64)> {
+    let number = |text: &str, default: Option<f64>| {
+        let text = text.trim();
+        if text.is_empty() {
+            default
+        } else {
+            text.parse::<f64>().ok()
+        }
+    };
+    let (divisors, fields) = region.split_once(' ')?;
+    let (divisor_x, divisor_y) = divisors.split_once(',')?;
+    let (divisor_x, divisor_y) = (number(divisor_x, Some(1.0))?, number(divisor_y, Some(1.0))?);
+    let fields: Vec<&str> = fields.split(',').collect();
+    let [_, _, region_width, region_height] = fields.as_slice() else {
+        return None;
+    };
+    let w = (number(region_width, None)? * (width as f64 / divisor_x)).floor() as i64;
+    let h = (number(region_height, None)? * (height as f64 / divisor_y)).floor() as i64;
+    (w > 0 && h > 0).then_some((w, h))
+}
+
+fn describe(stitched: Option<Stitched>) -> String {
+    match stitched {
+        Some(stitched) => format!(
+            "{}x{} at mip {}, {}",
+            stitched.width,
+            stitched.height,
+            stitched.mip_level,
+            mib(stitched.gpu_bytes())
+        ),
+        None => format!("no {MAX_TEXTURE_SIZE} px texture"),
+    }
+}
+
+fn mib(bytes: u64) -> String {
+    let text = format!("{:.2}", bytes as f64 / (1024.0 * 1024.0));
+    format!("{} MiB", text.trim_end_matches('0').trim_end_matches('.'))
 }

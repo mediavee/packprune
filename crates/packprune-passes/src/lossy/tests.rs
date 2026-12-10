@@ -3,6 +3,7 @@ use std::fs;
 
 use packprune_codec::DEFAULT_EFFORT;
 use packprune_codec::png::{self, Image};
+use packprune_graph::{IdGlob, SourceUsages, Usage, UsageKind};
 use packprune_pack::{
     ClientRules, FileKind, Limits, LogicalPath, PackInput, PhysPath, Quirks, RunCx, VanillaIndex,
 };
@@ -626,6 +627,150 @@ fn prune_kept_name_vanilla_sprite_missing_texture_and_scope_are_protected() {
         &[],
     );
     assert_eq!(bytes(&out, blocks), files[blocks]);
+}
+
+const SCOPE: &str = "assets/fx/textures/guns/scope.png";
+
+/// A pack whose items atlas lists `guns/` with a directory source, as Guns++ does, and one 64x64 texture there.
+fn listed() -> Files {
+    let mut files = files();
+    files.insert(
+        SCOPE.into(),
+        rgba_png(&Image {
+            width: 64,
+            height: 64,
+            rgba: [9, 9, 9, 255].repeat(64 * 64),
+        })
+        .unwrap(),
+    );
+    atlas(
+        &mut files,
+        &[r#"{"type":"directory","source":"guns","prefix":"guns/"}"#.into()],
+    );
+    files
+}
+
+/// The harness with `passes` on every path and what `sources` name.
+fn prune_listed(fixture: &Fixture, files: &Files, sources: &[SourceUsages], on: bool) -> Proof {
+    let cx = Context {
+        sources,
+        ..fixture.context()
+    };
+    let passes = if on {
+        vec![Enabled {
+            pass: &super::prune::PruneUnnamedSprites,
+            scope: Scope::all(),
+            options: toml::Table::new(),
+        }]
+    } else {
+        Vec::new()
+    };
+    prove(&cx, &fixture.client, pack(files), passes).unwrap()
+}
+
+fn has(proof: &Proof, path: &str) -> bool {
+    proof.output.pack.files.contains_key(&physical(path))
+}
+
+#[test]
+fn prune_unnamed_directory_sprite_only_under_the_opt_in() {
+    let fixture = Fixture::new();
+    let files = listed();
+    assert!(has(&prune_listed(&fixture, &files, &[], false), SCOPE));
+
+    let proof = prune_listed(&fixture, &files, &[], true);
+    assert!(!has(&proof, SCOPE));
+    assert!(has(&proof, ATLAS));
+    let report = &proof.reports[0];
+    let changes = &report.changes;
+    for line in [
+        "assets/fx/textures/guns/scope.png: removed fx:guns/scope of minecraft:items",
+        "1 sprite removed, 1 file removed",
+        "minecraft:items in view base: ",
+        "minecraft:items fx:guns/scope: removing it alone saves ",
+    ] {
+        assert!(
+            changes.iter().any(|change| change.starts_with(line)),
+            "{line} in {changes:#?}"
+        );
+    }
+    let saved = |metric: &str| {
+        report
+            .measured
+            .iter()
+            .find(|record| record.key == "minecraft:items fx:guns/scope" && record.metric == metric)
+            .map(|record| record.value)
+    };
+    assert!(
+        saved("gpu_bytes_saved").is_some_and(|bytes| bytes > 0.0),
+        "{report:#?}"
+    );
+    // 64x64 RGBA, no mip level outside the blocks atlas.
+    assert_eq!(saved("native_bytes_saved"), Some(64.0 * 64.0 * 4.0));
+}
+
+#[test]
+fn prune_keeps_directory_sprites_a_usage_a_model_a_font_or_the_client_names() {
+    let fixture = Fixture::new();
+    let configs = [SourceUsages {
+        source: "configs".into(),
+        path: "plugins".into(),
+        usages: vec![Usage {
+            kind: UsageKind::Sprite,
+            id: IdGlob("fx:guns/scope".into()),
+            atlas: None,
+            location: "plugins/Guns/scope.yml:3".into(),
+            reason: None,
+            declares: None,
+            quiet: false,
+        }],
+    }];
+    assert!(has(
+        &prune_listed(&fixture, &listed(), &configs, true),
+        SCOPE
+    ));
+
+    let mut model = listed();
+    text(
+        &mut model,
+        "assets/fx/items/scope.json",
+        r#"{"model":{"type":"minecraft:model","model":"fx:item/scope"}}"#,
+    );
+    text(
+        &mut model,
+        "assets/fx/models/item/scope.json",
+        &format!(r##"{{"textures":{{"a":"fx:guns/scope"}},"elements":[{NORTH}]}}"##),
+    );
+    assert!(has(&prune_listed(&fixture, &model, &[], true), SCOPE));
+
+    let mut font = listed();
+    text(
+        &mut font,
+        "assets/fx/font/default.json",
+        r#"{"providers":[{"type":"bitmap","file":"fx:guns/scope.png","ascent":7,"chars":["x"]}]}"#,
+    );
+    assert!(has(&prune_listed(&fixture, &font, &[], true), SCOPE));
+
+    // A pack copy of a vanilla texture, and a texture under a path the client's code loads by name.
+    for vanilla in [
+        "assets/minecraft/textures/block/stone.png",
+        "assets/minecraft/textures/gui/sprites/hud/scope.png",
+    ] {
+        let mut files = listed();
+        files.insert(vanilla.into(), files[SCOPE].clone());
+        let proof = prune_listed(&fixture, &files, &[], true);
+        assert!(has(&proof, vanilla), "{vanilla}");
+        assert!(!has(&proof, SCOPE));
+    }
+
+    let out = fixture.execute(
+        &listed(),
+        &super::prune::PruneUnnamedSprites,
+        "",
+        Scope::matching(|path| path.as_str() == ATLAS),
+        &[],
+    );
+    assert_eq!(bytes(&out, SCOPE), listed()[SCOPE]);
 }
 
 fn png_context(path: &str, quirks: Quirks) -> FileCx {
