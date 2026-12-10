@@ -551,3 +551,73 @@ fn the_lossless_passes_keep_a_shade_direction_override() {
         "{model}"
     );
 }
+
+const OVERLAY_TRIM: &str = "ov/assets/fx/textures/trims/entity/humanoid_leggings/knight_coast.png";
+
+/// A pack for 88.1 alone, given the 26.2 jar (88.0): no jar client loads it, overlay or not. A memo warmed on the
+/// pack without overlay still sees the overlay's trim override texture change.
+#[test]
+fn a_warm_memo_sees_a_trim_override_at_a_minor_of_the_jar() {
+    fn corrupt(
+        cx: &Context<'_>,
+        state: Analysed,
+    ) -> Result<(Analysed, BTreeSet<PhysPath>), packprune_pass::RunError> {
+        let (state, dropped) = cx.prune(state)?;
+        let mut pack = state.pack;
+        let mut image = hidden_rgb();
+        image.rgba[0] ^= 0xFF;
+        let bytes = packprune_codec::png::encode(&image).unwrap();
+        let entry = pack
+            .files
+            .get_mut(&PhysPath::new(OVERLAY_TRIM).unwrap())
+            .expect("the overlay's trim texture is kept");
+        *entry = packprune_pack::Entry {
+            digest: packprune_pack::Digest(*blake3::hash(&bytes).as_bytes()),
+            blob: bytes.into(),
+        };
+        Ok((cx.analyse(pack)?, dropped))
+    }
+    let fixture = Fixture::new();
+    let cache = || {
+        Some(CacheAt {
+            dir: path(&fixture.dir, "cache"),
+            max_bytes: DEFAULT_CACHE_BYTES,
+        })
+    };
+    let minor = r#"{"pack": {"min_format": [88, 1], "max_format": [88, 1], "description": "t"}}"#;
+    let mut warm = fixture.request(
+        &pack(&fixture, minor, &trimmed(), &TRIM_TEXTURES),
+        "warm.zip",
+    );
+    warm.cache = cache();
+    optimise(&warm).unwrap();
+
+    let with_overlay = r#"{"pack": {"min_format": [88, 1], "max_format": [88, 1], "description": "t"}, "overlays": {"entries": [{"directory": "ov", "min_format": [88, 1], "max_format": [88, 1]}]}}"#;
+    let root = path(&fixture.dir, "overlaid");
+    for (file, text) in [
+        ("pack.mcmeta", with_overlay),
+        (README, "not read by any client"),
+    ]
+    .into_iter()
+    .chain(trimmed())
+    {
+        std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+        std::fs::write(root.join(file), text).unwrap();
+    }
+    let png = packprune_codec::png::encode(&hidden_rgb()).unwrap();
+    for texture in TRIM_TEXTURES.into_iter().chain([OVERLAY_TRIM]) {
+        std::fs::create_dir_all(root.join(texture).parent().unwrap()).unwrap();
+        std::fs::write(root.join(texture), &png).unwrap();
+    }
+    let refused = |cache: Option<CacheAt>| {
+        let mut request = fixture.request(&root, "refused.zip");
+        request.cache = cache;
+        matches!(
+            execute(&request, &Registry::default(), corrupt),
+            Err(RunError::NotEquivalent { .. })
+        )
+    };
+
+    assert!(refused(None), "the oracle refuses without a memo");
+    assert!(refused(cache()), "the warm memo reuses no stale digest");
+}

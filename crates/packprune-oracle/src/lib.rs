@@ -324,7 +324,7 @@ pub fn compare(
 pub fn view_labels(before: &Layout, after: &Layout, vanilla: &VanillaIndex) -> Vec<String> {
     formats(before, after, vanilla)
         .into_iter()
-        .map(|format| {
+        .map(|(format, _)| {
             resolver::label(
                 format,
                 &before.view_name_at(format),
@@ -335,15 +335,14 @@ pub fn view_labels(before: &Layout, after: &Layout, vanilla: &VanillaIndex) -> V
 }
 
 /// One format per interval where neither pack's overlays change, among those either pack declares: the bounds of
-/// both packs' ranges cut the intervals, so moving a bound in one is seen on both sides of it. As in
-/// `PackMeta::views`, the jar's format is its own view: the other formats of an interval may be other clients.
-fn formats(before: &Layout, after: &Layout, vanilla: &VanillaIndex) -> Vec<Format> {
+/// both packs' ranges cut the intervals, so moving a bound in one is seen on both sides of it. Each with whether
+/// the jar's client loads it, as `PackMeta::views` decides: a declared jar's major with the overlays both packs
+/// apply at the jar's format; the other formats of an interval may be other clients. Without a jar format, every
+/// view is the jar's.
+fn formats(before: &Layout, after: &Layout, vanilla: &VanillaIndex) -> Vec<(Format, bool)> {
     let jar = parse_format(&vanilla.pack_format);
     let mut bounds = before.meta.bounds();
     bounds.extend(after.meta.bounds());
-    if let Some(jar) = jar {
-        bounds.insert(jar);
-    }
     let active = |layout: &Layout, format: Format| -> Vec<String> {
         layout
             .meta
@@ -352,16 +351,25 @@ fn formats(before: &Layout, after: &Layout, vanilla: &VanillaIndex) -> Vec<Forma
             .map(str::to_owned)
             .collect()
     };
+    let jar_sets = jar
+        .filter(|&jar| before.meta.declares(jar) || after.meta.declares(jar))
+        .map(|jar| {
+            bounds.insert(jar);
+            (jar, (active(before, jar), active(after, jar)))
+        });
     let mut seen = HashSet::new();
     bounds
         .into_iter()
         .filter(|&format| before.meta.declares(format) || after.meta.declares(format))
-        .filter(|&format| {
+        .filter_map(|format| {
             let sets = (active(before, format), active(after, format));
-            let at_jar = jar.is_some_and(|jar| {
-                format.0 == jar.0 && sets == (active(before, jar), active(after, jar))
-            });
-            seen.insert((sets, at_jar))
+            let jar_client = match (jar, &jar_sets) {
+                (None, _) => true,
+                (Some(_), None) => false,
+                (Some(_), Some((jar, at_jar))) => format.0 == jar.0 && sets == *at_jar,
+            };
+            seen.insert((sets, jar_client))
+                .then_some((format, jar_client))
         })
         .collect()
 }

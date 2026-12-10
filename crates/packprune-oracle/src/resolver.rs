@@ -14,7 +14,7 @@ use regex::Regex;
 
 use packprune_pack::ids::type_name;
 use packprune_pack::kinds::ResourcePath;
-use packprune_pack::meta::{Format, parse_format, show_format};
+use packprune_pack::meta::{Format, show_format};
 use packprune_pack::rules::{FileRule, TextureRule};
 use packprune_pack::{
     Blob, ClientRules, FileKind, Interner, Layout, LogicalPath, PackInput, PhysPath, ResourceId,
@@ -179,8 +179,8 @@ pub(crate) struct Side<'a> {
 
 pub(crate) struct ViewState {
     pub(crate) format: Format,
-    /// The view's client is the jar's: the format has the jar's major and overlays. Another may be any version.
-    jar_client: bool,
+    /// The view's client is the jar's, the same on both sides (`formats`). Another may be any version.
+    pub(crate) jar_client: bool,
     pub(crate) view: View,
     atlases: OnceLock<ViewAtlases>,
     /// `view.files` hashed: memo checks look up every file a memoised resolution asked for.
@@ -193,7 +193,7 @@ impl<'a> Side<'a> {
         vanilla: &'a VanillaIndex,
         pack: &'a PackInput,
         layout: &'a Layout,
-        formats: &[Format],
+        formats: &[(Format, bool)],
     ) -> Self {
         let layer = VanillaLayer::new(vanilla, &layout.meta.filters).ok();
         let vanilla_atlases = layer
@@ -214,7 +214,7 @@ impl<'a> Side<'a> {
             .filter_map(|path| layout.split(path).1)
             .map(|logical| (logical.as_str().into(), logical))
             .collect();
-        let jar = parse_format(&vanilla.pack_format);
+        let at: Vec<Format> = formats.iter().map(|&(format, _)| format).collect();
         Self {
             pack,
             layout,
@@ -224,12 +224,8 @@ impl<'a> Side<'a> {
             logicals,
             views: formats
                 .iter()
-                .zip(layout.views_at(formats))
-                .map(|(&format, mut view)| {
-                    // As `PackMeta::views`: the jar's major with the overlays the jar applies.
-                    let jar_client = jar.is_none_or(|jar| {
-                        jar.0 == format.0 && layout.meta.active(format) == layout.meta.active(jar)
-                    });
+                .zip(layout.views_at(&at))
+                .map(|(&(format, jar_client), mut view)| {
                     // `ViewAtlases` reads palettes as every client version does in a view it is told is unverified.
                     view.verified = jar_client;
                     ViewState {

@@ -118,8 +118,9 @@ Each view resolves as its client reads it: the jar's version in a verified view,
 
 Renames compare under their new names through `Remap`. Only a 128-bit digest per key and view is kept, and
 differing keys are resolved again so the difference can be located (the first 50 are located). The cross-run
-memo (`oracle::memo`) is keyed on the resolution's queries, including lookups that found nothing. A digest
-is reused only when every query gives the same answer in the new pack.
+memo (`oracle::memo`) is keyed on the resolution's queries, including lookups that found nothing, and on its
+view's format, whether that view's client is the jar's, and the vanilla client. A digest is reused only when
+every query gives the same answer in the new pack.
 
 ## Client memory
 
