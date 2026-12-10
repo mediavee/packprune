@@ -89,10 +89,22 @@ fn root_reason(
     if !verified && matches!(kind, FileKind::Shader | FileKind::ShaderInclude) {
         return Some("unverified_format_shader".into());
     }
-    if !verified && logical.starts_with("assets/minecraft/") {
+    // No client version ships a UUID-named file: under minecraft: it is the pack's own, obfuscated name.
+    if !verified && logical.starts_with("assets/minecraft/") && !uuid_named(logical) {
         return Some("unverified_format_vanilla".into());
     }
     None
+}
+
+/// The file name up to its first `.` is a canonical lowercase UUID (8-4-4-4-12 hex digits).
+fn uuid_named(logical: &str) -> bool {
+    let name = logical.rsplit('/').next().unwrap_or(logical);
+    let stem = name.split('.').next().unwrap_or(name);
+    stem.len() == 36
+        && stem.bytes().enumerate().all(|(at, byte)| match at {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => matches!(byte, b'0'..=b'9' | b'a'..=b'f'),
+        })
 }
 
 /// The roots of one view, in its logical order, and what only unused declarations name, by declaration.
@@ -432,7 +444,8 @@ fn warnings(inputs: &Inputs<'_>, usages: &UsageRoots<'_>) -> Vec<String> {
     if !others.is_empty() {
         notes.push(format!(
             "views at formats {} cannot be checked against the vanilla of client {} (format {jar}): their minecraft: \
-             files and shaders are kept, and their findings are listed under Other formats, unverified",
+             files not named by a UUID and their shaders are kept, and their findings are listed under Other formats, \
+             unverified",
             others.join(", "),
             index.version
         ));
