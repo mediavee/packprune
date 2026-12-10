@@ -2239,16 +2239,20 @@ impl<'input, T: Input> Scanner<'input, T> {
         // Consume an arbitrary escape code.
         if code_length > 0 {
             self.input.lookahead(code_length);
-            let mut value = 0u32;
-            for i in 0..code_length {
-                let c = self.input.peek_nth(i);
-                if !is_hex(c) {
-                    return Err(ScanError::new_str(
-                        *start_mark,
-                        "while parsing a quoted scalar, did not find expected hexadecimal number",
-                    ));
+            let mut value = self.scan_escape_hex(start_mark, 0, code_length)?;
+            self.skip_n_non_blank(code_length);
+
+            // SnakeYAML decodes escapes into Java UTF-16 strings, so it accepts an escaped surrogate
+            // pair (`\uD83E\uDE93`) as one character; a lone surrogate stays invalid below.
+            if (0xD800..0xDC00).contains(&value) {
+                self.input.lookahead(6);
+                if self.input.peek() == '\\' && self.input.peek_nth(1) == 'u' {
+                    let low = self.scan_escape_hex(start_mark, 2, 4)?;
+                    if (0xDC00..0xE000).contains(&low) {
+                        value = 0x10000 + ((value - 0xD800) << 10) + (low - 0xDC00);
+                        self.skip_n_non_blank(6);
+                    }
                 }
-                value = (value << 4) + as_hex(c);
             }
 
             let Some(ch) = char::from_u32(value) else {
@@ -2258,10 +2262,29 @@ impl<'input, T: Input> Scanner<'input, T> {
                 ));
             };
             ret = ch;
-
-            self.skip_n_non_blank(code_length);
         }
         Ok(ret)
+    }
+
+    /// Read `count` hexadecimal digits starting `offset` characters ahead, without consuming them.
+    fn scan_escape_hex(
+        &self,
+        start_mark: &Marker,
+        offset: usize,
+        count: usize,
+    ) -> Result<u32, ScanError> {
+        let mut value = 0u32;
+        for i in offset..offset + count {
+            let c = self.input.peek_nth(i);
+            if !is_hex(c) {
+                return Err(ScanError::new_str(
+                    *start_mark,
+                    "while parsing a quoted scalar, did not find expected hexadecimal number",
+                ));
+            }
+            value = (value << 4) + as_hex(c);
+        }
+        Ok(value)
     }
 
     fn fetch_plain_scalar(&mut self) -> ScanResult {

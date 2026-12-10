@@ -1,6 +1,7 @@
 Vendored from the published `saphyr-parser` 0.3.3 crate (MIT OR Apache-2.0; see LICENSE).
 Local scanner changes accept SnakeYAML's under-indented flow (including leading tabs) and quoted content and retain
-block scalars' indicator marks. The flow-depth counter uses `usize` rather than `u8`. Parsing remains a single scan; no source text is rewritten.
+block scalars' indicator marks. A double-quoted high-surrogate escape immediately followed by an escaped low
+surrogate (`\uD83E\uDE93`) decodes to the one character SnakeYAML reads; a lone surrogate stays an error. The flow-depth counter uses `usize` rather than `u8`. Parsing remains a single scan; no source text is rewritten.
 
 # saphyr-parser
 
