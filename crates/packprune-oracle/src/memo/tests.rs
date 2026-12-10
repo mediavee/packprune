@@ -12,7 +12,7 @@ use packprune_pack::{
 };
 
 use super::*;
-use crate::{Comparison, OracleInput, Remap, VanillaAssets, compare_memoised, compare_with};
+use crate::{Comparison, OracleInput, Remap, VanillaAssets};
 
 type Files = BTreeMap<String, Vec<u8>>;
 
@@ -103,27 +103,16 @@ fn compare(before: &Files, after: &Files, memo: Option<&Memo>) -> Comparison {
     let named = |_: &LogicalPath| false;
     let (before, after) = (input(&before, &before_layout), input(&after, &after_layout));
     let assets = Client(client);
-    match memo {
-        Some(memo) => compare_memoised(
-            &cx,
-            &before,
-            &after,
-            &vanilla,
-            &assets,
-            &Remap::default(),
-            &named,
-            memo,
-        ),
-        None => compare_with(
-            &cx,
-            &before,
-            &after,
-            &vanilla,
-            &assets,
-            &Remap::default(),
-            &named,
-        ),
-    }
+    crate::compare(
+        &cx,
+        &before,
+        &after,
+        &vanilla,
+        &assets,
+        &Remap::default(),
+        &named,
+        memo,
+    )
 }
 
 /// The differences `memo` finds between `before` and `after` once it has memoised `before` against itself.
@@ -221,6 +210,41 @@ fn an_mcmeta_that_appears_invalidates() {
     );
 
     invalidated(&before, &after);
+}
+
+/// A custom `rendertype_text` shader that appears changes how every bitmap glyph compares, no font file changed.
+#[test]
+fn a_text_shader_that_appears_invalidates_glyphs() {
+    let mut before = Files::new();
+    text(
+        &mut before,
+        "pack.mcmeta",
+        r#"{"pack": {"min_format": 88, "max_format": 88, "description": "t"}}"#,
+    );
+    text(
+        &mut before,
+        "assets/fx/font/hud.json",
+        r#"{"providers": [{"type": "bitmap", "file": "fx:font/glyphs.png", "ascent": 7, "chars": ["AB"]}]}"#,
+    );
+    before.insert("assets/fx/textures/font/glyphs.png".into(), png(16, 8));
+    let mut after = before.clone();
+    text(
+        &mut after,
+        "assets/minecraft/shaders/core/rendertype_text.fsh",
+        "void main() {}\n",
+    );
+    let expected = compare(&before, &after, None);
+    assert!(
+        expected
+            .differences
+            .iter()
+            .any(|difference| difference.key.starts_with("glyph ")),
+        "{expected:?}"
+    );
+
+    let memo = Memo::new();
+    assert_eq!(warm(&memo, &before, &after), expected);
+    assert!(memo.stale.lock().expect("unpoisoned").is_empty());
 }
 
 /// A pack with an overlay, a font, a sound event and a language file, against a copy with one texture edited.
@@ -355,27 +379,16 @@ fn memo_verify_env() {
     let named = |_: &LogicalPath| true;
     let run = |memo: Option<&Memo>| {
         let start = Instant::now();
-        let comparison = match memo {
-            Some(memo) => compare_memoised(
-                &cx,
-                &before,
-                &after,
-                &vanilla,
-                &assets,
-                &Remap::default(),
-                &named,
-                memo,
-            ),
-            None => compare_with(
-                &cx,
-                &before,
-                &after,
-                &vanilla,
-                &assets,
-                &Remap::default(),
-                &named,
-            ),
-        };
+        let comparison = crate::compare(
+            &cx,
+            &before,
+            &after,
+            &vanilla,
+            &assets,
+            &Remap::default(),
+            &named,
+            memo,
+        );
         (comparison, start.elapsed())
     };
     let (expected, plain) = run(None);

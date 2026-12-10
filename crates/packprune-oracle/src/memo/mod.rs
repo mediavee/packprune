@@ -26,7 +26,8 @@ use crate::resolver::{Ctx, Resolver, Side};
 
 /// Digests kept per key and environment: one per side of a run (pruned, proved, written).
 const CANDIDATES: usize = 4;
-const MAGIC: &[u8; 8] = b"PPOMEMO2";
+// Bumped when a resolution starts asking a query it read unrecorded before: older nodes miss that fact.
+const MAGIC: &[u8; 8] = b"PPOMEMO3";
 
 /// One question a resolution asks its view.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -47,6 +48,8 @@ pub(crate) enum Query {
     Listing,
     /// Every sprite of every atlas of the view.
     Sprites,
+    /// Whether the view replaces a `rendertype_text*` core shader.
+    TextShader,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -957,6 +960,7 @@ fn put_query(out: &mut Vec<u8>, query: &Query) {
         Query::Root(path) => (out.push(5), put_str(out, path)).1,
         Query::Listing => out.push(6),
         Query::Sprites => out.push(7),
+        Query::TextShader => out.push(8),
     }
 }
 
@@ -1042,6 +1046,7 @@ impl Reader<'_> {
             5 => Query::Root(self.str()?),
             6 => Query::Listing,
             7 => Query::Sprites,
+            8 => Query::TextShader,
             _ => return None,
         })
     }

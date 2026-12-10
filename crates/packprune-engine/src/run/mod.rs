@@ -30,9 +30,7 @@ use packprune_graph::{
     IdGlob, Reached, ReferenceIndex, SourceUsages, UnusedSelector, Usage, UsageKind,
 };
 use packprune_oracle::memo::Memo;
-use packprune_oracle::{
-    Comparison, OracleInput, Remap, compare_memoised, compare_with, view_labels,
-};
+use packprune_oracle::{Comparison, OracleInput, Remap, view_labels};
 pub use packprune_pack::Quirks;
 use packprune_pack::meta::PackMeta;
 use packprune_pack::{
@@ -885,12 +883,9 @@ fn compare(
 ) -> Result<Verdict, RunError> {
     let started = Instant::now();
     let named = |logical: &LogicalPath| kept.names.contains(logical);
-    let comparison = match memo {
-        Some(memo) => compare_memoised(
-            cx.run, before, after, cx.vanilla, assets, remap, &named, memo,
-        ),
-        None => compare_with(cx.run, before, after, cx.vanilla, assets, remap, &named),
-    };
+    let comparison = packprune_oracle::compare(
+        cx.run, before, after, cx.vanilla, assets, remap, &named, memo,
+    );
     let labels = view_labels(before.layout, after.layout);
     Ok(verdict(&comparison, &labels, started))
 }

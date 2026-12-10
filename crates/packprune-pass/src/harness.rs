@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use packprune_oracle::{Comparison, OracleInput, VanillaAssets, compare_with};
+use packprune_oracle::{Comparison, OracleInput, VanillaAssets, compare};
 use packprune_pack::{PackInput, PhysPath};
 
 use crate::run::{Analysed, Context, Enabled, Kept, PassReport, RunError, order, run};
@@ -89,7 +89,7 @@ fn oracle(
     after: &Analysed,
     remap: &Remap,
 ) -> Comparison {
-    compare_with(
+    compare(
         cx.run,
         &input(before),
         &input(after),
@@ -97,6 +97,7 @@ fn oracle(
         assets,
         remap,
         &|logical| kept.names.contains(logical),
+        None,
     )
 }
 

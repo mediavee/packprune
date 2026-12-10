@@ -22,6 +22,30 @@ pub struct Sym(pub u32);
 
 const DEFAULT_NAMESPACE: &str = "minecraft";
 
+/// A resource id's `(namespace, path)` as [`ResourceId::parse`] reads it, without interning; `None` for an invalid
+/// id.
+pub fn id_parts(value: &str) -> Option<(&str, &str)> {
+    let (ns, path) = match value.find(':') {
+        Some(colon) if colon > 0 => (&value[..colon], &value[colon + 1..]),
+        Some(_) => (DEFAULT_NAMESPACE, &value[1..]),
+        None => (DEFAULT_NAMESPACE, value),
+    };
+    let valid = |text: &str, slash: bool| {
+        text.bytes().all(|byte| {
+            matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.' | b'-') || slash && byte == b'/'
+        })
+    };
+    (valid(ns, false) && valid(path, true)).then_some((ns, path))
+}
+
+/// A type's text: its path alone when it is a `minecraft:` id, else the text as written.
+pub fn type_name(text: &str) -> &str {
+    match id_parts(text) {
+        Some((DEFAULT_NAMESPACE, path)) => path,
+        _ => text,
+    }
+}
+
 /// `namespace:path`; a missing namespace is `minecraft`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ResourceId {
@@ -33,18 +57,7 @@ impl ResourceId {
     /// The namespace is `[a-z0-9_.-]`, the path the same plus `/`; an id without a
     /// colon, or with the colon first, gets `minecraft`. Anything else, a second colon included, is `None`.
     pub fn parse(interner: &Interner, value: &str) -> Option<Self> {
-        let (ns, path) = match value.find(':') {
-            Some(colon) if colon > 0 => (&value[..colon], &value[colon + 1..]),
-            Some(_) => (DEFAULT_NAMESPACE, &value[1..]),
-            None => (DEFAULT_NAMESPACE, value),
-        };
-        let valid = |text: &str, slash: bool| {
-            text.bytes().all(|byte| {
-                matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.' | b'-')
-                    || slash && byte == b'/'
-            })
-        };
-        (valid(ns, false) && valid(path, true)).then(|| Self {
+        id_parts(value).map(|(ns, path)| Self {
             ns: interner.intern(ns),
             path: interner.intern(path),
         })

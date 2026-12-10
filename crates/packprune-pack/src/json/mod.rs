@@ -35,6 +35,22 @@ impl Pointer {
     }
 }
 
+/// `name` appended to `out` as one pointer segment, escaped as RFC 6901 (and Jackson) does: `~` as `~0`, `/` as `~1`.
+pub fn push_segment(out: &mut String, name: &str) {
+    for c in name.chars() {
+        match c {
+            '~' => out.push_str("~0"),
+            '/' => out.push_str("~1"),
+            c => out.push(c),
+        }
+    }
+}
+
+/// The text of one escaped pointer segment.
+pub fn unescape_segment(segment: &str) -> String {
+    segment.replace("~1", "/").replace("~0", "~")
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TokenKind {
     StartObject,

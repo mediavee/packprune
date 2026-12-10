@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use super::{JsonError, Pointer, Token, TokenKind};
+use super::{JsonError, Pointer, Token, TokenKind, push_segment};
 
 const MAX_DEPTH: usize = 500;
 const MAX_NUMBER_LEN: usize = 1000;
@@ -31,13 +31,7 @@ impl Path {
             match frame {
                 Frame::Object(Some(name)) => {
                     out.push('/');
-                    for c in name.chars() {
-                        match c {
-                            '~' => out.push_str("~0"),
-                            '/' => out.push_str("~1"),
-                            c => out.push(c),
-                        }
-                    }
+                    push_segment(&mut out, name);
                 }
                 Frame::Array(Some(index)) => {
                     out.push('/');
