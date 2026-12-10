@@ -1,4 +1,7 @@
 mod profile;
+mod raw;
+#[cfg(test)]
+mod raw_tests;
 mod tags;
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -16,6 +19,8 @@ use profile::Profile;
 
 const STEP: &str = "configs-file";
 
+/// Opens the source on a folder or one file. A file no parser reads is scanned as text and its usages carry a note
+/// saying so: take the notes out with [`crate::notes`] before using the usages.
 pub fn open(path: &Utf8Path, cx: &RunCx) -> Result<Box<dyn UsageSource>, SourceError> {
     Ok(Box::new(Configs {
         inputs: vec![path.to_owned()],
@@ -193,34 +198,73 @@ fn collect(
             out.extend(usages);
             continue;
         }
-        let mut strings = Vec::new();
-        if file
-            .extension()
-            .is_some_and(|s| s.eq_ignore_ascii_case("properties"))
-        {
-            for entry in properties::parse_checked(&bytes)
-                .map_err(|e| refused(&file, format!("not a readable config: {e}")))?
-            {
-                strings.push(Text {
-                    keys: entry.key.split('.').map(str::to_owned).collect(),
-                    path: entry.key,
-                    value: entry.value,
-                    line: entry.line as usize,
-                });
-            }
-        } else {
-            for doc in document::parse(file.as_str(), &bytes, false)
-                .map_err(|e| refused(&file, format!("not a readable config: {e}")))?
-            {
-                texts(&doc, &mut strings);
+        let mut usages = Vec::new();
+        match parse(&file, &bytes) {
+            Ok(strings) => scan(strings, relative, &applicable, &profiles, cx, &mut usages),
+            Err(error) => {
+                usages = raw::usages(&bytes, relative, &applicable, cx).ok_or_else(|| {
+                    refused(
+                        &file,
+                        format!(
+                            "not a readable config: {error}; more than {} distinct words to read it as text",
+                            raw::MAX_VALUES
+                        ),
+                    )
+                })?;
+                usages.push(crate::note(format!(
+                    "{relative}: not a readable config ({error}); every id-like word in it is read as a usage"
+                )));
             }
         }
-        let mut usages = Vec::new();
-        scan(strings, relative, &applicable, &profiles, cx, &mut usages);
         memo.put(STEP, key.as_bytes(), &memo::encode(&usages, cx));
         out.extend(usages);
     }
     Ok(rules::unique(out))
+}
+
+/// The usages of every selected file as the text scan reads it, parsable or not.
+#[cfg(test)]
+pub(crate) fn text_usages(path: &Utf8Path, cx: &RunCx) -> Result<Vec<Usage>, SourceError> {
+    let (root, profiles, _, files) = selection(path, cx, &[])?;
+    let mut out = Vec::new();
+    for file in files {
+        let relative = relative(&file, &root);
+        let applicable: Vec<_> = profiles
+            .iter()
+            .filter(|p| p.files.iter().any(|g| g.matches(relative)))
+            .collect();
+        out.extend(
+            raw::usages(&std::fs::read(&file)?, relative, &applicable, cx)
+                .expect("a fixture holds few words"),
+        );
+    }
+    Ok(out)
+}
+
+fn parse(file: &Utf8Path, bytes: &[u8]) -> Result<Vec<Text>, String> {
+    let mut strings = Vec::new();
+    if file
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("properties"))
+    {
+        for entry in properties::parse_checked(bytes).map_err(|e| e.to_string())? {
+            strings.push(Text {
+                keys: entry.key.split('.').map(str::to_owned).collect(),
+                path: entry.key,
+                value: entry.value,
+                line: entry.line as usize,
+            });
+        }
+    } else {
+        // The file name is left out: the note names the file relative to the source's root.
+        for doc in document::parse("", bytes, false).map_err(|e| match e {
+            SourceError::Refused(_, why) => why,
+            other => other.to_string(),
+        })? {
+            texts(&doc, &mut strings);
+        }
+    }
+    Ok(strings)
 }
 
 fn is_config(path: &Utf8Path) -> bool {

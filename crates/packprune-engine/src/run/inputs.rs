@@ -170,9 +170,11 @@ pub(crate) fn sources(
                 })
                 .collect::<Result<Vec<_>, SourceError>>()
                 .map_err(|error| source_error(&request.id, error))?;
-            let usages = source
-                .collect_memoised(cache)
-                .map_err(|error| source_error(&request.id, error))?;
+            let (usages, notes) = packprune_sources::notes(
+                source
+                    .collect_memoised(cache)
+                    .map_err(|error| source_error(&request.id, error))?,
+            );
             tracing::info!(source = request.id, %path, usages = usages.len(), "source");
             Ok((
                 SourceUsages {
@@ -183,6 +185,7 @@ pub(crate) fn sources(
                 SourceFacts {
                     id: request.id.clone(),
                     inputs,
+                    notes,
                 },
             ))
         })
