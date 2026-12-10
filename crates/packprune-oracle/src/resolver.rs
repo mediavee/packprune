@@ -12,6 +12,7 @@ use std::sync::{Arc, LazyLock, OnceLock};
 use packprune_codec::{glsl, minify};
 use regex::Regex;
 
+use packprune_pack::ids::type_name;
 use packprune_pack::kinds::ResourcePath;
 use packprune_pack::meta::{Format, show_format};
 use packprune_pack::rules::TextureRule;
@@ -546,6 +547,7 @@ impl<'r> Resolver<'r> {
             Query::Root(path) => root_answer(self.root_entry(path)),
             Query::Listing => self.listing(),
             Query::Sprites => self.all_sprites(),
+            Query::TextShader => Answer::of(self.view_has_text_shader()),
         }
     }
 
@@ -826,7 +828,7 @@ impl<'r> Resolver<'r> {
     fn item(&self, node: &Node) -> Desc {
         match &node.value {
             Value::Object(members) => {
-                let kind = id::source_type(self.interner(), node);
+                let kind = id::source_type(node);
                 let mut out = Desc::object();
                 for (key, value) in sorted(members) {
                     // `CuboidItemModelWrapper$Unbaked.MAP_CODEC`: `tints` defaults to `List.of()`.
@@ -855,7 +857,7 @@ impl<'r> Resolver<'r> {
     fn special(&self, special: &Node) -> Desc {
         let mut out = canonical_with(special, &|value| normalized_id(self.interner(), value));
         let kind = match special.path("type").as_str() {
-            Some(kind) => id::normalized_type(self.interner(), kind),
+            Some(kind) => type_name(kind).to_owned(),
             None => String::new(),
         };
         let Some(texture) = special.path("texture").as_str() else {
@@ -1554,7 +1556,7 @@ impl<'r> Resolver<'r> {
                 } else {
                     Desc::object()
                 };
-                match id::source_type(self.interner(), provider).as_str() {
+                match id::source_type(provider).as_str() {
                     "bitmap" => entries.push(FontEntry {
                         glyphs: Rc::new(self.bitmap(provider)),
                         opaque: None,
@@ -1692,10 +1694,16 @@ impl<'r> Resolver<'r> {
     /// True if this view replaces any `rendertype_text*` core shader, in which case font sheets are compared strictly
     /// by raw cell dimensions and pixels.
     fn has_custom_text_shader(&self) -> bool {
-        self.view().files.keys().any(|logical| {
-            let s = logical.as_str();
-            s.contains("/shaders/core/rendertype_text")
-        })
+        let has = self.view_has_text_shader();
+        self.note(|| Query::TextShader, || Answer::of(has));
+        has
+    }
+
+    fn view_has_text_shader(&self) -> bool {
+        self.view()
+            .files
+            .keys()
+            .any(|logical| logical.as_str().contains("/shaders/core/rendertype_text"))
     }
 
     fn opaque_provider(&self, provider: &Node) -> Desc {
@@ -1703,7 +1711,7 @@ impl<'r> Resolver<'r> {
         out.remove("filter");
         for field in ["file", "hex_file"] {
             if let Some(file) = provider.path(field).as_str() {
-                let folder = if id::source_type(self.interner(), provider) == "ttf" {
+                let folder = if id::source_type(provider) == "ttf" {
                     "font"
                 } else {
                     ""
