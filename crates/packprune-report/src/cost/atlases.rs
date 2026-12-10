@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use packprune_pack::{VanillaIndex, json};
 use rayon::prelude::*;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::Exclusions;
 use super::read::{Failure, Json, Key, Res};
@@ -15,6 +15,8 @@ pub const MAX_TEXTURE_SIZE: i64 = 16384;
 const MIPMAP_LEVELS: u32 = 4;
 const LARGEST: usize = 10;
 const MIPMAP_STRATEGIES: [&str; 5] = ["auto", "mean", "cutout", "strict_cutout", "dark_cutout"];
+/// The client's `maxAnisotropyBit` option values: 2x, 4x (its default) and 8x.
+const ANISOTROPY_BITS: [u32; 3] = [1, 2, 3];
 
 /// A sprite of an atlas, for the largest-sprites lists.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -41,19 +43,32 @@ pub struct AtlasCost {
     pub pack_sprites: usize,
     pub width: i64,
     pub height: i64,
-    /// The texture's RGBA bytes over all its mip levels.
+    /// The texture's RGBA bytes over all its mip levels, at the client's default texture filtering (not anisotropic).
     pub gpu: u64,
-    /// Worst-case GPU bytes with 16x anisotropic filtering enabled (`aniso_shift = 4`).
-    pub aniso_gpu: u64,
-    /// Extra GPU bytes allocated by `SpriteContents.createAnimationState` for animated frames (mip levels included).
+    /// The texture with Texture Filtering set to Anisotropic, at each Anisotropic Filtering level.
+    pub anisotropic: Vec<AnisotropicCost>,
+    /// GPU textures of the animated sprites: one per distinct frame they show, mip levels included
+    /// (`AnimatedTexture.createAnimationState`).
     pub animation_gpu: u64,
-    /// Estimated peak GPU bytes during `TextureAtlas.uploadInitialContents` (`gpu + decoded`).
-    pub reload_peak_gpu: u64,
+    /// Sprites with more than one frame.
+    pub animated: usize,
+    /// Animated sprites with `interpolate`, which the client redraws into the atlas every tick.
+    pub interpolated: usize,
+    /// Native RAM of the decoded sprite images and their mip levels, which the atlas keeps until the next resource
+    /// reload (`SpriteContents.byMipLevel`).
     pub decoded: u64,
     /// By frame area, what the stitched texture holds.
     pub largest: Vec<SpriteRow>,
     /// By decoded bytes, whole animation strips included.
     pub largest_decoded: Vec<SpriteRow>,
+}
+
+/// The atlas texture with anisotropic filtering at `level`x.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnisotropicCost {
+    pub level: u32,
+    /// `None` when the padded sprites fit no [`MAX_TEXTURE_SIZE`] texture: the client fails to stitch the atlas.
+    pub gpu: Option<u64>,
 }
 
 struct Sprite {
@@ -64,6 +79,21 @@ struct Sprite {
     image_height: i64,
     file: String,
     pack: bool,
+    animation: Option<Animation>,
+}
+
+/// An animation of more than one frame, which the client keeps as a GPU texture per distinct frame.
+#[derive(Clone, Copy)]
+struct Animation {
+    distinct_frames: u64,
+    interpolate: bool,
+}
+
+/// A sprite's `.mcmeta` animation: its frame size, and its frames when there are more than one.
+struct Frames {
+    width: i64,
+    height: i64,
+    animation: Option<Animation>,
 }
 
 impl Sprite {
@@ -187,13 +217,24 @@ impl<'a, 'e> Atlases<'a, 'e> {
             };
             let mip = stitched.mip_level;
             let gpu = stitched.gpu_bytes();
-            let aniso_gpu = stitch_with_aniso(&items, mipmaps, MAX_TEXTURE_SIZE, 4)
-                .map_or(gpu, |s| s.gpu_bytes());
+            let anisotropic = ANISOTROPY_BITS
+                .into_iter()
+                .map(|bit| AnisotropicCost {
+                    level: 1 << bit,
+                    gpu: stitch_with_aniso(&items, mipmaps, MAX_TEXTURE_SIZE, bit)
+                        .map(|stitched| stitched.gpu_bytes()),
+                })
+                .collect();
             let decoded: u64 = sprites.iter().map(|sprite| sprite.decoded(mip)).sum();
-            let animation_gpu: u64 = sprites
+            let animations: Vec<(&Sprite, Animation)> = sprites
                 .iter()
-                .filter(|s| s.image_width > s.width || s.image_height > s.height)
-                .map(|s| s.decoded(mip))
+                .filter_map(|sprite| Some((sprite, sprite.animation?)))
+                .collect();
+            let animation_gpu: u64 = animations
+                .iter()
+                .map(|(sprite, animation)| {
+                    animation.distinct_frames * mip_chain_bytes(sprite.width, sprite.height, mip)
+                })
                 .sum();
             atlases.push(AtlasCost {
                 sprites: sprites.len(),
@@ -201,9 +242,13 @@ impl<'a, 'e> Atlases<'a, 'e> {
                 width: stitched.width,
                 height: stitched.height,
                 gpu,
-                aniso_gpu,
+                anisotropic,
                 animation_gpu,
-                reload_peak_gpu: gpu.saturating_add(decoded),
+                animated: animations.len(),
+                interpolated: animations
+                    .iter()
+                    .filter(|(_, animation)| animation.interpolate)
+                    .count(),
                 decoded,
                 largest: largest(&sprites, |s| (s.width * s.height) as u64, mip),
                 largest_decoded: largest(&sprites, |s| s.decoded(mip), mip),
@@ -289,6 +334,7 @@ impl<'a, 'e> Atlases<'a, 'e> {
             image_height: 16,
             file: "<generated>".into(),
             pack: false,
+            animation: None,
         }];
         for (name, loader) in pending {
             sprites.extend(self.load(loader, &name));
@@ -515,6 +561,7 @@ impl<'a, 'e> Atlases<'a, 'e> {
                     image_height: h,
                     file: image.file,
                     pack: !image.from_client,
+                    animation: None,
                 })
             }
             Loader::Permutation {
@@ -543,6 +590,7 @@ impl<'a, 'e> Atlases<'a, 'e> {
                     image_height: image.height,
                     file: image.file,
                     pack: !image.from_client,
+                    animation: None,
                 })
             }
         }
@@ -552,6 +600,7 @@ impl<'a, 'e> Atlases<'a, 'e> {
     fn sprite(&mut self, name: &Key, path: &str) -> Option<Sprite> {
         let texture = self.texture(path)?;
         let (mut width, mut height) = (texture.width, texture.height);
+        let mut animation = None;
         // Metadata comes from the topmost pack at or above the one providing the texture, never from a pack below it.
         let meta_path = format!("{path}.mcmeta");
         let meta = match self.stack.find(&meta_path) {
@@ -564,7 +613,10 @@ impl<'a, 'e> Atlases<'a, 'e> {
         };
         if let Some((file, bytes)) = meta {
             match self.frame_of(file, &meta_path, bytes, &texture) {
-                Ok(Some(frame)) => (width, height) = frame,
+                Ok(Some(frames)) => {
+                    (width, height) = (frames.width, frames.height);
+                    animation = frames.animation;
+                }
                 Ok(None) => {}
                 Err(why) => {
                     self.exclusions.add(why.0);
@@ -580,17 +632,18 @@ impl<'a, 'e> Atlases<'a, 'e> {
             image_height: texture.height,
             file: texture.file,
             pack: !texture.from_client,
+            animation,
         })
     }
 
-    /// The validated `.mcmeta` sections of a sprite, and its frame size when it is animated.
+    /// The validated `.mcmeta` sections of a sprite, and its frames when it has an animation section.
     fn frame_of(
         &self,
         file: &str,
         path: &str,
         bytes: &[u8],
         texture: &Texture,
-    ) -> Res<Option<(i64, i64)>> {
+    ) -> Res<Option<Frames>> {
         let value = json::parse(bytes).map_err(|e| Failure(format!("{file} > {path}: {e}")))?;
         let sections = Json::new(file, path, &value);
         let sections = sections.object()?;
@@ -609,7 +662,18 @@ impl<'a, 'e> Atlases<'a, 'e> {
                 texture.width, texture.height
             )));
         }
-        Ok(Some((frame_width, frame_height)))
+        let count = (texture.width / frame_width) * (texture.height / frame_height);
+        let frames = frame_indices(&animation, count)?;
+        let distinct: BTreeSet<i64> = frames.iter().copied().collect();
+        let interpolate = animation.field("interpolate")?.flag()?;
+        Ok(Some(Frames {
+            width: frame_width,
+            height: frame_height,
+            animation: (frames.len() > 1).then_some(Animation {
+                distinct_frames: distinct.len() as u64,
+                interpolate,
+            }),
+        }))
     }
 
     /// A texture of the stack and its size; an unreadable PNG is listed once and not stitched.
@@ -724,6 +788,27 @@ fn frame(animation: &Json<'_>, image_width: i64, image_height: i64) -> Res<(i64,
     }
     let side = image_width.min(image_height);
     Ok((side, side))
+}
+
+/// The frame indices an animation plays (`SpriteContents.createAnimatedTexture`): its `frames`, without those past the
+/// strip's `count` frames that the client drops, or every frame of the strip in order.
+fn frame_indices(animation: &Json<'_>, count: i64) -> Res<Vec<i64>> {
+    let frames = animation.field("frames")?;
+    if !frames.present() {
+        return Ok((0..count).collect());
+    }
+    let mut indices = Vec::new();
+    for entry in frames.array()? {
+        let index = if entry.is_object() {
+            entry.field("index")?.integer()?
+        } else {
+            entry.integer()?
+        };
+        if i64::from(index) < count {
+            indices.push(i64::from(index));
+        }
+    }
+    Ok(indices)
 }
 
 /// `TextureMetadataSection`.

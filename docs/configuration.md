@@ -200,7 +200,8 @@ font_mib = 64
 
 - **Cache:** content-addressed, so an unchanged file is not optimised again.
 - **Budgets:** `optimise` and `check` exit 1 when one is exceeded. Atlas and font budgets are client memory
-  estimates.
+  estimates; `atlas_gpu_mib` is the atlases' GPU memory with the default texture filtering, not anisotropic (see
+  [Client memory](architecture.md#client-memory)).
 - **Review:** `--expect-report report.json` refuses a run whose inputs or planned removals differ from a report
   you reviewed.
 
@@ -214,6 +215,6 @@ font_mib = 64
 | `report.json` | orphans, missing references, warnings, input hashes |
 | `graph.json` | every reference: why each file is kept |
 | `passes.json` | what each pass changed, measured loss |
-| `run.json` | output, removals by reason, costs |
+| `run.json` | output, removals by reason, client memory ([fields](architecture.md#client-memory)) |
 
 Check the warnings and unverified views before treating an orphan as safe to delete.

@@ -196,12 +196,15 @@ impl<'a> Json<'a> {
         Key::parse(text).ok_or_else(|| self.error(&format!("invalid resource id: {text}")))
     }
 
-    /// `Codec.BOOL`: a JSON boolean or a number.
-    pub(super) fn flag(&self) -> Res<()> {
+    /// `Codec.BOOL`: a JSON boolean, or a number read as `byteValue() != 0`; absent is false.
+    pub(super) fn flag(&self) -> Res<bool> {
         match self.value.map(|node| &node.value) {
-            None | Some(Value::Bool(_)) => Ok(()),
-            Some(_) if self.number().is_ok() => Ok(()),
-            Some(_) => Err(self.error("expected a boolean")),
+            None => Ok(false),
+            Some(Value::Bool(flag)) => Ok(*flag),
+            Some(_) => match self.number() {
+                Ok(number) => Ok(number as i32 as i8 != 0),
+                Err(_) => Err(self.error("expected a boolean")),
+            },
         }
     }
 }

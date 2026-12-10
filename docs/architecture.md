@@ -22,7 +22,7 @@ depend only on the crates listed for it, and a new crate must be added to that t
 | `packprune-oracle` | the equivalence oracle, `Remap`, the cross-run oracle memo | `pack`, `graph`, `codec` |
 | `packprune-pass` | the `Pass` and `FileOptimizer` traits, `Edits`, scopes, edit application, the proof harness | `pack`, `graph`, `oracle` |
 | `packprune-passes` | every pass and file optimiser, one module per family, and their registry | `pass`, `pack`, `graph`, `codec` |
-| `packprune-report` | client cost (atlas GPU memory, font memory), `report.json`/`report.md`/`graph.json`, budgets | `pack`, `graph`, `codec` |
+| `packprune-report` | client cost (atlas GPU and RAM, animation, font and sound memory), `report.json`/`report.md`/`graph.json`, budgets | `pack`, `graph`, `codec` |
 | `packprune-engine` | a run: `optimise`, `check`, `report`, `diff`, `self-test`, the drop-in run and its fallbacks, the self-check | every crate above |
 | `packprune-cli` | the `packprune` binary: clap, logging, exit codes, the drop-in entry point | `engine`, `config` |
 
@@ -112,6 +112,22 @@ Renames compare under their new names through `Remap`. Only a 128-bit digest per
 differing keys are resolved again so the difference can be located (the first 50 are located). The cross-run
 memo (`oracle::memo`) is keyed on the resolution's queries, including lookups that found nothing. A digest
 is reused only when every query gives the same answer in the new pack.
+
+## Client memory
+
+`packprune_report::cost` models what the 26.2 client allocates for the pack stacked over its jar, in the view of
+the jar's format. `run.json` holds it under `cost`, and `report.md` sums it. Each atlas (`atlases[]`) has:
+
+| Field | What the client holds |
+|---|---|
+| `gpu` | the atlas texture over its mip levels, with the default texture filtering (not anisotropic) |
+| `anisotropic` | the same texture with Texture Filtering set to Anisotropic, per Anisotropic Filtering `level` (2, 4 by default, 8): `Stitcher` pads each sprite by `(1 << mip) << clamp(bit - 1, 0, 4)`, so 2x pads as much as no anisotropy. `gpu` is `null` when the atlas fits no 16384 px texture, and the client then fails to load the pack |
+| `decoded` | native RAM of the decoded sprite images and their mip levels, which the atlas keeps until the next resource reload |
+| `animation_gpu` | one GPU texture per distinct frame an animated sprite plays, over the atlas's mip levels |
+| `animated`, `interpolated` | sprites with more than one frame, and those with `interpolate`, which are redrawn into the atlas every tick |
+
+Fonts are read from the pack's own font definitions and sounds from its own `sounds.json`. A vanilla font provider
+whose sheet the pack replaces, and a pack `.ogg` that replaces a vanilla sound, are not counted yet.
 
 ## Passes
 

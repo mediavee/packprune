@@ -17,7 +17,7 @@ pub(super) fn stitch_with_aniso(
     sprites: &[Item<'_>],
     max_mip: u32,
     max_size: i64,
-    aniso_shift: u32,
+    anisotropy_bit: u32,
 ) -> Option<Stitched> {
     let items: Vec<packprune_graph::stitch::Item<'_>> = sprites
         .iter()
@@ -28,5 +28,5 @@ pub(super) fn stitch_with_aniso(
             value: &s.name.value,
         })
         .collect();
-    packprune_graph::stitch::stitch_with_aniso(&items, max_mip, max_size, aniso_shift)
+    packprune_graph::stitch::stitch_with_aniso(&items, max_mip, max_size, anisotropy_bit)
 }

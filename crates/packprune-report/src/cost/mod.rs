@@ -17,7 +17,7 @@ mod stitch;
 #[cfg(test)]
 mod tests;
 
-pub use atlases::{AtlasCost, MAX_TEXTURE_SIZE, SpriteRow};
+pub use atlases::{AnisotropicCost, AtlasCost, MAX_TEXTURE_SIZE, SpriteRow};
 pub use fonts::{Duplicate, FontCost, PAGE_BYTES};
 pub use sounds::SoundCost;
 
@@ -60,16 +60,20 @@ impl Cost {
         self.atlases.iter().map(|atlas| atlas.gpu).sum()
     }
 
-    /// Worst-case GPU bytes of every atlas with 16x anisotropic filtering enabled.
-    pub fn aniso_atlas_gpu_bytes(&self) -> u64 {
-        self.atlases.iter().map(|atlas| atlas.aniso_gpu).sum()
+    /// GPU bytes of every atlas with anisotropic filtering at `level`x; `None` when an atlas cannot be stitched at it.
+    pub fn anisotropic_atlas_gpu_bytes(&self, level: u32) -> Option<u64> {
+        anisotropic_total(
+            self.atlases.iter().map(|atlas| &atlas.anisotropic[..]),
+            level,
+        )
     }
 
-    /// Extra GPU bytes for animated sprite frame textures across all atlases.
+    /// GPU bytes of the animated sprites' frame textures across all atlases.
     pub fn animation_gpu_bytes(&self) -> u64 {
         self.atlases.iter().map(|atlas| atlas.animation_gpu).sum()
     }
 
+    /// Native RAM of the decoded sprite images every atlas keeps until the next resource reload.
     pub fn atlas_decoded_bytes(&self) -> u64 {
         self.atlases.iter().map(|atlas| atlas.decoded).sum()
     }
@@ -88,6 +92,17 @@ impl Cost {
     pub fn redundant_decoded_bytes(&self) -> u64 {
         self.duplicates.iter().map(|d| d.redundant_decoded).sum()
     }
+}
+
+/// The sum of the atlases' GPU bytes at an anisotropic filtering `level`: `None` when an atlas has no texture at it.
+pub(crate) fn anisotropic_total<'a>(
+    atlases: impl IntoIterator<Item = &'a [AnisotropicCost]>,
+    level: u32,
+) -> Option<u64> {
+    atlases.into_iter().try_fold(0, |total: u64, levels| {
+        let gpu = levels.iter().find(|cost| cost.level == level)?.gpu?;
+        Some(total + gpu)
+    })
 }
 
 /// Insertion-ordered, without repeats.

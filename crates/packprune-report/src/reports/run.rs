@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::budgets::Exceeded;
-use crate::cost::Cost;
+use crate::cost::{AnisotropicCost, Cost, anisotropic_total};
 
 /// `passes.json`: each pass's gain and changes, the oracle's verdict and the lossy passes' loss.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -133,13 +133,19 @@ pub struct CostLine {
     exclusions: Vec<String>,
 }
 
+/// A field an older packprune's `run.json` lacks reads as its default; its anisotropic levels and interpolated count
+/// then show as unknown.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 struct Atlas {
     gpu: u64,
     #[serde(default)]
-    aniso_gpu: u64,
+    anisotropic: Vec<AnisotropicCost>,
     #[serde(default)]
     animation_gpu: u64,
+    #[serde(default)]
+    interpolated: Option<usize>,
+    #[serde(default)]
+    decoded: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -156,8 +162,14 @@ struct SoundLine {
 /// The figures of a view's memory that `report.md` shows.
 pub trait Figures {
     fn atlas_gpu_bytes(&self) -> u64;
-    fn atlas_aniso_gpu_bytes(&self) -> u64;
+    /// With anisotropic filtering at `level`x: `Some(None)` when an atlas cannot be stitched at it, `None` when the
+    /// file does not say.
+    fn atlas_anisotropic_gpu_bytes(&self, level: u32) -> Option<Option<u64>>;
     fn animation_gpu_bytes(&self) -> u64;
+    /// Animated sprites redrawn every tick; `None` when the file does not say.
+    fn interpolated_animations(&self) -> Option<usize>;
+    /// Native RAM of the decoded atlas sprites, kept until the next resource reload.
+    fn atlas_native_bytes(&self) -> u64;
     fn font_bytes(&self) -> u64;
     fn sound_pcm_bytes(&self) -> u64;
     /// What the model leaves out; empty when it is complete.
@@ -169,12 +181,20 @@ impl Figures for Cost {
         Cost::atlas_gpu_bytes(self)
     }
 
-    fn atlas_aniso_gpu_bytes(&self) -> u64 {
-        Cost::aniso_atlas_gpu_bytes(self)
+    fn atlas_anisotropic_gpu_bytes(&self, level: u32) -> Option<Option<u64>> {
+        Some(Cost::anisotropic_atlas_gpu_bytes(self, level))
     }
 
     fn animation_gpu_bytes(&self) -> u64 {
         Cost::animation_gpu_bytes(self)
+    }
+
+    fn interpolated_animations(&self) -> Option<usize> {
+        Some(self.atlases.iter().map(|atlas| atlas.interpolated).sum())
+    }
+
+    fn atlas_native_bytes(&self) -> u64 {
+        Cost::atlas_decoded_bytes(self)
     }
 
     fn font_bytes(&self) -> u64 {
@@ -195,12 +215,29 @@ impl Figures for CostLine {
         self.atlases.iter().map(|atlas| atlas.gpu).sum()
     }
 
-    fn atlas_aniso_gpu_bytes(&self) -> u64 {
-        self.atlases.iter().map(|atlas| atlas.aniso_gpu).sum()
+    fn atlas_anisotropic_gpu_bytes(&self, level: u32) -> Option<Option<u64>> {
+        let measured = self
+            .atlases
+            .iter()
+            .all(|atlas| !atlas.anisotropic.is_empty());
+        measured.then(|| {
+            anisotropic_total(
+                self.atlases.iter().map(|atlas| &atlas.anisotropic[..]),
+                level,
+            )
+        })
     }
 
     fn animation_gpu_bytes(&self) -> u64 {
         self.atlases.iter().map(|atlas| atlas.animation_gpu).sum()
+    }
+
+    fn interpolated_animations(&self) -> Option<usize> {
+        self.atlases.iter().map(|atlas| atlas.interpolated).sum()
+    }
+
+    fn atlas_native_bytes(&self) -> u64 {
+        self.atlases.iter().map(|atlas| atlas.decoded).sum()
     }
 
     fn font_bytes(&self) -> u64 {

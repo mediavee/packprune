@@ -1,4 +1,4 @@
-//! Minecraft 26.2's `SpriteLoader` mip-level rule and `Stitcher` (including optional anisotropic filtering padding).
+//! Minecraft 26.2's `SpriteLoader` mip-level rule and `Stitcher` (including its anisotropic filtering padding).
 //! Shared between `packprune-report` (client VRAM cost), `packprune-passes` (atlas-tier budgeting), and
 //! `packprune-oracle`.
 
@@ -47,22 +47,23 @@ pub fn mip_level(sprites: &[Item<'_>], max_mip: u32) -> u32 {
     max_mip.min(min_texel.min(lowest_one_bit).max(1).ilog2())
 }
 
-/// The 26.2 client's `SpriteLoader` mip-level rule and `Stitcher` with default options (no anisotropic filtering,
-/// `aniso_shift = 0`, so each sprite is padded by `1 << mip_level` on each side).
+/// The 26.2 client's `SpriteLoader` mip-level rule and `Stitcher` with its default options (texture filtering not
+/// anisotropic, so each sprite is padded by `1 << mip_level` on each side).
 pub fn stitch(sprites: &[Item<'_>], max_mip: u32, max_size: i64) -> Option<Stitched> {
     stitch_with_aniso(sprites, max_mip, max_size, 0)
 }
 
-/// `Stitcher` with anisotropic filtering shift `aniso_shift` (`0` = off, `1..=4` for 2x..=16x anisotropic filtering,
-/// matching `padding = 1 << mip_level << aniso_shift` in Minecraft 26.2 `SpriteLoader`).
+/// `Stitcher` with the client's anisotropy bit: 0 unless Texture Filtering is Anisotropic, else the
+/// `maxAnisotropyBit` option, 1 to 3 for 2x, 4x (its default) and 8x. `Stitcher.<init>` pads each sprite by
+/// `(1 << mip_level) << clamp(bit - 1, 0, 4)`, so 2x pads as much as no anisotropic filtering.
 pub fn stitch_with_aniso(
     sprites: &[Item<'_>],
     max_mip: u32,
     max_size: i64,
-    aniso_shift: u32,
+    anisotropy_bit: u32,
 ) -> Option<Stitched> {
     let mip_level = mip_level(sprites, max_mip);
-    let padding = (1_i64 << mip_level) << aniso_shift.min(4);
+    let padding = (1_i64 << mip_level) << anisotropy_bit.saturating_sub(1).min(4);
     let mut holders: Vec<_> = sprites
         .iter()
         .map(|sprite| {
@@ -216,5 +217,42 @@ impl Region {
             slots
         });
         sub_slots.iter_mut().any(|slot| slot.add(width, height))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn items(sizes: &[(i64, i64)]) -> Vec<(String, (i64, i64))> {
+        sizes
+            .iter()
+            .enumerate()
+            .map(|(index, &size)| (format!("s{index}"), size))
+            .collect()
+    }
+
+    fn run(sizes: &[(i64, i64)], max_mip: u32, max_size: i64, bit: u32) -> Option<Stitched> {
+        let named = items(sizes);
+        let sprites: Vec<Item<'_>> = named
+            .iter()
+            .map(|(name, (width, height))| Item {
+                width: *width,
+                height: *height,
+                namespace: "minecraft",
+                value: name,
+            })
+            .collect();
+        stitch_with_aniso(&sprites, max_mip, max_size, bit)
+    }
+
+    #[test]
+    fn anisotropy_bit_pads_by_the_clamped_bit_minus_one() {
+        // One 16x16 sprite at mip 4 (padding 16 << shift on each side): off and 2x give 48, 4x 80, 8x 144.
+        let side = |bit| run(&[(16, 16)], 4, 16384, bit).map(|s| (s.width, s.height));
+        assert_eq!(side(0), Some((64, 64)));
+        assert_eq!(side(1), Some((64, 64)), "2x pads as much as no anisotropy");
+        assert_eq!(side(2), Some((128, 128)));
+        assert_eq!(side(3), Some((256, 256)));
     }
 }
