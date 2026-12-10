@@ -28,7 +28,7 @@ depend only on the crates listed for it, and a new crate must be added to that t
 
 The four leaves know nothing of packs and are fuzzed and tested alone. `fuzz/` holds the cargo-fuzz targets
 (not a workspace member), `tests/fixtures/` the shared small packs and vanilla stub, `vendor/` patched
-OptiVorbis and saphyr-parser. Version-dependent client facts are embedded data in `crates/packprune-pack/data/`
+OptiVorbis, saphyr-parser and zopfli. Version-dependent client facts are embedded data in `crates/packprune-pack/data/`
 and `crates/packprune-sources/data/`; a client version with no rules gets the newest ones and a warning.
 
 ## Commands

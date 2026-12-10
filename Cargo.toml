@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-exclude = ["vendor/optivorbis", "vendor/saphyr-parser"]
+exclude = ["vendor/optivorbis", "vendor/saphyr-parser", "vendor/zopfli"]
 
 [workspace.package]
 version = "2.1.0"
@@ -84,3 +84,6 @@ todo = "warn"
 lto = "fat"
 codegen-units = 1
 panic = "unwind"
+
+[patch.crates-io]
+zopfli = { path = "vendor/zopfli" }
