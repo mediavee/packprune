@@ -65,6 +65,8 @@ Then **restart the server**: `nexo reload pack` does not reread `executable_path
   [`lossy` tables](configuration.md#lossy-passes) in `packprune.toml`.
 - Nexo skips the optimiser when `plugins/Nexo/pack/packsquash/.cache/<hash>.zip` exists. Delete that entry to
   rebuild an unchanged pack.
+- With obfuscation, the `nexo` source reads Nexo's mappings and follows the new names
+  ([details](configuration.md#nexo)). Keep `Pack.obfuscation.cache: true`: without it Nexo writes no mappings.
 - packprune's own cache is `.packprune-cache` beside its config. A new binary never reuses an old one's
   entries.
 - The last report is in `reports/latest/` beside the config.

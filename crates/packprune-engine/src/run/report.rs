@@ -393,7 +393,13 @@ fn analyse(request: &Request) -> Result<Checked, RunError> {
     let rules = ClientRules::for_version(&vanilla.version);
     let run_cx = RunCx::default();
     let (mut sources, source_facts) = timed("sources", || {
-        inputs::sources(&request.sources, &run_cx, &cache, &own_dirs(request, None))
+        inputs::sources(
+            &request.sources,
+            &run_cx,
+            &cache,
+            &own_dirs(request, None),
+            &pack,
+        )
     })?;
     let forced = force_included(
         &pack,
