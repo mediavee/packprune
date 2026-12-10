@@ -1779,6 +1779,117 @@ fn passes_rename_and_pack_what_nexo_names_only_to_build_the_pack() {
     assert_eq!(source.matched, source.usages);
 }
 
+const GIF_SPRITE: &str = "assets/fx/textures/glyphs/spin.png";
+const UNNAMED_SPRITE: &str = "assets/fx/textures/misc/unused.png";
+
+/// `short-names` with `mode = "all"`, which a profile cannot set on a lossless pass.
+struct AllShortNames;
+impl packprune_pass::Pass for AllShortNames {
+    fn name(&self) -> &'static str {
+        "short-names"
+    }
+    fn stage(&self) -> packprune_pass::Stage {
+        packprune_passes::names::ShortNames.stage()
+    }
+    fn loss(&self) -> Loss {
+        Loss::Lossless
+    }
+    fn options_schema(&self) -> schemars::Schema {
+        packprune_passes::names::ShortNames.options_schema()
+    }
+    fn run(&self, cx: &packprune_pass::PassCx<'_>) -> Result<packprune_pass::Edits, PassError> {
+        let options = toml::Table::from_iter([("mode".to_owned(), "all".into())]);
+        packprune_passes::names::ShortNames.run(&packprune_pass::PassCx {
+            options: &options,
+            ..*cx
+        })
+    }
+}
+
+/// A gif glyph in sprite mode: Nexo adds its frames to the gui atlas as a `single` source and sends players the sprite
+/// by name, which no pack file names. It survives `prune-unnamed-sprites`, which removes a gui sprite nothing names,
+/// and keeps its name under `short-names` in mode `all`, which renames that other sprite.
+#[test]
+fn a_nexo_gif_sprite_survives_prune_unnamed_sprites_and_keeps_its_name() {
+    let fixture = Fixture::new();
+    let input = fixture.pack(
+        "gif-pack",
+        &[
+            ("pack.mcmeta", META),
+            (
+                "assets/minecraft/atlases/gui.json",
+                r#"{"sources": [{"type": "single", "resource": "fx:glyphs/spin"}, {"type": "single", "resource": "fx:misc/unused"}]}"#,
+            ),
+        ],
+    );
+    for (rank, texture) in [GIF_SPRITE, UNNAMED_SPRITE].into_iter().enumerate() {
+        let rgba = (0..64u8)
+            .flat_map(|texel| [texel, rank as u8 * 90, 255 - texel, 255])
+            .collect();
+        let png = png::encode(&png::Image {
+            width: 8,
+            height: 8,
+            rgba,
+        })
+        .unwrap();
+        std::fs::create_dir_all(input.join(texture).parent().unwrap()).unwrap();
+        std::fs::write(input.join(texture), png).unwrap();
+    }
+    let nexo = fixture.pack(
+        "Nexo",
+        &[(
+            "glyphs/ui.yml",
+            "spin:\n  gif: fx:glyphs/spin.gif\n  char: a\n",
+        )],
+    );
+    let mut pruned = with_nexo(&fixture, &input, &nexo, "pruned.zip");
+    pruned.profile = packprune_config::parse_with(
+        "version = 2\n[profiles.default.lossy.prune-unnamed-sprites]\nglobs = ['**']\n",
+        Utf8Path::new("packprune.toml"),
+        &Registry::default(),
+    )
+    .unwrap()
+    .profiles["default"]
+        .clone();
+    let renamed = with_nexo(&fixture, &input, &nexo, "renamed.zip");
+    let mut passes = packprune_passes::passes();
+    passes.retain(|pass| pass.name() != "short-names");
+    passes.push(Box::new(AllShortNames));
+    let all_names = Registry {
+        passes,
+        optimisers: packprune_passes::optimisers(),
+    };
+
+    for (request, registry) in [(&pruned, &Registry::default()), (&renamed, &all_names)] {
+        let summary = execute(request, registry, |cx, state| cx.prune(state)).unwrap();
+
+        let written = entries(&request.output);
+        let names: Vec<_> = written.keys().collect();
+        assert!(
+            written.contains_key(GIF_SPRITE),
+            "{}: {names:?}",
+            request.output
+        );
+        assert!(
+            !written.contains_key(UNNAMED_SPRITE),
+            "{}: {names:?}",
+            request.output
+        );
+        let atlas =
+            String::from_utf8(written["assets/minecraft/atlases/gui.json"].clone()).unwrap();
+        assert!(atlas.contains("fx:glyphs/spin"), "{atlas}");
+        let source = summary
+            .analysis
+            .report
+            .sources
+            .iter()
+            .find(|source| source.id == "nexo")
+            .unwrap();
+        assert!(source.unmatched.is_empty(), "{source:?}");
+        assert_eq!((source.matched, source.usages), (1, 1));
+    }
+}
+
 /// Without obfuscation the folder names the pack's files as they are: a second run on the output changes nothing.
 #[test]
 fn optimising_the_output_of_a_nexo_pack_again_changes_nothing() {
