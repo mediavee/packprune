@@ -223,6 +223,40 @@ fn a_refused_source_or_a_failed_analysis_ships_the_original() {
     }
 }
 
+/// A plugin data file no parser reads does not refuse the run: the optimised pack ships, with a warning naming it.
+#[test]
+fn an_unreadable_config_ships_the_optimised_pack_with_a_warning() {
+    let fixture = Fixture::new();
+    let input = fixture.pack("in", &files());
+    let drop_in = drop_in(&fixture, &input, "out.zip");
+    let configs = path(&fixture.dir, "plugins");
+    std::fs::create_dir(&configs).unwrap();
+    std::fs::write(configs.join("data.json"), "{}{}\n").unwrap();
+    let mut request = fixture.request(&input, "out.zip");
+    request.sources.push(SourceRequest {
+        id: "configs".into(),
+        path: configs,
+    });
+
+    let squashed = squash(&drop_in, Ok(request)).unwrap();
+
+    assert_eq!(
+        squashed.artefact,
+        Artefact::Optimised,
+        "{:?}",
+        squashed.reasons
+    );
+    let warnings = &squashed.summary.unwrap().warnings;
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|w| w.starts_with("source configs: data.json: not a readable config"))
+            .count(),
+        1,
+        "{warnings:?}"
+    );
+}
+
 /// A pass that panics ships the pruned pack.
 #[test]
 fn a_panicking_pass_ships_the_pruned_pack() {

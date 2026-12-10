@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::{PROVIDERS, configs, datapacks, keep, nexo};
 
-fn format(usages: &[Usage], cx: &RunCx) -> String {
+pub(crate) fn format(usages: &[Usage], cx: &RunCx) -> String {
     usages
         .iter()
         .map(|u| {
@@ -111,22 +111,26 @@ fn nexo_fixture_usages() {
 }
 
 #[test]
-fn malformed_runtime_and_properties_are_refused() {
+fn memoised_configs_keep_the_note_of_an_unreadable_file() {
     let temp = tempfile::tempdir().unwrap();
     let root = Utf8Path::from_path(temp.path()).unwrap();
+    fs::write(root.join("data.json"), "{}{}\n").unwrap();
+    fs::write(root.join("menu.yml"), "font: fx:menu\n").unwrap();
+    let memo = Memo::default();
+    assert_eq!(memoised_run(root, &memo), 0);
+    assert_eq!(
+        memoised_run(root, &memo),
+        2,
+        "the unreadable file is memoised"
+    );
     let cx = RunCx::default();
-    for (name, content) in [
-        ("data.json", "{}{}\n"),
-        ("menu.properties", "font=\\u12XX\n"),
-    ] {
-        let file = root.join(name);
-        fs::write(&file, content).unwrap();
-        assert!(matches!(
-            configs::open(&file, &cx).unwrap().collect(),
-            Err(SourceError::Refused(_, _))
-        ));
-        fs::remove_file(file).unwrap();
-    }
+    let (_, notes) = crate::notes(
+        configs::open(root, &cx)
+            .unwrap()
+            .collect_memoised(&memo)
+            .unwrap(),
+    );
+    assert_eq!(notes.len(), 1, "{notes:?}");
 }
 
 #[test]
