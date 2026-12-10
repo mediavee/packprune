@@ -120,7 +120,10 @@ impl Pass for AtlasBudget {
         let views = Views::new(cx, NAME)?;
         let usage = Use::new(cx, &views);
         let Some(first) = views.list.first() else {
-            return Ok(Edits::default());
+            return Ok(Edits {
+                changes: vec!["no view to check".into()],
+                ..Edits::default()
+            });
         };
         let client = client_stitched(cx, first)?;
         let (slots, textures) = collect(cx, &views);
@@ -129,18 +132,21 @@ impl Pass for AtlasBudget {
         let mut kept = BTreeMap::<&'static str, BTreeSet<usize>>::new();
         let mut changes = Vec::new();
         let budget = options.max_atlas_bytes.unwrap_or(DEFAULT_BUDGET);
+        let (mut checked_atlases, mut within_budget) = (0usize, 0usize);
         for view in deciding(views.list) {
             for objective in (0..slots.len()).filter(|&slot| slots[slot].view == view) {
                 let slot = &slots[objective];
                 if slot.pack_sprites == 0 {
                     continue;
                 }
+                checked_atlases += 1;
                 let label = format!("{} in view {}", slot.atlas, views.list[view].name);
                 let Some(current) = planner.current[objective] else {
                     changes.push(format!("{label}: kept, {UNSTITCHED}"));
                     continue;
                 };
                 if current.gpu_bytes() <= budget {
+                    within_budget += 1;
                     continue;
                 }
                 if slot.unknown > 0 {
@@ -309,6 +315,16 @@ impl Pass for AtlasBudget {
         }
         if !edits.replaced.is_empty() {
             edits.changes.push(format!("loss: each texture before and after, the downscaled one sampled nearest at the texel centres of the original; atlas sizes are the 26.2 stitcher's at {MAX_TEXTURE_SIZE} px, with {BLOCKS_MIP} mip levels on {BLOCKS}, none elsewhere, and no anisotropic filtering"));
+        } else if edits.changes.is_empty() {
+            if checked_atlases == 0 {
+                edits.changes.push("no atlas holds pack sprites".into());
+            } else {
+                edits.changes.push(format!(
+                    "{within_budget} atlas{} already within the {} budget",
+                    if within_budget == 1 { "" } else { "es" },
+                    mib(budget)
+                ));
+            }
         }
         Ok(edits)
     }
@@ -1355,7 +1371,25 @@ mod tests {
         put(&mut files, BIG_ITEM, &gradient(512));
         let out = run(&files, "", &[]);
         assert_eq!(bytes(&out, BIG_ITEM), files[BIG_ITEM].as_slice());
-        assert!(changes(&out).is_empty(), "{:#?}", changes(&out));
+        assert_eq!(changes(&out).len(), 1, "{:#?}", changes(&out));
+        assert!(
+            changes(&out)[0].contains("16 MiB budget"),
+            "{:#?}",
+            changes(&out)
+        );
+    }
+
+    #[test]
+    fn reports_reason_when_no_atlas_holds_pack_sprites() {
+        let files = files();
+        let out = run(&files, "", &[]);
+        assert!(out.reports[0].changed.is_empty());
+        assert_eq!(changes(&out).len(), 1, "{:#?}", changes(&out));
+        assert!(
+            changes(&out)[0].contains("no atlas"),
+            "{:#?}",
+            changes(&out)
+        );
     }
 
     /// A 4096x4096 scope texture takes the blocks atlas to 8192x8192: without a budget, one tier down is the goal,

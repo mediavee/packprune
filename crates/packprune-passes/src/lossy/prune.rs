@@ -248,12 +248,22 @@ impl Pass for PruneUnnamedSprites {
                 }
             }
         }
-        for (why, count) in kept {
-            edits
-                .changes
-                .push(format!("kept {count} sprite{}: {why}", plural(count)));
+        if dropped.is_empty() && kept.is_empty() {
+            edits.changes.push("no single atlas source in scope".into());
+        } else {
+            for (why, count) in kept {
+                edits
+                    .changes
+                    .push(format!("kept {count} sprite{}: {why}", plural(count)));
+            }
+            edits.changes.push(format!(
+                "{} sprite{} removed, {files} file{} removed ({bytes} B), {held_files} file{} kept as used otherwise",
+                dropped.len(),
+                plural(dropped.len()),
+                plural(files),
+                plural(held_files)
+            ));
         }
-        edits.changes.push(format!("{} sprite{} removed, {files} file{} removed ({bytes} B), {held_files} file{} kept as used otherwise", dropped.len(), plural(dropped.len()), plural(files), plural(held_files)));
         Ok(edits)
     }
 }

@@ -48,6 +48,7 @@ impl Pass for OverlayFloor {
         let mut edits = Edits::default();
         let path = PhysPath::new("pack.mcmeta").expect("valid path");
         let Some(mcmeta) = cx.pack.files.get(&path) else {
+            edits.changes.push("no pack.mcmeta".into());
             return Ok(edits);
         };
         let floor = (oldest, 0);
@@ -97,11 +98,23 @@ impl Pass for OverlayFloor {
                 .replaced
                 .insert(path, replace(&mcmeta.blob, &kept, self.name())?.into());
         }
-        edits.changes.push(format!("{} overlay entries dropped ({below} below format {oldest}, {above} above the client's, {missing} without a directory), {raised} starting at {oldest}", below + above + missing));
-        edits.changes.push(format!(
-            "{} files of dropped overlays removed ({bytes} B)",
-            edits.removed.len()
-        ));
+        if edits.is_empty() {
+            if entries.is_empty() {
+                edits.changes.push("no overlays declared".into());
+            } else {
+                edits.changes.push(format!(
+                    "all {} overlay entr{} already within format {oldest}..client",
+                    entries.len(),
+                    if entries.len() == 1 { "y" } else { "ies" }
+                ));
+            }
+        } else {
+            edits.changes.push(format!("{} overlay entries dropped ({below} below format {oldest}, {above} above the client's, {missing} without a directory), {raised} starting at {oldest}", below + above + missing));
+            edits.changes.push(format!(
+                "{} files of dropped overlays removed ({bytes} B)",
+                edits.removed.len()
+            ));
+        }
         Ok(edits)
     }
 }

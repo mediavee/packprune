@@ -604,6 +604,26 @@ fn uv_repack_particles_also_repacks_a_particle_texture_and_reports_the_loss() {
     );
 }
 
+#[test]
+fn noop_particle_crop_and_repack_report_reason_when_no_model_samples_a_texture() {
+    let files = crate::textures::tests::support::test_pack();
+    for pass in [&PARTICLES, &REPACK_PARTICLES] {
+        let ran = Fixture::new()
+            .prove(&files, &[], &[pass], Scope::all())
+            .unwrap();
+        assert!(ran.loss.is_none());
+        assert!(
+            ran.reports[0]
+                .changes
+                .iter()
+                .any(|line| line.contains("no texture sampled by a model face")),
+            "{}: {:?}",
+            pass.name(),
+            ran.reports[0].changes
+        );
+    }
+}
+
 /// The 26.2 client's mip chain for the mean strategy:
 /// `MipmapGenerator.generateMipLevels` halves each level, each texel `ARGB.meanLinear` of the 2x2 block under it,
 /// through the sRGB tables of `ARGB`.

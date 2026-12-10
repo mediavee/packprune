@@ -976,3 +976,108 @@ fn font_pack_packs_single_glyph_sheets_even_with_text_shader_and_proves_equivale
         .expect("expected packed grid sheet");
     assert_eq!(size(&ran.out, packed_key), (32, 32));
 }
+
+#[test]
+fn font_downscale_skips_sheet_whose_png_would_grow() {
+    let fx = Fixture::new();
+    // 4x4 grid of 24x24 cells at height 8 (3x oversample -> 16x16 cells at default max_oversample = 2).
+    // A crisp 8-colour palette sheet compresses tightly as an indexed PNG; 3:2 linear-light area
+    // averaging across varied strokes produces >256 anti-aliased RGBA colours so even an optimised PNG grows.
+    const PALETTE: [u32; 8] = [
+        0xFFFF_FFFF,
+        0xFFFF_0000,
+        0xFF00_FF00,
+        0xFF00_00FF,
+        0xFFFF_FF00,
+        0xFFFF_00FF,
+        0xFF00_FFFF,
+        0xFF20_2020,
+    ];
+    let raw = sheet((4, 4), (24, 24), |col, row, x, y| {
+        if x == 23 {
+            WHITE
+        } else {
+            let hash = (x * 7 + y * 13 + col * 19 + row * 29 + ((x ^ y) * 3)) as usize;
+            PALETTE[hash % PALETTE.len()]
+        }
+    });
+    let small_input = packprune_codec::png::optimise_raw_fast(
+        &decode(&raw),
+        &packprune_codec::png::Options {
+            keep_grayscale: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let files = with_font(
+        &bitmap(
+            "fx:font/glyphs.png",
+            r#""ascent": 7, "#,
+            r#"["ABCD", "EFGH", "IJKL", "MNOP"]"#,
+        ),
+        small_input,
+    );
+
+    let proof = downscale(&fx, &files, "").unwrap();
+
+    let out = crate::textures::tests::support::files_of(&proof.output.pack);
+    assert_eq!(out[SHEET], files[SHEET], "sheet whose PNG grows must stay");
+    assert!(proof.loss.is_none());
+    assert_eq!(
+        proof.reports[0].changes,
+        ["kept 1 sheet: its PNG would grow"]
+    );
+
+    // Even when the raw input PNG is unoptimised (larger than the resampled PNG on its own), lossless
+    // optimisation of the original beats the resampled PNG, so downscaling would still grow the zip.
+    let raw_files = with_font(
+        &bitmap(
+            "fx:font/glyphs.png",
+            r#""ascent": 7, "#,
+            r#"["ABCD", "EFGH", "IJKL", "MNOP"]"#,
+        ),
+        raw,
+    );
+    let raw_proof = downscale(&fx, &raw_files, "").unwrap();
+    let raw_out = crate::textures::tests::support::files_of(&raw_proof.output.pack);
+    assert_eq!(raw_out[SHEET], raw_files[SHEET]);
+    assert!(raw_proof.loss.is_none());
+    assert_eq!(
+        raw_proof.reports[0].changes,
+        ["kept 1 sheet: its PNG would grow"]
+    );
+}
+
+#[test]
+fn font_downscale_reports_reason_when_no_sheet_is_in_scope() {
+    let fx = Fixture::new();
+    let mut no_fonts = Files::new();
+    put(
+        &mut no_fonts,
+        "pack.mcmeta",
+        r#"{"pack": {"min_format": 88, "max_format": 88, "description": "t"}}"#,
+    );
+
+    let proof = downscale(&fx, &no_fonts, "").unwrap();
+
+    assert!(proof.loss.is_none());
+    assert_eq!(proof.reports[0].changes, ["no bitmap font sheet in pack"]);
+
+    let with_sheet = oversampled(|col, _, x, _| if x < [16, 8][col as usize] { WHITE } else { 0 });
+    let out_of_scope = prove(
+        &fx.cx(&[]),
+        &fx.client,
+        pack(&with_sheet),
+        vec![Enabled {
+            pass: &FontDownscale,
+            scope: Scope::matching(|_| false),
+            options: toml::Table::new(),
+        }],
+    )
+    .unwrap();
+    assert!(out_of_scope.loss.is_none());
+    assert_eq!(
+        out_of_scope.reports[0].changes,
+        ["no bitmap font sheet in scope (1 sheet outside scope)"]
+    );
+}

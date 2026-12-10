@@ -85,6 +85,7 @@ impl Pass for FontDownscale {
         let fonts = Font::all(cx);
         let mut kept: BTreeMap<&'static str, usize> = BTreeMap::new();
         let mut jobs: Vec<(Bitmap, &PhysPath)> = Vec::new();
+        let mut out_of_scope = 0usize;
         for font in &fonts {
             for (index, provider) in font.providers().iter().enumerate() {
                 let Some(bitmap) = Bitmap::read(cx, index, provider) else {
@@ -97,7 +98,8 @@ impl Pass for FontDownscale {
                     continue;
                 };
                 let why = if !cx.scope.contains(sheet) {
-                    // Out of the globs: not this pass's file, not counted.
+                    // Out of the globs: not this pass's file, not counted in `kept`.
+                    out_of_scope += 1;
                     continue;
                 } else if cx.pinned.contains(sheet) {
                     Some("a source names the sheet's path")
@@ -127,6 +129,11 @@ impl Pass for FontDownscale {
                     Ok(shrunk) => shrunk,
                     Err(why) => return Ok(Outcome::Kept(why)),
                 };
+                let texels_before = u64::from(image.width) * u64::from(image.height);
+                let texels_after = u64::from(small.width) * u64::from(small.height);
+                if texels_after >= texels_before {
+                    return Ok(Outcome::Kept("no fewer decoded bytes"));
+                }
                 let loss = metrics::image_loss(&image, &small, small.width, small.height)
                     .map_err(failed)?;
                 if options
@@ -138,7 +145,23 @@ impl Pass for FontDownscale {
                 {
                     return Ok(Outcome::Kept("measured loss exceeds threshold"));
                 }
-                let bytes = png::encode(&small).map_err(failed)?;
+                // Compare both images after lossless fast optimisation (grayscale kept for pre-1.13 imageio) so an
+                // unoptimised crisp input that oxipng would palette-reduce cannot be replaced by a larger resampled PNG.
+                let compare = png::Options {
+                    keep_grayscale: true,
+                    ..Default::default()
+                };
+                let before_opt = png::optimise_raw_fast(&image, &compare).map_err(failed)?;
+                let after_opt = png::optimise_raw_fast(&small, &compare).map_err(failed)?;
+                let encoded = png::encode(&small).map_err(failed)?;
+                let bytes = if after_opt.len() < encoded.len() {
+                    after_opt
+                } else {
+                    encoded
+                };
+                if bytes.len() > input.len().min(before_opt.len()) {
+                    return Ok(Outcome::Kept("its PNG would grow"));
+                }
                 let line = format!(
                     "{sheet}: {}x{} to {}x{} (cells {}x{} to {}x{}, height {}), {} to {} B, SSIM {:.4} and max delta {} (nearest sampling at the texel centres of {}x{})",
                     image.width,
@@ -158,8 +181,7 @@ impl Pass for FontDownscale {
                     small.height,
                 );
                 Ok(Outcome::Shrunk {
-                    texels: u64::from(image.width) * u64::from(image.height)
-                        - u64::from(small.width) * u64::from(small.height),
+                    texels: texels_before - texels_after,
                     line,
                     loss,
                     bytes,
@@ -206,6 +228,16 @@ impl Pass for FontDownscale {
             edits
                 .changes
                 .push(format!("kept {}: {why}", plural(count, "sheet")));
+        }
+        if edits.changes.is_empty() {
+            if out_of_scope > 0 {
+                edits.changes.push(format!(
+                    "no bitmap font sheet in scope ({} outside scope)",
+                    plural(out_of_scope, "sheet")
+                ));
+            } else {
+                edits.changes.push("no bitmap font sheet in pack".into());
+            }
         }
         Ok(edits)
     }

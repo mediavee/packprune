@@ -459,3 +459,113 @@ fn ogg_transcode_min_quality_searches_down_to_perceptual_threshold() {
         "expected perceptual search ({searched_len} B) to beat fixed quality ({fixed_len} B)"
     );
 }
+
+#[test]
+fn noop_sound_passes_report_why_they_changed_nothing() {
+    let fixture = Fixture::new();
+
+    // sound-rate: all sounds already <= 48000 Hz.
+    let rate_files = sounds(r#"{"a":{"sounds":["fx:long","fx:short"]}}"#);
+    let rate = fixture.execute(&rate_files, &Audio::Rate, "", Scope::all(), &[]);
+    assert!(rate.reports[0].changed.is_empty());
+    assert_eq!(
+        rate.reports[0].changes.len(),
+        1,
+        "{:?}",
+        rate.reports[0].changes
+    );
+    assert!(
+        rate.reports[0].changes[0].contains("48000 Hz"),
+        "{:?}",
+        rate.reports[0].changes
+    );
+
+    // stream-sounds: all sounds within duration threshold.
+    let short_only = sounds(r#"{"a":{"sounds":["fx:short"]}}"#);
+    let stream_short = fixture.execute(&short_only, &StreamSounds, "", Scope::all(), &[]);
+    assert!(stream_short.reports[0].changed.is_empty());
+    assert_eq!(
+        stream_short.reports[0].changes.len(),
+        1,
+        "{:?}",
+        stream_short.reports[0].changes
+    );
+    assert!(
+        stream_short.reports[0].changes[0].contains("at most 5 s"),
+        "{:?}",
+        stream_short.reports[0].changes
+    );
+
+    // stream-sounds: no sounds.json in scope.
+    let stream_out_of_scope = fixture.execute(
+        &short_only,
+        &StreamSounds,
+        "",
+        Scope::matching(|_| false),
+        &[],
+    );
+    assert_eq!(
+        stream_out_of_scope.reports[0].changes.len(),
+        1,
+        "{:?}",
+        stream_out_of_scope.reports[0].changes
+    );
+
+    // sound-mono: only mono sounds in scope.
+    let mut mono_only = files();
+    text(&mut mono_only, SOUNDS, r#"{"a":{"sounds":["fx:short"]}}"#);
+    mono_only.insert("assets/fx/sounds/short.ogg".into(), SHORT.to_vec());
+    let mono = fixture.execute(&mono_only, &Audio::Mono, "", Scope::all(), &[]);
+    assert!(mono.reports[0].changed.is_empty());
+    assert_eq!(
+        mono.reports[0].changes.len(),
+        1,
+        "{:?}",
+        mono.reports[0].changes
+    );
+    assert!(
+        mono.reports[0].changes[0].contains("stereo"),
+        "{:?}",
+        mono.reports[0].changes
+    );
+
+    // ogg-transcode and audio-to-ogg: no matching sound in scope.
+    let empty = files();
+    let ogg = fixture.execute(&empty, &Audio::Ogg, "", Scope::all(), &[]);
+    assert_eq!(
+        ogg.reports[0].changes.len(),
+        1,
+        "{:?}",
+        ogg.reports[0].changes
+    );
+    let convert = fixture.execute(&empty, &Audio::Convert, "", Scope::all(), &[]);
+    assert_eq!(
+        convert.reports[0].changes.len(),
+        1,
+        "{:?}",
+        convert.reports[0].changes
+    );
+
+    // squash-sounds (merged sound-mono + sound-rate) on mono 22k sound.
+    let mut enabled = vec![
+        Enabled {
+            pass: &Audio::Mono,
+            scope: Scope::all(),
+            options: toml::Table::new(),
+        },
+        Enabled {
+            pass: &Audio::Rate,
+            scope: Scope::all(),
+            options: toml::Table::new(),
+        },
+    ];
+    let targets = super::Targets::take(&mut enabled).unwrap().unwrap();
+    let squashed = fixture.execute(&mono_only, &targets, "", Scope::all(), &[]);
+    assert!(squashed.reports[0].changed.is_empty());
+    assert_eq!(
+        squashed.reports[0].changes.len(),
+        1,
+        "{:?}",
+        squashed.reports[0].changes
+    );
+}
