@@ -93,8 +93,9 @@ impl Store {
         let now = SystemTime::now();
         let current = build_dir(build);
 
+        // A tree that cannot be swept must not stop the current build's eviction: report its error afterwards.
         // Legacy v1 entries are never read by v2; sweep them like another build's tree.
-        sweep_build_tree(self.dir.join(LEGACY_VERSION_DIR).as_std_path(), now)?;
+        let mut swept = sweep_build_tree(self.dir.join(LEGACY_VERSION_DIR).as_std_path(), now);
 
         let v2_root = self.dir.join(VERSION_DIR).into_std_path_buf();
         if let Some(builds) = read_dir_sorted(&v2_root)? {
@@ -107,12 +108,16 @@ impl Store {
                     .to_str()
                     .is_some_and(|name| is_build_dir(name) && name != current)
                 {
-                    sweep_build_tree(&entry.path(), now)?;
+                    let result = sweep_build_tree(&entry.path(), now);
+                    if swept.is_ok() {
+                        swept = result;
+                    }
                 }
             }
         }
 
-        self.evict_current(&v2_root.join(&current), now)
+        self.evict_current(&v2_root.join(&current), now)?;
+        Ok(swept?)
     }
 
     fn evict_current(&self, root: &Path, now: SystemTime) -> Result<(), CacheError> {
@@ -225,6 +230,10 @@ fn create_temp(shard: &Path) -> io::Result<tempfile::NamedTempFile> {
 /// Removes completed entries and stale temp files from another build's (or legacy `v1`) shard tree without
 /// touching in-flight temp files or non-empty directories belonging to concurrent writers.
 fn sweep_build_tree(root: &Path, now: SystemTime) -> io::Result<()> {
+    // Only a real directory is a cache tree: a link or a file named `v1` is left alone, never followed.
+    if fs::symlink_metadata(root).is_ok_and(|meta| !meta.is_dir()) {
+        return Ok(());
+    }
     let Some(shards) = read_dir_sorted(root)? else {
         return Ok(());
     };

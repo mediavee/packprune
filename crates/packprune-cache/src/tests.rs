@@ -579,3 +579,51 @@ fn an_unset_or_empty_variable_is_no_override() {
         Some(Utf8Path::new("/tmp/c"))
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_old_tree_does_not_stop_the_current_eviction() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_in(&dir, 256 * 1024);
+    for i in 0..500u32 {
+        let key = Key::derive(BUILD, "step", &i.to_le_bytes(), &[]);
+        store.put(BUILD, &key, &[0xaa; 100]).unwrap();
+    }
+    let legacy = dir.path().join(LEGACY_VERSION_DIR);
+    fs::create_dir_all(legacy.join("ab")).unwrap();
+    fs::set_permissions(&legacy, fs::Permissions::from_mode(0o000)).unwrap();
+    let privileged = fs::read_dir(&legacy).is_ok();
+
+    let result = store.evict(BUILD);
+    fs::set_permissions(&legacy, fs::Permissions::from_mode(0o755)).unwrap();
+
+    // A privileged user reads the tree anyway: then only the current eviction is checked.
+    assert!(
+        privileged || result.is_err(),
+        "the sweep error is still reported"
+    );
+    let remaining = entry_files(&store, BUILD);
+    let allocated: u64 = remaining.iter().map(|(_, size)| size).sum();
+    assert!(
+        allocated <= store.max_bytes,
+        "allocated {allocated} > max_bytes {}",
+        store.max_bytes
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_legacy_tree_is_not_followed() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let victim = outside.path().join("ab").join("c".repeat(62));
+    fs::create_dir_all(victim.parent().unwrap()).unwrap();
+    fs::write(&victim, b"not a cache entry").unwrap();
+    std::os::unix::fs::symlink(outside.path(), dir.path().join(LEGACY_VERSION_DIR)).unwrap();
+
+    store_in(&dir, u64::MAX).evict(BUILD).unwrap();
+
+    assert!(victim.exists());
+}
