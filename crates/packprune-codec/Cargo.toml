@@ -11,6 +11,7 @@ publish.workspace = true
 crc32fast.workspace = true
 flate2.workspace = true
 imagequant.workspace = true
+libdeflater.workspace = true
 ogg.workspace = true
 optivorbis.workspace = true
 oxipng.workspace = true

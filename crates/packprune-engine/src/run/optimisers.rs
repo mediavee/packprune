@@ -91,6 +91,7 @@ pub(crate) fn run(
     cache: &Cache,
     forced: Quirks,
 ) -> Result<Stage, RunError> {
+    let _png_pool = png::CompressorScope::enter();
     let quirks = quirks(layout);
     let every_view = quirks
         .values()
@@ -403,16 +404,19 @@ fn run_png_single_zopfli(
     }
 
     if lossy_steps.is_empty() {
-        // No lossy PNG beat fast lossless: run full-effort Zopfli on the lossless PNG.
-        let mut final_entry = before_png.clone();
-        if let Some(output) = optimise(ll_opt, &before_png, cx, path_flags, ll_opts, cache)? {
-            steps.push(Step {
-                optimiser: *ll_index,
-                before: before_png.blob.len() as u64,
-                after: output.bytes.len() as u64,
-                loss: output.loss,
-            });
-            final_entry = entry_of(output.bytes);
+        // No lossy PNG beat fast lossless: finish search + Zopfli on `fast_lossless` without rerunning oxipng.
+        let (final_entry, final_step) = finish_lossless_png(
+            &before_png,
+            &fast_lossless,
+            fast_ll_step.as_ref(),
+            *ll_index,
+            ll_opts,
+            cx,
+            path_flags,
+            cache,
+        );
+        if let Some(step) = final_step {
+            steps.push(step);
         }
         return Ok((final_entry.clone(), final_entry, steps));
     }
@@ -437,18 +441,17 @@ fn run_png_single_zopfli(
         return Ok((final_lossy, fast_lossless, steps));
     }
 
-    // Close race (within 2%): run full-effort lossless Zopfli and pick the true byte winner.
-    let mut zopfli_lossless = before_png.clone();
-    let mut zopfli_ll_step = None;
-    if let Some(output) = optimise(ll_opt, &before_png, cx, path_flags, ll_opts, cache)? {
-        zopfli_ll_step = Some(Step {
-            optimiser: *ll_index,
-            before: before_png.blob.len() as u64,
-            after: output.bytes.len() as u64,
-            loss: output.loss,
-        });
-        zopfli_lossless = entry_of(output.bytes);
-    }
+    // Close race (within 2%): finish full-effort lossless on `fast_lossless` and pick the true byte winner.
+    let (zopfli_lossless, zopfli_ll_step) = finish_lossless_png(
+        &before_png,
+        &fast_lossless,
+        fast_ll_step.as_ref(),
+        *ll_index,
+        ll_opts,
+        cx,
+        path_flags,
+        cache,
+    );
     if final_lossy.blob.len() < zopfli_lossless.blob.len() {
         if let Some(step) = zopfli_ll_step {
             steps.push(step);
@@ -466,6 +469,64 @@ fn run_png_single_zopfli(
             steps.push(step);
         }
         Ok((zopfli_lossless.clone(), zopfli_lossless, steps))
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "shares the already-computed fast lossless entry and cache context from run_png_single_zopfli"
+)]
+fn finish_lossless_png(
+    before_png: &Entry,
+    fast_lossless: &Entry,
+    fast_ll_step: Option<&Step>,
+    ll_index: usize,
+    ll_opts: &toml::Table,
+    cx: &FileCx,
+    path_flags: u8,
+    cache: &Cache,
+) -> (Entry, Option<Step>) {
+    let effort = png_effort(ll_opts);
+    let keep_color_type = cx.quirks.abgr_layers && (path_flags & (1 << 1)) != 0;
+    let imageio = cx.quirks.imageio_textures;
+    let key = [effort, u8::from(keep_color_type), u8::from(imageio)];
+    let finished = if let Some(cached) = cache.get(
+        "png-finish-lossless",
+        &key,
+        &[fast_lossless.digest.0],
+        |value| Some(value.to_vec()),
+    ) {
+        (!cached.is_empty()).then(|| entry_of(cached))
+    } else {
+        let options = png::Options {
+            effort,
+            keep_color_type,
+            keep_bit_depth: false,
+            keep_grayscale: cx.quirks.imageio_grey,
+            imageio,
+            optimize_alpha: false,
+        };
+        match png::finish_optimise(&fast_lossless.blob, &options) {
+            Ok(out) if out.len() < fast_lossless.blob.len() => {
+                cache.put("png-finish-lossless", &key, &[fast_lossless.digest.0], &out);
+                Some(entry_of(out))
+            }
+            _ => {
+                cache.put("png-finish-lossless", &key, &[fast_lossless.digest.0], &[]);
+                None
+            }
+        }
+    };
+    if let Some(entry) = finished {
+        let step = Step {
+            optimiser: ll_index,
+            before: before_png.blob.len() as u64,
+            after: entry.blob.len() as u64,
+            loss: None,
+        };
+        (entry, Some(step))
+    } else {
+        (fast_lossless.clone(), fast_ll_step.cloned())
     }
 }
 
