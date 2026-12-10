@@ -59,7 +59,8 @@ step reads it, and a failed step writes nothing.
 2. **Layout.** `PackMeta` reads the pack's format range and its overlay entries. A `View` is one format
    interval with its ordered layers. Inside a view, a logical path (`assets/...`) resolves to the file of the
    highest layer that has it. A view whose format the given client jar matches is *verified*. An unverified
-   view keeps every `minecraft:` file and every shader rather than guess.
+   view keeps every `minecraft:` file and every shader rather than guess, except a `minecraft:` file whose
+   name is a UUID (an obfuscated name), which no client version ships.
 3. **Reference graph.** Every file is tokenized into its reference-bearing tokens (`tokenize`, a pure
    function of the bytes and the kind, memoised across runs on the content digest). Each token is then
    attached to what it names in each view: namespace, folder, shader import context. Reachability runs per

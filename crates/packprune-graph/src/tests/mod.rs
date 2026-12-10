@@ -5,7 +5,7 @@ mod support;
 mod token_memo;
 
 use camino::Utf8Path;
-use packprune_pack::{ClientRules, RunCx};
+use packprune_pack::{ClientRules, PhysPath, RunCx};
 use serde_json::Value;
 
 use crate::{
@@ -263,4 +263,43 @@ fn unused_items_are_dropped_with_what_only_they_reach() {
             .0
             .starts_with("unused-item selectors need a source that uses items")
     }));
+}
+
+/// An unverified view keeps its `minecraft:` files, but not those named by a UUID, which no client version ships:
+/// unreferenced, one is an orphan; referenced, one is reached without being a root, so passes may rename it.
+#[test]
+fn an_unverified_view_does_not_root_uuid_named_minecraft_files() {
+    const ORPHAN: &str = "assets/minecraft/models/item/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d.json";
+    const DRAWN: &str = "assets/minecraft/models/item/5f6e7d8c-9b0a-4f1e-8d2c-3b4a5f6e7d8c.json";
+    const LEGACY: &str = "assets/minecraft/models/item/legacy.json";
+    let model = r#"{"textures": {"particle": "minecraft:block/stone"}}"#;
+    let pack = index::pack(&[
+        (
+            "pack.mcmeta",
+            r#"{"pack": {"min_format": 34, "max_format": 88, "description": "test"}}"#,
+        ),
+        (
+            "assets/fx/items/thing.json",
+            r#"{"model": {"type": "minecraft:model",
+                "model": "minecraft:item/5f6e7d8c-9b0a-4f1e-8d2c-3b4a5f6e7d8c"}}"#,
+        ),
+        (ORPHAN, model),
+        (DRAWN, model),
+        (LEGACY, model),
+    ]);
+    let cx = RunCx::default();
+    let run = analyse(&cx, &pack, &fixture_vanilla(), &[], &[]);
+    assert!(run.layout.views.iter().any(|view| !view.verified));
+    let file = |path: &str| {
+        let file = &run.reached.files[&PhysPath::new(path).unwrap()];
+        (file.status, file.root.as_deref())
+    };
+    assert_eq!(file(ORPHAN), (Status::Orphan, None));
+    assert_eq!(file(DRAWN), (Status::Reached, None));
+    assert_eq!(
+        file(LEGACY),
+        (Status::Reached, Some("unverified_format_vanilla"))
+    );
+    let kept = run.reached.kept_names(&run.layout);
+    assert!(!kept.iter().any(|logical| logical.as_str() == DRAWN));
 }
