@@ -157,13 +157,18 @@ impl<'a> UsageRoots<'a> {
             let read = &mut roots.read;
             pack.entry(kind).or_insert_with(|| pack_ids(kind, cx, read));
             let files = find(&pack[&kind], entry);
-            let in_vanilla = !find(
-                vanilla
-                    .entry(kind)
-                    .or_insert_with(|| vanilla_ids(kind, cx.vanilla)),
-                entry,
-            )
-            .is_empty();
+            // Without the index's objects, as in the walk, a minecraft: sound event is assumed vanilla.
+            let assumed = kind == UsageKind::SoundEvent
+                && cx.vanilla.index.sound_events.is_none()
+                && entry.usage.id.0.starts_with("minecraft:");
+            let in_vanilla = assumed
+                || !find(
+                    vanilla
+                        .entry(kind)
+                        .or_insert_with(|| vanilla_ids(kind, cx.vanilla)),
+                    entry,
+                )
+                .is_empty();
             resolved.push(Resolved {
                 source: entry.source,
                 usage: entry.usage,

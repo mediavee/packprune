@@ -45,7 +45,7 @@
     "otherFormatsNotStitched": 0,
     "unknown": 0,
     "invalid": 0,
-    "unmatchedUsages": 2
+    "unmatchedUsages": 3
   },
   "byKind": [
     {
@@ -100,12 +100,12 @@
       "inputs": [
         {
           "name": "usages.txt",
-          "sha256": "b094b4ae759afed4d54cf92844fb133fbe957616657e5ce939e9cbb51189a455"
+          "sha256": "b3a14176d8f84229ab6fb6919c4866337f39a51983fb9251114494d431ec237c"
         }
       ],
-      "usages": 9,
+      "usages": 11,
       "matched": 3,
-      "vanilla": 4,
+      "vanilla": 5,
       "unmatched": [
         {
           "source": "lines",
@@ -122,6 +122,14 @@
           "kind": "sprite",
           "id": "fx:icon/coin",
           "atlas": "minecraft:particles"
+        },
+        {
+          "source": "lines",
+          "location": "usages.txt:11",
+          "reason": "",
+          "kind": "sound_event",
+          "id": "fx:gone.event",
+          "atlas": ""
         }
       ]
     }
