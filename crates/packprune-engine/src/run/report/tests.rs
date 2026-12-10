@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use packprune_graph::{FileEntry, Reached, Status};
 use packprune_pack::{FileKind, PhysPath};
-use packprune_report::cost::CostError;
+use packprune_report::cost::{AtlasCost, CostError};
 
 use super::*;
 use crate::run::tests::{Fixture, MODEL, ORPHAN, files, path as under};
@@ -63,8 +63,60 @@ fn budgets(zip: Option<u64>, atlas: Option<u64>) -> ConfiguredBudgets {
     ConfiguredBudgets {
         zip_bytes: zip,
         atlas_gpu_mib: atlas,
-        font_mib: None,
+        ..ConfiguredBudgets::default()
     }
+}
+
+/// A cost of one atlas whose decoded sprites take `decoded` bytes of native RAM.
+fn atlas_cost(decoded: u64) -> Cost {
+    Cost {
+        view: "base".into(),
+        format: (88, 0),
+        atlases: vec![AtlasCost {
+            id: "minecraft:blocks".into(),
+            mip_level: 4,
+            sprites: 1,
+            pack_sprites: 1,
+            width: 16,
+            height: 16,
+            gpu: 1,
+            anisotropic: Vec::new(),
+            animation_gpu: 0,
+            animated: 0,
+            interpolated: 0,
+            decoded,
+            largest: Vec::new(),
+            largest_decoded: Vec::new(),
+            mip_limits: Vec::new(),
+        }],
+        fonts: Vec::new(),
+        duplicates: Vec::new(),
+        sounds: Default::default(),
+        exclusions: Vec::new(),
+    }
+}
+
+#[test]
+fn the_atlas_ram_budget_is_checked_on_the_decoded_sprites() {
+    const MIB: u64 = 1 << 20;
+    let limit = |mib| ConfiguredBudgets {
+        atlas_ram_mib: Some(mib),
+        ..ConfiguredBudgets::default()
+    };
+    let cost = Ok(atlas_cost(3 * MIB + 1));
+
+    let (exceeded, _) = check_budgets(&limit(3), None, &cost).unwrap();
+
+    assert_eq!(
+        exceeded
+            .iter()
+            .map(|e| (e.budget, e.limit, e.measured))
+            .collect::<Vec<_>>(),
+        [("atlas_ram_mib", 3, 4)]
+    );
+    assert!(check_budgets(&limit(4), None, &cost).unwrap().0.is_empty());
+    let unmeasured: Result<Cost, CostError> = Err(CostError::NoClientFormat);
+    assert!(check_budgets(&limit(4), None, &unmeasured).is_err());
 }
 
 #[test]
@@ -108,6 +160,44 @@ fn check_analyses_the_input_and_writes_nothing() {
     assert!(!request.output.exists());
     let cost = checked.bundle.run.unwrap().cost.unwrap();
     assert!(cost.input.is_some() && cost.output.is_none());
+}
+
+#[test]
+fn check_finds_a_sprite_that_lowers_the_blocks_mip_level() {
+    let fixture = Fixture::new();
+    let clean: Vec<_> = files().into_iter().filter(|(p, _)| *p != ORPHAN).collect();
+    let input = fixture.pack("in", &clean);
+    let request = request(&fixture, &input, "out.zip");
+    assert!(!check(&request).unwrap().has_findings());
+    let odd = packprune_codec::png::encode(&packprune_codec::png::Image {
+        width: 165,
+        height: 176,
+        rgba: vec![0; 165 * 176 * 4],
+    })
+    .unwrap();
+    let block = input.join("assets/minecraft/textures/block");
+    std::fs::create_dir_all(&block).unwrap();
+    std::fs::write(block.join("odd.png"), odd).unwrap();
+
+    let checked = check(&request).unwrap();
+
+    assert!(checked.has_findings());
+    let findings = checked.client_findings();
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert!(
+        findings[0].1.contains("`minecraft:block/odd` (165x176"),
+        "{findings:?}"
+    );
+    // A pack for another format is costed for the jar's client all the same, but like its other findings these
+    // are listed without setting the exit code.
+    std::fs::write(
+        input.join("pack.mcmeta"),
+        r#"{"pack": {"min_format": 99, "max_format": 99, "description": "t"}}"#,
+    )
+    .unwrap();
+    let checked = check(&request).unwrap();
+    assert_eq!(checked.client_findings(), findings);
+    assert!(!checked.has_findings());
 }
 
 #[test]

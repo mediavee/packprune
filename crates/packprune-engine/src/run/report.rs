@@ -77,6 +77,7 @@ pub(super) fn budgets_of(configured: &ConfiguredBudgets) -> Budgets {
     Budgets {
         zip_bytes: configured.zip_bytes,
         atlas_gpu_mib: configured.atlas_gpu_mib,
+        atlas_ram_mib: configured.atlas_ram_mib,
         font_mib: configured.font_mib,
     }
 }
@@ -97,6 +98,7 @@ pub(super) fn check_budgets(
     match cost {
         Ok(cost) => {
             measured.atlas_gpu_bytes = cost.atlas_gpu_bytes();
+            measured.atlas_ram_bytes = cost.atlas_decoded_bytes();
             measured.font_bytes = cost.font_bytes();
             if limits.needs_cost() && !cost.complete() {
                 notes.push(format!(
@@ -107,7 +109,8 @@ pub(super) fn check_budgets(
         }
         Err(error) if limits.needs_cost() => {
             return Err(RunError::Refused(format!(
-                "atlas_gpu_mib and font_mib budgets need the client's memory, which cannot be computed: {error}"
+                "atlas_gpu_mib, atlas_ram_mib and font_mib budgets need the client's memory, which cannot be computed: \
+                 {error}"
             )));
         }
         Err(_) => {}
@@ -353,10 +356,23 @@ pub struct Checked {
 }
 
 impl Checked {
-    /// Findings make `check` exit 1: broken references or unreadable files in a verified view, and anything
-    /// removable.
+    /// Findings make `check` exit 1: broken references or unreadable files in a verified view, anything removable,
+    /// and the client findings of the memory model ([`Cost::findings`]) when the pack declares the jar's format.
     pub fn has_findings(&self) -> bool {
-        self.bundle.analysis.report.has_findings()
+        let report = &self.bundle.analysis.report;
+        let verified = report.views.iter().any(|view| view.verified);
+        report.has_findings() || (verified && !self.client_findings().is_empty())
+    }
+
+    /// [`Cost::findings`] of the input; none when its memory was not computed.
+    pub fn client_findings(&self) -> Vec<(&'static str, String)> {
+        self.bundle
+            .run
+            .as_ref()
+            .and_then(|run| run.cost.as_ref())
+            .and_then(|cost| cost.input.as_ref())
+            .map(Cost::findings)
+            .unwrap_or_default()
     }
 }
 

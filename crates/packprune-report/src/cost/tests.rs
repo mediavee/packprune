@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use packprune_codec::png::{self, Image};
 use packprune_pack::{
-    Digest, Entry, Layout, PackInput, PackMeta, PhysPath, TextureSize, VanillaIndex,
+    Digest, Entry, Layout, PackInput, PackMeta, PhysPath, SoundFile, TextureSize, VanillaIndex,
 };
 
 use super::*;
@@ -30,6 +30,8 @@ struct Fixture {
     textures: BTreeMap<String, TextureSize>,
     texture_meta: BTreeMap<String, Vec<u8>>,
     atlases: BTreeMap<String, Vec<u8>>,
+    fonts: BTreeMap<String, Vec<u8>>,
+    sounds: Option<BTreeMap<String, Vec<SoundFile>>>,
     format: &'static str,
 }
 
@@ -40,6 +42,8 @@ impl Fixture {
             textures: BTreeMap::new(),
             texture_meta: BTreeMap::new(),
             atlases: BTreeMap::new(),
+            fonts: BTreeMap::new(),
+            sounds: None,
             format: "88.0",
         };
         fixture.pack_file("pack.mcmeta", r#"{"pack":{"pack_format":88}}"#);
@@ -57,6 +61,26 @@ impl Fixture {
     fn client_png(&mut self, path: &str, width: u32, height: u32) -> &mut Self {
         self.textures
             .insert(path.into(), TextureSize { width, height });
+        self
+    }
+
+    fn client_font(&mut self, path: &str, json: &str) -> &mut Self {
+        self.fonts.insert(path.into(), json.into());
+        self
+    }
+
+    /// A vanilla sound event and its file sounds, `(name, stream)`.
+    fn client_sound(&mut self, event: &str, files: &[(&str, bool)]) -> &mut Self {
+        let files = files
+            .iter()
+            .map(|&(name, stream)| SoundFile {
+                name: name.into(),
+                stream,
+            })
+            .collect();
+        self.sounds
+            .get_or_insert_default()
+            .insert(event.into(), files);
         self
     }
 
@@ -101,6 +125,8 @@ impl Fixture {
             atlases: self.atlases.clone(),
             textures: self.textures.clone(),
             texture_meta: self.texture_meta.clone(),
+            fonts: self.fonts.clone(),
+            sounds: self.sounds.clone(),
             ..VanillaIndex::default()
         };
         let meta =
@@ -1035,4 +1061,207 @@ fn animation_textures_are_one_per_distinct_frame_played() {
     // the client drops index 7, past its two, so it is not animated.
     assert_eq!(blocks.animation_gpu, 2 * 341 * 4);
     assert_eq!((blocks.animated, blocks.interpolated), (1, 1));
+}
+
+#[test]
+fn a_client_font_draws_the_sheet_the_pack_replaces() {
+    // The pack ships no font definition, only a bigger sheet for the jar's: the client's `default` loads it.
+    let mut fixture = Fixture::new();
+    fixture
+        .client_png("assets/minecraft/textures/font/ascii.png", 16, 16)
+        .client_font(
+            FONT,
+            &font_json(&bitmap("font/ascii.png", r#"["ab","cd"]"#)),
+        )
+        .pack_png("assets/minecraft/textures/font/ascii.png", 32, 32);
+    let cost = fixture.cost();
+    let font = cost.font("minecraft:default");
+    assert_eq!((font.providers, font.glyphs, font.pages), (1, 4, 1));
+    assert_eq!((font.decoded, font.staging), (4096, 4096));
+    assert!(cost.complete(), "{:?}", cost.exclusions);
+}
+
+#[test]
+fn a_client_font_with_its_own_sheet_is_counted_and_a_filter_hides_it() {
+    let mut fixture = Fixture::new();
+    fixture
+        .client_png("assets/minecraft/textures/font/ascii.png", 16, 8)
+        .client_font(FONT, &font_json(&bitmap("font/ascii.png", r#"["ab"]"#)));
+    assert_eq!(fixture.cost().font("minecraft:default").decoded, 512);
+    fixture.pack_file(
+        "pack.mcmeta",
+        r#"{"pack":{"pack_format":88},"filter":{"block":[{"path":"^font/"}]}}"#,
+    );
+    let cost = fixture.cost();
+    assert!(cost.fonts.is_empty(), "{:?}", cost.fonts);
+}
+
+#[test]
+fn the_pack_providers_of_a_font_come_before_the_jars() {
+    // `FontManager.loadResourceStack`: the pack's `a` and `b` are drawn from its 32x8 sheet, then the jar's `c`; the
+    // jar's `b` is shadowed. Both sheets are decoded, and both have a glyph drawn, so both have a staging copy.
+    let mut fixture = Fixture::new();
+    fixture
+        .client_png("assets/minecraft/textures/font/ascii.png", 16, 8)
+        .client_font(FONT, &font_json(&bitmap("font/ascii.png", r#"["bc"]"#)))
+        .pack_png("assets/minecraft/textures/font/a.png", 32, 8)
+        .pack_file(FONT, &font_json(&bitmap("font/a.png", r#"["ab"]"#)));
+    let font = fixture.cost().font("minecraft:default").clone();
+    assert_eq!((font.providers, font.glyphs), (2, 3));
+    assert_eq!((font.decoded, font.staging), (1536, 1536));
+    // Each sheet's own glyphs, now that the jar's provider covers all of the pack's: it draws nothing.
+    fixture.client_font(FONT, &font_json(&bitmap("font/ascii.png", r#"["ab"]"#)));
+    let font = fixture.cost().font("minecraft:default").clone();
+    assert_eq!(
+        (font.glyphs, font.staging),
+        (2, 1024),
+        "only the pack's sheet is drawn"
+    );
+}
+
+#[test]
+fn a_reference_to_a_client_font_is_spliced_and_a_jar_font_the_client_cannot_read_is_skipped() {
+    let mut fixture = Fixture::new();
+    fixture
+        .client_png("assets/minecraft/textures/font/ascii.png", 16, 8)
+        .client_font(
+            "assets/minecraft/font/include/default.json",
+            &font_json(&bitmap("font/ascii.png", r#"["ab"]"#)),
+        )
+        .client_font("assets/minecraft/font/broken.json", "\n")
+        .pack_file(
+            "assets/fx/font/ui.json",
+            &font_json(r#"{"type":"reference","id":"minecraft:include/default"}"#),
+        );
+    let cost = fixture.cost();
+    assert_eq!(cost.font("fx:ui").glyphs, 2);
+    assert_eq!(cost.font("minecraft:broken").providers, 0);
+    assert!(cost.complete(), "{:?}", cost.exclusions);
+}
+
+#[test]
+fn a_pack_ogg_that_replaces_a_vanilla_sound_counts_as_its_vanilla_event_plays_it() {
+    let mut fixture = Fixture::new();
+    fixture
+        .client_sound(
+            "ambient.cave",
+            &[("ambient/cave1", false), ("music/x", true)],
+        )
+        .client_sound("block.stone.break", &[("dig/stone1", false)]);
+    fixture.pack.insert(
+        "assets/minecraft/sounds/ambient/cave1.ogg".into(),
+        minimal_vorbis_ogg(1, 1000),
+    );
+    fixture.pack.insert(
+        "assets/minecraft/sounds/music/x.ogg".into(),
+        minimal_vorbis_ogg(2, 9000),
+    );
+    let cost = fixture.cost();
+    assert_eq!((cost.sounds.buffered, cost.sounds.streamed), (1, 1));
+    assert_eq!(cost.sounds.pcm_bytes, 2000);
+}
+
+#[test]
+fn an_event_the_pack_replaces_drops_the_vanilla_sounds_and_one_it_extends_keeps_them() {
+    let mut fixture = Fixture::new();
+    fixture
+        .client_sound("ambient.cave", &[("ambient/cave1", false)])
+        .client_sound("block.stone.break", &[("dig/stone1", false)])
+        .pack_file(
+            "assets/minecraft/sounds.json",
+            r#"{"ambient.cave":{"replace":true,"sounds":["fx:a"]},"block.stone.break":{"sounds":["fx:b"]}}"#,
+        );
+    for (path, samples) in [
+        ("assets/minecraft/sounds/ambient/cave1.ogg", 1000),
+        ("assets/minecraft/sounds/dig/stone1.ogg", 100),
+        ("assets/fx/sounds/a.ogg", 10),
+        ("assets/fx/sounds/b.ogg", 1),
+    ] {
+        fixture
+            .pack
+            .insert(path.into(), minimal_vorbis_ogg(1, samples));
+    }
+    let cost = fixture.cost();
+    assert_eq!(cost.sounds.buffered, 3, "cave1 is replaced");
+    assert_eq!(cost.sounds.pcm_bytes, 2 * (100 + 10 + 1));
+}
+
+#[test]
+fn a_sound_of_more_than_two_channels_is_reported_unplayable() {
+    let mut fixture = Fixture::new();
+    fixture
+        .pack_file(
+            "assets/fx/sounds.json",
+            r#"{"ev":{"sounds":["fx:surround",{"name":"fx:stereo","stream":true}]}}"#,
+        )
+        .pack
+        .extend([
+            (
+                "assets/fx/sounds/surround.ogg".to_owned(),
+                minimal_vorbis_ogg(6, 10),
+            ),
+            (
+                "assets/fx/sounds/stereo.ogg".to_owned(),
+                minimal_vorbis_ogg(2, 10),
+            ),
+            (
+                "assets/fx/sounds/unused.ogg".to_owned(),
+                minimal_vorbis_ogg(6, 10),
+            ),
+        ]);
+    let cost = fixture.cost();
+    assert_eq!(
+        cost.sounds.unplayable,
+        [Unplayable {
+            file: "assets/fx/sounds/surround.ogg".into(),
+            channels: 6
+        }]
+    );
+    assert_eq!(
+        cost.findings(),
+        [(
+            "unplayable sound",
+            "`assets/fx/sounds/surround.ogg` has 6 channels, OpenAL plays at most 2".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn sprites_whose_size_lowers_the_blocks_mip_level_are_reported_with_the_level_they_force() {
+    // 165 px is odd: mip 0 for the whole atlas. 24 px allows 3. 16 px sprites allow the default 4.
+    let mut fixture = Fixture::new();
+    fixture
+        .pack_png("assets/minecraft/textures/block/odd.png", 165, 176)
+        .pack_png("assets/minecraft/textures/block/eight.png", 24, 24)
+        .pack_png("assets/minecraft/textures/block/fine.png", 32, 16)
+        .pack_png("assets/minecraft/textures/item/odd.png", 3, 3);
+    let cost = fixture.cost();
+    let blocks = cost.atlas("minecraft:blocks");
+    assert_eq!(blocks.mip_level, 0);
+    let limits: Vec<(&str, u32, u32)> = blocks
+        .mip_limits
+        .iter()
+        .map(|limit| (limit.sprite.as_str(), limit.level, limit.without))
+        .collect();
+    assert_eq!(
+        limits,
+        [
+            ("minecraft:block/odd", 0, 3),
+            ("minecraft:block/eight", 3, 4)
+        ]
+    );
+    assert!(
+        cost.atlas("minecraft:items").mip_limits.is_empty(),
+        "an atlas without mipmaps has no level to lower"
+    );
+    let findings = cost.findings();
+    assert_eq!(
+        findings[0],
+        (
+            "mip level limited",
+            "minecraft:blocks at 0 by `minecraft:block/odd` (165x176, \
+             `assets/minecraft/textures/block/odd.png`); 3 once no sprite is at 0"
+                .to_owned()
+        )
+    );
 }

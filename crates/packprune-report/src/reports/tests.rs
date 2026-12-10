@@ -2,7 +2,7 @@ use std::fs;
 
 use super::*;
 use crate::budgets::Exceeded;
-use crate::cost::{AnisotropicCost, AtlasCost, Cost, FontCost};
+use crate::cost::{AnisotropicCost, AtlasCost, Cost, FontCost, MipLimit, Unplayable};
 
 /// A report of schema 4 with one finding in a subset of the views.
 const SAMPLE: &str = r#"{
@@ -289,6 +289,7 @@ fn cost(gpu: u64, font: u64, exclusions: &[&str]) -> Cost {
             decoded: gpu,
             largest: Vec::new(),
             largest_decoded: Vec::new(),
+            mip_limits: Vec::new(),
         }],
         fonts: vec![FontCost {
             font: "default".into(),
@@ -306,6 +307,23 @@ fn cost(gpu: u64, font: u64, exclusions: &[&str]) -> Cost {
         sounds: Default::default(),
         exclusions: exclusions.iter().map(|text| (*text).into()).collect(),
     }
+}
+
+/// `cost` with a sprite that caps the atlas at mip level 0 and a sound the client cannot play.
+fn with_findings(mut cost: Cost) -> Cost {
+    cost.atlases[0].mip_limits.push(MipLimit {
+        sprite: "fx:block/odd".into(),
+        file: "assets/fx/textures/block/odd.png".into(),
+        width: 165,
+        height: 177,
+        level: 0,
+        without: 4,
+    });
+    cost.sounds.unplayable.push(Unplayable {
+        file: "assets/fx/sounds/six.ogg".into(),
+        channels: 6,
+    });
+    cost
 }
 
 /// A run of every kind of line `report.md` has a section for.
@@ -358,7 +376,7 @@ fn full_run() -> (Passes, RunReport) {
         on_zip: Some(verdict(0)),
         zip_loss: Some(verdict(2)),
         cost: Some(RunCost {
-            input: Some(cost(150 << 20, 3 << 20, &[])),
+            input: Some(with_findings(cost(150 << 20, 3 << 20, &[]))),
             output: Some(cost(
                 100 << 20,
                 2 << 20,
@@ -393,6 +411,10 @@ fn render_gives_back_the_markdown_write_made_with_every_section() {
         "oracle on the zip as written",
         "### Budgets exceeded",
         "floor: font: a provider; atlas: palette",
+        "### Client findings (input)",
+        "- mip level limited: blocks at 0 by `fx:block/odd` (165x177, `assets/fx/textures/block/odd.png`); 4 once \
+         no sprite is at 0",
+        "- unplayable sound: `assets/fx/sounds/six.ogg` has 6 channels, OpenAL plays at most 2",
     ] {
         assert!(written.contains(section), "{section}\n{written}");
     }

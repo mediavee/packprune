@@ -20,5 +20,5 @@ pub use packprune_zip::Limits;
 pub use paths::{Layer, LogicalPath, PhysPath};
 pub use pattern::{JavaPattern, PatternError};
 pub use rules::ClientRules;
-pub use vanilla::{TextureSize, VanillaIndex};
+pub use vanilla::{SoundFile, TextureSize, VanillaIndex};
 pub use views::{Layout, Quirks, View, ViewId, ViewSet};

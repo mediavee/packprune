@@ -8,6 +8,9 @@ use tempfile::{TempDir, tempdir};
 use super::*;
 
 const ATLAS: &str = r#"{"sources":[{"type":"directory","source":"block","prefix":"block/"}]}"#;
+const FONT: &str = r#"{"providers":[{"type":"space","advances":{" ":4}}]}"#;
+const SOUNDS: &str = r#"{"ambient.cave":{"sounds":["ambient/cave1",{"name":"music/x","stream":true},
+    {"name":"block.stone.break","type":"event"}]},"block.stone.break":{}}"#;
 
 /// A client jar and a launcher layout `assets/indexes/32.json` + `assets/objects/` holding `sounds.json`.
 fn client(version: Option<&str>, objects: bool) -> (TempDir, Utf8PathBuf, Utf8PathBuf) {
@@ -17,6 +20,7 @@ fn client(version: Option<&str>, objects: bool) -> (TempDir, Utf8PathBuf, Utf8Pa
         ("net/minecraft/Main.class", "x"),
         ("assets/minecraft/atlases/blocks.json", ATLAS),
         ("assets/minecraft/atlases/notes.txt", ""),
+        ("assets/minecraft/font/include/space.json", FONT),
         ("assets/minecraft/textures/block/stone.png", ""),
         ("data/minecraft/recipe/stone.json", "{}"),
     ]
@@ -51,11 +55,7 @@ fn client(version: Option<&str>, objects: bool) -> (TempDir, Utf8PathBuf, Utf8Pa
     if objects {
         let folder = root.join("assets/objects/ab");
         std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(
-            folder.join(&hash),
-            r#"{"ambient.cave":{},"block.stone.break":{}}"#,
-        )
-        .unwrap();
+        std::fs::write(folder.join(&hash), SOUNDS).unwrap();
     }
     (dir, jar, index)
 }
@@ -77,6 +77,7 @@ fn index_holds_the_jar_assets_and_the_asset_index_sounds() {
         [
             "assets/minecraft/atlases/blocks.json",
             "assets/minecraft/atlases/notes.txt",
+            "assets/minecraft/font/include/space.json",
             "assets/minecraft/sounds.json",
             "assets/minecraft/sounds/ambient/cave1.ogg",
             "assets/minecraft/textures/block/stone.png",
@@ -114,6 +115,42 @@ fn index_holds_the_jar_assets_and_the_asset_index_sounds() {
     assert_eq!(vanilla.asset_index.as_ref().unwrap().name, "32.json");
     assert!(vanilla.has("assets/minecraft/sounds/ambient/cave1.ogg"));
     assert!(!vanilla.has("data/minecraft/recipe/stone.json"));
+}
+
+/// The client stacks a pack's font providers over the jar's and its sound events over vanilla's `sounds.json`: the
+/// index keeps both for the cost model.
+#[test]
+fn index_keeps_the_jar_fonts_and_the_file_sounds_of_each_vanilla_event() {
+    let (_dir, jar, index) = client(Some(VERSION), true);
+    let vanilla = VanillaIndex::from_jar(&jar, &Limits::default())
+        .unwrap()
+        .with_asset_index(&index)
+        .unwrap();
+    assert_eq!(
+        vanilla.fonts,
+        BTreeMap::from([(
+            "assets/minecraft/font/include/space.json".to_owned(),
+            FONT.as_bytes().to_vec()
+        )])
+    );
+    let file = |name: &str, stream| SoundFile {
+        name: name.into(),
+        stream,
+    };
+    assert_eq!(
+        vanilla.sounds,
+        Some(BTreeMap::from([(
+            "ambient.cave".to_owned(),
+            vec![file("ambient/cave1", false), file("music/x", true)]
+        )])),
+        "an event sound is no file, and an event without files is left out"
+    );
+    let (_other, _, without_objects) = client(Some(VERSION), false);
+    let replaced = VanillaIndex::from_bytes(&vanilla.to_bytes())
+        .unwrap()
+        .with_asset_index(&without_objects)
+        .unwrap();
+    assert_eq!(replaced.sounds, None);
 }
 
 #[test]

@@ -165,6 +165,8 @@ pub struct Override {
 pub struct Budgets {
     pub zip_bytes: Option<u64>,
     pub atlas_gpu_mib: Option<u64>,
+    /// Native RAM of the decoded atlas sprites, which the client keeps until the next resource reload.
+    pub atlas_ram_mib: Option<u64>,
     pub font_mib: Option<u64>,
 }
 

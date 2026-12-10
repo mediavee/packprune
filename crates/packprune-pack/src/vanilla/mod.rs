@@ -14,9 +14,10 @@ mod tests;
 
 const ATLASES: &str = "assets/minecraft/atlases/";
 
-/// The asset names of a vanilla client jar, its version, and its atlas definitions (a pack's atlas file only adds
-/// sources to vanilla's, so vanilla's directory sources decide what loads); the launcher's asset index adds the
-/// sound file names and, when its `objects/` folder is beside it, the vanilla sound events.
+/// The asset names of a vanilla client jar, its version, its atlas definitions (a pack's atlas file only adds
+/// sources to vanilla's, so vanilla's directory sources decide what loads) and its font definitions (the client
+/// stacks a pack's providers over them); the launcher's asset index adds the sound file names and, when its
+/// `objects/` folder is beside it, the vanilla sound events.
 ///
 /// It holds text only, no run-local `Sym`, so [`Self::to_bytes`] is the cached form whatever run made it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,11 +35,22 @@ pub struct VanillaIndex {
     pub textures: BTreeMap<String, TextureSize>,
     /// The bytes of each `assets/**.png.mcmeta` of the jar, by path.
     pub texture_meta: BTreeMap<String, Vec<u8>>,
+    /// The bytes of each `assets/<namespace>/font/**.json` of the jar, by path.
+    pub fonts: BTreeMap<String, Vec<u8>>,
     pub asset_index: Option<Input>,
     /// True once an asset index added the sound file names.
     pub sound_files: bool,
     /// The vanilla `sounds.json`'s event names, when the asset index's objects were there to read it.
     pub sound_events: Option<BTreeSet<String>>,
+    /// The `file` sounds of each vanilla event that has some, read with `sound_events`.
+    pub sounds: Option<BTreeMap<String, Vec<SoundFile>>>,
+}
+
+/// A `file` sound of a vanilla sound event: its name as `sounds.json` writes it, and whether the client streams it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SoundFile {
+    pub name: String,
+    pub stream: bool,
 }
 
 /// Width and height in texels of a PNG, read from its `IHDR`.
@@ -124,6 +136,10 @@ impl VanillaIndex {
             if name.starts_with(ATLASES) && name.ends_with(".json") {
                 json::validate(&bytes).map_err(|error| invalid(format!("{name}: {error}")))?;
                 index.atlases.insert(name.clone(), bytes);
+            } else if name.ends_with(".json")
+                && ResourcePath::of(&name).is_some_and(|path| path.folder == "font")
+            {
+                index.fonts.insert(name.clone(), bytes);
             } else if name.ends_with(".png.mcmeta") {
                 index.texture_meta.insert(name.clone(), bytes);
             } else if name.ends_with(".png")
@@ -161,6 +177,7 @@ impl VanillaIndex {
             .into_owned();
         // A new index's events or none: never the ones of the index it replaces.
         self.sound_events = None;
+        self.sounds = None;
         let absolute = std::path::absolute(path)?;
         let assets = absolute.parent().and_then(Path::parent);
         if let (Some(assets), Some(prefix)) = (assets, hash.get(..2))
@@ -181,6 +198,7 @@ impl VanillaIndex {
                         .map(|event| event.name.to_string())
                         .collect(),
                 );
+                self.sounds = Some(sound_files(&events));
             }
         }
         self.asset_index = Some(input(path)?);
@@ -212,6 +230,34 @@ impl VanillaIndex {
             })
             .collect()
     }
+}
+
+/// The `file` sounds of each event of a `sounds.json`; a sound without a name is left out, as the client refuses it.
+fn sound_files(events: &json::Node) -> BTreeMap<String, Vec<SoundFile>> {
+    events
+        .members()
+        .iter()
+        .filter_map(|event| {
+            let files: Vec<SoundFile> = event
+                .node
+                .path("sounds")
+                .children()
+                .filter_map(|sound| {
+                    if let Some(name) = sound.as_str() {
+                        return Some((name, false));
+                    }
+                    let file = sound.path("type").as_str().unwrap_or("file") == "file";
+                    let name = sound.path("name").as_str().filter(|_| file)?;
+                    Some((name, sound.path("stream").as_bool(false)))
+                })
+                .map(|(name, stream)| SoundFile {
+                    name: name.to_owned(),
+                    stream,
+                })
+                .collect();
+            (!files.is_empty()).then(|| (event.name.to_string(), files))
+        })
+        .collect()
 }
 
 fn input(path: &Utf8Path) -> Result<Input, VanillaError> {

@@ -285,6 +285,15 @@ fn run_section<C: Figures>(run: &RunReport<C>, passes: Option<&Passes>) -> Strin
                 );
             }
         }
+        for (label, cost) in [("input", &cost.input), ("output", &cost.output)] {
+            let findings = cost.as_ref().map(Figures::findings).unwrap_or_default();
+            if !findings.is_empty() {
+                let _ = writeln!(md, "\n### Client findings ({label})\n");
+                for (kind, text) in findings {
+                    let _ = writeln!(md, "- {kind}: {text}");
+                }
+            }
+        }
     }
     if let Some(output) = &run.output {
         let _ = write!(

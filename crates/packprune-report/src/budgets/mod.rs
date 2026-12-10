@@ -8,13 +8,14 @@ const MIB: u64 = 1 << 20;
 pub struct Budgets {
     pub zip_bytes: Option<u64>,
     pub atlas_gpu_mib: Option<u64>,
+    pub atlas_ram_mib: Option<u64>,
     pub font_mib: Option<u64>,
 }
 
 impl Budgets {
     /// Whether a limit needs the client's memory cost, which is the expensive measure.
     pub fn needs_cost(&self) -> bool {
-        self.atlas_gpu_mib.is_some() || self.font_mib.is_some()
+        self.atlas_gpu_mib.is_some() || self.atlas_ram_mib.is_some() || self.font_mib.is_some()
     }
 }
 
@@ -23,6 +24,8 @@ impl Budgets {
 pub struct Measured {
     pub zip_bytes: u64,
     pub atlas_gpu_bytes: u64,
+    /// Native RAM of the decoded atlas sprites (`Cost::atlas_decoded_bytes`).
+    pub atlas_ram_bytes: u64,
     pub font_bytes: u64,
 }
 
@@ -46,6 +49,11 @@ pub fn check(budgets: &Budgets, measured: &Measured) -> Vec<Exceeded> {
             budgets.atlas_gpu_mib,
             mib(measured.atlas_gpu_bytes),
         ),
+        (
+            "atlas_ram_mib",
+            budgets.atlas_ram_mib,
+            mib(measured.atlas_ram_bytes),
+        ),
         ("font_mib", budgets.font_mib, mib(measured.font_bytes)),
     ]
     .into_iter()
@@ -68,6 +76,7 @@ mod tests {
         Measured {
             zip_bytes: 1_000,
             atlas_gpu_bytes: 100 * MIB,
+            atlas_ram_bytes: 40 * MIB,
             font_bytes: 2 * MIB + 1,
         }
     }
@@ -82,6 +91,7 @@ mod tests {
         let budgets = Budgets {
             zip_bytes: Some(1_000),
             atlas_gpu_mib: Some(100),
+            atlas_ram_mib: Some(40),
             font_mib: Some(3),
         };
         assert!(check(&budgets, &measured()).is_empty());
@@ -108,12 +118,16 @@ mod tests {
         let budgets = Budgets {
             zip_bytes: Some(999),
             atlas_gpu_mib: Some(99),
+            atlas_ram_mib: Some(39),
             font_mib: Some(1),
         };
         let names: Vec<&str> = check(&budgets, &measured())
             .iter()
             .map(|exceeded| exceeded.budget)
             .collect();
-        assert_eq!(names, ["zip_bytes", "atlas_gpu_mib", "font_mib"]);
+        assert_eq!(
+            names,
+            ["zip_bytes", "atlas_gpu_mib", "atlas_ram_mib", "font_mib"]
+        );
     }
 }
