@@ -578,8 +578,15 @@ fn a_profile_saved_during_a_run_leaves_no_stale_entry() {
         .collect_memoised(&memo)
         .unwrap();
     stop.store(true, Ordering::SeqCst);
-    fs::read(&profile).unwrap();
+    // Open for reading and writing, a FIFO opens at once on Linux: the writer's last save completes into its buffer
+    // whether it was waiting for a reader or had already stopped.
+    let fifo = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&profile)
+        .unwrap();
     writer.join().unwrap();
+    drop(fifo);
     fs::remove_file(&profile).unwrap();
     fs::write(&profile, rules("fx:b")).unwrap();
     memoised_run(root, &memo);
