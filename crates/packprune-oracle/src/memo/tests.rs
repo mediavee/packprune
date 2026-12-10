@@ -411,3 +411,44 @@ fn memo_verify_env() {
     assert_eq!(warm_memo.counts().1, 0, "every digest reused");
     assert!(warm_memo.stale.lock().expect("unpoisoned").is_empty());
 }
+
+/// A pack for 88.0 and 88.1 whose equipment has a trim override, as the 26.2 jar (88.0) sees it.
+fn trimmed_minor() -> Files {
+    let mut files = Files::new();
+    text(
+        &mut files,
+        "pack.mcmeta",
+        r#"{"pack": {"min_format": [88, 0], "max_format": [88, 1], "description": "t"}}"#,
+    );
+    text(
+        &mut files,
+        "assets/fx/equipment/knight.json",
+        r#"{"layers": {"humanoid_leggings": [{"texture": "fx:knight"}]}, "trim_overrides": [{"when": {"pattern": "minecraft:coast"}, "texture": "fx:knight_coast"}]}"#,
+    );
+    files.insert(
+        "assets/fx/textures/trims/entity/humanoid_leggings/knight_coast.png".into(),
+        png(4, 8),
+    );
+    files
+}
+
+/// An overlay at the jar's major but not its format makes that format another client's view on both sides: the
+/// memo does not reuse a digest the jar's client view recorded there.
+#[test]
+fn an_overlay_at_a_minor_of_the_jar_is_another_client_on_both_sides() {
+    let before = trimmed_minor();
+    let mut after = before.clone();
+    text(
+        &mut after,
+        "pack.mcmeta",
+        r#"{"pack": {"min_format": [88, 0], "max_format": [88, 1], "description": "t"}, "overlays": {"entries": [{"directory": "ov", "min_format": [88, 1], "max_format": [88, 1]}]}}"#,
+    );
+    after.insert(
+        "ov/assets/fx/textures/trims/entity/humanoid_leggings/knight_coast.png".into(),
+        png(8, 4),
+    );
+    let expected = compare(&before, &after, None);
+    assert!(expected.differing_keys > 0, "{expected:?}");
+
+    assert_eq!(compare(&before, &after, Some(&Memo::new())), expected);
+}

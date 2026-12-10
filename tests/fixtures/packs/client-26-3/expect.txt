@@ -1,0 +1,11 @@
+reached assets/fx/textures/trim/key.png
+reached assets/fx/textures/trim/red.png
+reached assets/fx/textures/palettes/trim/key.png
+reached assets/fx/textures/palettes/trim/red.png
+reached assets/fx/textures/palettes/bolt.png
+reached assets/fx/textures/trims/entity/humanoid/knight_coast.png
+reached assets/fx/textures/palettes/trim/gold.png
+root post_effect_by_id assets/fx/post_effect/glow.json
+orphan assets/fx/textures/trims/entity/humanoid_leggings/knight_coast.png
+orphan assets/fx/textures/unused.png
+reached assets/fx/textures/entity/equipment/humanoid_baby/knight.png

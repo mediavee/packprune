@@ -7,7 +7,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use packprune_pack::kinds::ResourcePath;
-use packprune_pack::rules::{FileRule, SpriteRule, TextureRule};
+use packprune_pack::rules::{FileRule, ShaderImport, SpriteRule, TextureRule};
 use packprune_pack::{ClientRules, FileKind, Interner, LogicalPath, Pointer, ResourceId};
 
 use crate::atlases::{AtlasFile, atlas_sources};
@@ -36,12 +36,14 @@ pub(crate) enum Act {
         unverified_only: bool,
     },
     /// A file reference: the target is linked, or missing unless vanilla has it. `quiet_verified`: a model override,
-    /// which the jar's client ignores, so a target it lacks is no finding in a verified view.
+    /// which the jar's client ignores, so a target it lacks is no finding in a verified view. `unverified_only`: a
+    /// field the jar's client does not read, followed only where another client version may.
     Ref {
         note: Option<Note>,
         target: Box<str>,
         reason: Box<str>,
         quiet_verified: bool,
+        unverified_only: bool,
     },
     /// A sprite, resolved through the atlases of `atlases` only.
     Sprite {
@@ -65,9 +67,10 @@ pub(crate) enum Act {
     },
 }
 
-/// A `#moj_import` as written.
+/// A `#moj_import` or `#include` as written.
 #[derive(Clone, Debug)]
 pub(crate) struct Import {
+    pub directive: ShaderImport,
     pub quoted: bool,
     pub raw: Box<str>,
     pub span: Range<u32>,
@@ -126,13 +129,18 @@ impl<'a> Attach<'a> {
         let (imports, json): (Vec<&RawRef>, Vec<&RawRef>) = tokens.iter().partition(|token| {
             matches!(
                 token.role,
-                Role::ShaderImportQuoted | Role::ShaderImportAngled
+                Role::ShaderImportQuoted | Role::ShaderImportAngled | Role::ShaderInclude
             )
         });
         let mut facts = Facts {
             imports: imports
                 .into_iter()
                 .map(|token| Import {
+                    directive: if token.role == Role::ShaderInclude {
+                        ShaderImport::Include
+                    } else {
+                        ShaderImport::MojImport
+                    },
                     quoted: token.role == Role::ShaderImportQuoted,
                     raw: token.raw.clone(),
                     span: token.span.clone(),
@@ -158,21 +166,28 @@ impl<'a> Attach<'a> {
                     )
                 });
                 facts.atlas = Some(Arc::new(AtlasFile::from_tokens(self.interner, &json)));
-                let notes = atlas_notes(self.interner, &json, atlas_id.as_deref());
+                let notes = atlas_notes(
+                    self.interner,
+                    &json,
+                    atlas_id.as_deref(),
+                    &self.rules.palettes,
+                );
                 acts.extend(notes.into_iter().map(Act::Note));
             }
-            FileKind::Equipment => {
-                let rule = &self.rules.equipment_textures;
-                for token in &json {
-                    let layer = token
-                        .pointer
-                        .0
-                        .split('/')
-                        .nth(2)
-                        .map(unescape)
-                        .unwrap_or_default();
-                    let folder = format!("{}/{layer}", rule.folder);
-                    acts.push(self.file_ref(token, &folder, &rule.suffix, "equipment.layer"));
+            FileKind::Equipment => self.equipment(&json, &mut acts),
+            FileKind::TextureMeta => {
+                let readings =
+                    self.reading(|rules| rules.texture_meta_palettes.then_some(&rules.palettes));
+                for (palettes, unverified_only) in readings {
+                    for token in &json {
+                        let act = self.file_ref(
+                            token,
+                            &palettes.folder,
+                            &palettes.suffix,
+                            "texture_meta.base_palette",
+                        );
+                        acts.push(gated(act, unverified_only));
+                    }
                 }
             }
             FileKind::Font => self.font(&json, &mut acts),
@@ -245,6 +260,7 @@ impl<'a> Attach<'a> {
                             target,
                             reason,
                             quiet_verified: true,
+                            unverified_only: false,
                         },
                         Act::Missing { target, reason, .. } => Act::Missing {
                             target,
@@ -292,6 +308,77 @@ impl<'a> Attach<'a> {
                 acts.push(self.file_ref(token, "models", ".json", "item.model"));
             }
         }
+    }
+
+    /// Each layer's textures, then each `trim_overrides` entry's: its texture under every layer the asset draws (the
+    /// client draws a trim over each, but its `untrimmed_layers`), and its palette.
+    fn equipment(&self, tokens: &[&RawRef], acts: &mut Vec<Act>) {
+        let rule = &self.rules.equipment_textures;
+        let mut layers: Vec<String> = Vec::new();
+        let mut overrides = Vec::new();
+        for token in tokens {
+            let mut parts = token.pointer.0.split('/').skip(1);
+            match (parts.next(), parts.next()) {
+                (Some("layers"), Some(layer)) => {
+                    let layer = unescape(layer);
+                    let folder = format!("{}/{layer}", rule.folder);
+                    acts.push(self.file_ref(token, &folder, &rule.suffix, "equipment.layer"));
+                    if !layers.contains(&layer) {
+                        layers.push(layer);
+                    }
+                }
+                (Some("trim_overrides"), _) => overrides.push(*token),
+                _ => {}
+            }
+        }
+        let readings = self.reading(|rules| {
+            Some((
+                rules.trim_override_textures.as_ref()?,
+                &rules.palettes,
+                &rules.untrimmed_layers,
+            ))
+        });
+        for ((textures, palettes, untrimmed), unverified_only) in readings {
+            for token in &overrides {
+                if token.pointer.0.ends_with("/palette") {
+                    let act = self.file_ref(
+                        token,
+                        &palettes.folder,
+                        &palettes.suffix,
+                        "equipment.trim_override.palette",
+                    );
+                    acts.push(gated(act, unverified_only));
+                    continue;
+                }
+                for layer in layers.iter().filter(|layer| !untrimmed.contains(layer)) {
+                    let folder = format!("{}/{layer}", textures.folder);
+                    let act = self.file_ref(
+                        token,
+                        &folder,
+                        &textures.suffix,
+                        "equipment.trim_override.texture",
+                    );
+                    acts.push(gated(act, unverified_only));
+                }
+            }
+        }
+    }
+
+    /// What `read` finds in the jar client's rules, for every view; then each other version's that differs, for
+    /// unverified views only (`true`), whose client may be any version.
+    fn reading<T: PartialEq>(&self, read: impl Fn(&'a ClientRules) -> Option<T>) -> Vec<(T, bool)> {
+        let mut found: Vec<(T, bool)> = read(self.rules)
+            .map(|own| (own, false))
+            .into_iter()
+            .collect();
+        for rules in ClientRules::every_version() {
+            if let Some(other) = read(rules)
+                && !found.iter().any(|(seen, _)| *seen == other)
+            {
+                found.push((other, true));
+            }
+        }
+        found
     }
 
     fn font(&self, tokens: &[&RawRef], acts: &mut Vec<Act>) {
@@ -380,6 +467,7 @@ impl<'a> Attach<'a> {
                     target: target.into(),
                     reason: reason.into(),
                     quiet_verified: false,
+                    unverified_only: false,
                 }
             }
         }
@@ -445,6 +533,31 @@ fn note(token: &RawRef, names: Names, reason: &str) -> Note {
 
 /// A file a reference names; a target that is no valid pack path (a `..` segment) cannot be named, so it is not
 /// noted, and only the walk sees it, as missing.
+/// `act` followed only in unverified views when `unverified_only`.
+fn gated(act: Act, unverified_only: bool) -> Act {
+    match act {
+        Act::Ref {
+            note,
+            target,
+            reason,
+            quiet_verified,
+            ..
+        } => Act::Ref {
+            note,
+            target,
+            reason,
+            quiet_verified,
+            unverified_only,
+        },
+        Act::Missing { target, reason, .. } => Act::Missing {
+            target,
+            reason,
+            unverified_only,
+        },
+        act => act,
+    }
+}
+
 fn file_note(
     token: &RawRef,
     logical: &str,
@@ -465,8 +578,13 @@ fn file_note(
 }
 
 /// Every texture and sprite id the sources of the atlas file `atlas_id` write, where the index loop reaches them
-/// (arrays only).
-fn atlas_notes(interner: &Interner, tokens: &[&RawRef], atlas_id: Option<&str>) -> Vec<Note> {
+/// (arrays only); a palette id names a file under `palettes`.
+fn atlas_notes(
+    interner: &Interner,
+    tokens: &[&RawRef],
+    atlas_id: Option<&str>,
+    palettes: &FileRule,
+) -> Vec<Note> {
     let markers: BTreeSet<&str> = tokens
         .iter()
         .filter_map(|token| token.pointer.0.strip_suffix(OBJECT_MARKER))
@@ -543,11 +661,16 @@ fn atlas_notes(interner: &Interner, tokens: &[&RawRef], atlas_id: Option<&str>) 
                         notes.extend(texture(token, "atlas.paletted_permutations"));
                     }
                 }
+                let palette = |token: &RawRef, reason: &str| {
+                    let (ns, path) = id_parts(&token.raw)?;
+                    let file = palettes.file(ns, path);
+                    file_note(token, &file, &palettes.folder, &palettes.suffix, reason)
+                };
                 if let Some(key) = source.field("palette_key") {
-                    notes.extend(texture(key, "atlas.palette_key"));
+                    notes.extend(palette(key, "atlas.palette_key"));
                 }
                 for token in source.under("permutations") {
-                    notes.extend(texture(token, "atlas.palette"));
+                    notes.extend(palette(token, "atlas.palette"));
                 }
             }
             _ => {}

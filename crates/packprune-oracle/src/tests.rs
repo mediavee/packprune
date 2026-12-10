@@ -261,7 +261,7 @@ fn compare_over(
         &|_: &LogicalPath| named,
         None,
     );
-    let labels = view_labels(&before_layout, &after_layout);
+    let labels = view_labels(&before_layout, &after_layout, &vanilla);
     let lines = comparison
         .differences
         .iter()
@@ -868,7 +868,7 @@ fn compare_renamed(after: &Files, remap: impl Fn(&RunCx) -> Remap) -> Result {
         &|_: &LogicalPath| true,
         None,
     );
-    let labels = view_labels(&before_layout, &after_layout);
+    let labels = view_labels(&before_layout, &after_layout, &vanilla);
     let lines = comparison
         .differences
         .iter()
@@ -1455,7 +1455,7 @@ fn verify_env() {
         None,
     );
     let elapsed = start.elapsed();
-    let labels = view_labels(&before_layout, &after_layout);
+    let labels = view_labels(&before_layout, &after_layout, &vanilla);
     println!(
         "views {} keys {} differing {}",
         comparison.views, comparison.keys, comparison.differing_keys

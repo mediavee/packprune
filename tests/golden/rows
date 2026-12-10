@@ -15,6 +15,7 @@ sources         fixtures/sources/pack                   lossless,none,drop-in --
 asset-index     ../fixtures/packs/sound-asset-index/pack lossless --asset-index ../fixtures/packs/sound-asset-index/assets/indexes/test.json
 atlas-filter            ../fixtures/packs/atlas-filter/pack             lossless
 clean                   ../fixtures/packs/clean/pack                    lossless
+client-26-3             ../fixtures/packs/client-26-3/pack              lossless
 dead-blockstate         ../fixtures/packs/dead-blockstate/pack          lossless
 directory-atlas-orphan  ../fixtures/packs/directory-atlas-orphan/pack   lossless
 equipment-layer         ../fixtures/packs/equipment-layer/pack          lossless

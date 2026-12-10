@@ -18,11 +18,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use packprune_pack::FileKind;
-use packprune_pack::meta::Format;
 use rayon::prelude::*;
 
 use crate::canon::{self, Digest};
-use crate::resolver::{Ctx, Resolver, Side};
+use crate::resolver::{Ctx, Resolver, Side, ViewState};
 
 /// Digests kept per key and environment: one per side of a run (pruned, proved, written).
 const CANDIDATES: usize = 4;
@@ -348,7 +347,7 @@ impl Memo {
         let envs: Vec<Digest> = side
             .views
             .iter()
-            .map(|state| environment(ctx, state.format))
+            .map(|state| environment(ctx, state))
             .collect();
         let mut keys = wanted;
         if !only_wanted {
@@ -614,12 +613,14 @@ fn bound<T>(candidates: &mut Vec<T>, used: impl Fn(&T) -> bool) {
     }
 }
 
-/// What a resolution reads beside its facts: the view's format (atlas files or stitched model textures) and the
-/// vanilla client's version (its rules) and whether its sound files are known.
-fn environment(ctx: &Ctx<'_>, format: Format) -> Digest {
-    let mut hasher = blake3::Hasher::new_derive_key("packprune oracle memo environment v1");
-    hasher.update(&format.0.to_le_bytes());
-    hasher.update(&format.1.to_le_bytes());
+/// What a resolution reads beside its facts: the view's format (atlas files or stitched model textures), whether
+/// its client is the jar's (which versions' rules it reads), the vanilla client's version (its rules) and whether its
+/// sound files are known.
+fn environment(ctx: &Ctx<'_>, state: &ViewState) -> Digest {
+    let mut hasher = blake3::Hasher::new_derive_key("packprune oracle memo environment v2");
+    hasher.update(&state.format.0.to_le_bytes());
+    hasher.update(&state.format.1.to_le_bytes());
+    hasher.update(&[u8::from(state.jar_client)]);
     hasher.update(ctx.vanilla.version.as_bytes());
     hasher.update(&[u8::from(ctx.vanilla.sound_files)]);
     canon::truncate(hasher.finalize())

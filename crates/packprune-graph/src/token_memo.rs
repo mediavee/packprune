@@ -9,7 +9,7 @@ use packprune_pack::{Digest, Entry, FileKind, Pointer};
 
 use crate::{Computed, RawRef, Role, TokenSource, Tokens};
 
-const MAGIC: &[u8; 8] = b"PPTOKEN1";
+const MAGIC: &[u8; 8] = b"PPTOKEN2";
 
 type Key = (Digest, FileKind);
 
@@ -197,6 +197,7 @@ fn role_byte(role: Role) -> u8 {
         Role::ShaderImportQuoted => 4,
         Role::ShaderImportAngled => 5,
         Role::Other => 6,
+        Role::ShaderInclude => 7,
     }
 }
 
@@ -209,6 +210,7 @@ fn role_of(byte: u8) -> Option<Role> {
         4 => Role::ShaderImportQuoted,
         5 => Role::ShaderImportAngled,
         6 => Role::Other,
+        7 => Role::ShaderInclude,
         _ => return None,
     })
 }

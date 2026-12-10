@@ -36,6 +36,8 @@ pub enum Role {
     SoundName,
     ShaderImportQuoted,
     ShaderImportAngled,
+    /// The name an `#include` directive gives.
+    ShaderInclude,
     Other,
 }
 
@@ -58,7 +60,8 @@ pub struct Invalid(pub String);
 /// The tokens are every string the walk reads, in its order, with their JSON pointer and byte span. Besides
 /// references, [`Role::Other`] tokens carry what the attachment needs to tell what a reference names: the `type` of a
 /// typed object, the events a `sounds.json` defines, and a marker for a container that is an object where the index
-/// only reads arrays. `#moj_import` directives are read from any file that has one, since a shader may import any file.
+/// only reads arrays. `#moj_import` directives are read from any file that has one, since a shader may import any file;
+/// `#include` directives from shaders and shader includes, the only files shaderc compiles.
 pub fn tokenize(bytes: &[u8], kind: FileKind) -> Result<Vec<RawRef>, Invalid> {
     tokens::tokenize(bytes, kind)
 }

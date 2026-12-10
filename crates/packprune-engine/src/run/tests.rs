@@ -13,6 +13,8 @@ use packprune_zip::{EntryClass, WriteOptions};
 
 use super::*;
 
+mod client_26_3;
+
 pub(super) const META: &str =
     r#"{"pack": {"min_format": 88, "max_format": 88, "description": "t"}}"#;
 pub(super) const ITEM: &str = "assets/fx/items/box.json";

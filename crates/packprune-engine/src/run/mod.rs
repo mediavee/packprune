@@ -889,7 +889,7 @@ fn compare(
     let comparison = packprune_oracle::compare(
         cx.run, before, after, cx.vanilla, assets, remap, &named, memo,
     );
-    let labels = view_labels(before.layout, after.layout);
+    let labels = view_labels(before.layout, after.layout, cx.vanilla);
     Ok(verdict(&comparison, &labels, started))
 }
 

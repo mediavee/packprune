@@ -1,0 +1,156 @@
+{
+  "schema": 4,
+  "tool": {
+    "name": "packprune",
+    "version": "test"
+  },
+  "inputs": {
+    "pack": {
+      "name": "pack",
+      "sha256": "68014ad7936b32eda4c8b5134312efb4dcc61c9ee3cb49b0512c54ced77f3788"
+    },
+    "clientJar": {
+      "name": "client.jar",
+      "sha256": "8320c4a70697c8a5f963c54722b822a17e5e38b5761f50738c2f1f6495ac8839"
+    },
+    "clientVersion": "26.2",
+    "clientRules": "26.2",
+    "assetIndex": {
+      "name": "none",
+      "sha256": ""
+    }
+  },
+  "views": [
+    {
+      "id": "base",
+      "format": "88.0",
+      "overlays": [ ],
+      "verified": true
+    },
+    {
+      "id": "base@97.*",
+      "format": "97.*",
+      "overlays": [ ],
+      "verified": false
+    }
+  ],
+  "summary": {
+    "files": 22,
+    "bytes": 1759,
+    "reached": 20,
+    "orphans": 2,
+    "orphanBytes": 148,
+    "atlasLoadedOrphans": 0,
+    "atlasLoadedOrphanBytes": 0,
+    "unused": 0,
+    "unusedBytes": 0,
+    "deadBlockstates": 0,
+    "missing": 0,
+    "notStitched": 0,
+    "otherFormatsMissing": 0,
+    "otherFormatsNotStitched": 0,
+    "unknown": 0,
+    "invalid": 0,
+    "unmatchedUsages": 0
+  },
+  "byKind": [
+    {
+      "kind": "pack_meta",
+      "files": 1,
+      "bytes": 73,
+      "reached": 1,
+      "unreached": 0,
+      "unreachedBytes": 0
+    },
+    {
+      "kind": "item_definition",
+      "files": 2,
+      "bytes": 131,
+      "reached": 2,
+      "unreached": 0,
+      "unreachedBytes": 0
+    },
+    {
+      "kind": "model",
+      "files": 2,
+      "bytes": 162,
+      "reached": 2,
+      "unreached": 0,
+      "unreachedBytes": 0
+    },
+    {
+      "kind": "texture",
+      "files": 13,
+      "bytes": 961,
+      "reached": 11,
+      "unreached": 2,
+      "unreachedBytes": 148
+    },
+    {
+      "kind": "texture_meta",
+      "files": 1,
+      "bytes": 41,
+      "reached": 1,
+      "unreached": 0,
+      "unreachedBytes": 0
+    },
+    {
+      "kind": "atlas",
+      "files": 1,
+      "bytes": 159,
+      "reached": 1,
+      "unreached": 0,
+      "unreachedBytes": 0
+    },
+    {
+      "kind": "equipment",
+      "files": 1,
+      "bytes": 217,
+      "reached": 1,
+      "unreached": 0,
+      "unreachedBytes": 0
+    },
+    {
+      "kind": "post_effect",
+      "files": 1,
+      "bytes": 15,
+      "reached": 1,
+      "unreached": 0,
+      "unreachedBytes": 0
+    }
+  ],
+  "orphans": [
+    {
+      "path": "assets/fx/textures/trims/entity/humanoid_leggings/knight_coast.png",
+      "kind": "texture",
+      "bytes": 74
+    },
+    {
+      "path": "assets/fx/textures/unused.png",
+      "kind": "texture",
+      "bytes": 74
+    }
+  ],
+  "atlasLoadedOrphans": [ ],
+  "deadBlockstates": [ ],
+  "removable": [
+    "assets/fx/textures/trims/entity/humanoid_leggings/knight_coast.png",
+    "assets/fx/textures/unused.png"
+  ],
+  "missing": [ ],
+  "notStitched": [ ],
+  "otherFormats": {
+    "missing": [ ],
+    "notStitched": [ ]
+  },
+  "unknown": [ ],
+  "invalid": [ ],
+  "sources": [ ],
+  "sourceRoots": [ ],
+  "unusedItems": [ ],
+  "warnings": [
+    "no asset index: minecraft: sound files and events the pack does not define are assumed vanilla, and every file under minecraft:sounds/ is kept",
+    "no source reads data packs or item components: textures only they name (entity variants, camera overlays, trims, banners) look like orphans here; keep-list them or add --source <id>=<path> with configs, datapacks, nexo",
+    "views at formats 97.* cannot be checked against the vanilla of client 26.2 (format 88.0): their minecraft: files not named by a UUID and their shaders are kept, and their findings are listed under Other formats, unverified"
+  ]
+}

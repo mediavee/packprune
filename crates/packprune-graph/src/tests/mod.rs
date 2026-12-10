@@ -57,7 +57,7 @@ fn fixtures_match_expectations_and_golden_reports() {
         .map(|entry| entry.unwrap().file_name().to_owned())
         .collect();
     names.sort();
-    assert_eq!(names.len(), 25);
+    assert_eq!(names.len(), 26);
     let mut failures = Vec::new();
     for name in &names {
         let fixture = root.join(name);

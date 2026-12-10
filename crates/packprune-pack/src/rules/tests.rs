@@ -57,7 +57,8 @@ fn rules_of_26_2_are_client_rules_json() {
     ));
 }
 
-/// 26.3 keeps every 26.2 rule; only its code-loaded files differ.
+/// 26.3 keeps the other 26.2 rules: it moves palettes, compiles shaders with shaderc, reads `trim_overrides` and
+/// code-loads other files.
 #[test]
 fn rules_of_26_3_are_their_own() {
     let rules = ClientRules::for_version("26.3");
@@ -68,10 +69,41 @@ fn rules_of_26_3_are_their_own() {
         ClientRules {
             version: older.version.clone(),
             code_loaded: older.code_loaded.clone(),
+            palettes: older.palettes.clone(),
+            shader_import: older.shader_import,
+            trim_override_textures: None,
+            untrimmed_layers: Vec::new(),
+            element_shade: older.element_shade.clone(),
+            texture_meta_palettes: false,
+            post_effects_by_id: false,
             ..rules.clone()
         },
         older
     );
+    assert_eq!(
+        older.palettes.file("x", "trim/red"),
+        "assets/x/textures/trim/red.png"
+    );
+    assert_eq!(
+        rules.palettes.file("x", "trim/red"),
+        "assets/x/textures/palettes/trim/red.png"
+    );
+    assert_eq!(older.shader_import, ShaderImport::MojImport);
+    assert_eq!(rules.shader_import, ShaderImport::Include);
+    assert_eq!(
+        rules
+            .trim_override_textures
+            .as_ref()
+            .map(|rule| rule.file("x", "humanoid/bolt")),
+        Some("assets/x/textures/trims/entity/humanoid/bolt.png".into())
+    );
+    assert_eq!(
+        (older.element_shade.as_str(), rules.element_shade.as_str()),
+        ("shade", "shade_direction_override")
+    );
+    assert!(rules.texture_meta_palettes && rules.post_effects_by_id);
+    assert_eq!(rules.untrimmed_layers, ["humanoid_baby"]);
+    assert_eq!(ClientRules::every_version(), [older.clone(), rules.clone()]);
     let loaded =
         |rules: &ClientRules, path: &str| rules.code_loaded.iter().any(|glob| glob.matches(path));
     for path in [

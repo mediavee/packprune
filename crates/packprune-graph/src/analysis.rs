@@ -70,6 +70,18 @@ fn root_reason(
     if ROOT_KINDS.contains(&kind) && !unused_item {
         return Some(kind.id().into());
     }
+    // The server turns on a post effect by id (26.3): a view whose client may be any version roots them as well.
+    if kind == FileKind::PostEffect
+        && (if verified {
+            rules.post_effects_by_id
+        } else {
+            ClientRules::every_version()
+                .iter()
+                .any(|rules| rules.post_effects_by_id)
+        })
+    {
+        return Some("post_effect_by_id".into());
+    }
     // FallbackResourceManager applies metadata from a higher pack to the PNG of a lower one.
     if kind == FileKind::TextureMeta
         && logical

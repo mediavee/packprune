@@ -9,15 +9,24 @@ use std::sync::Arc;
 
 use packprune_pack::kinds::ResourcePath;
 use packprune_pack::meta::BlockFilter;
+use packprune_pack::rules::FileRule;
 use packprune_pack::{
-    FileKind, Interner, JavaPattern, LogicalPath, PatternError, PhysPath, ResourceId, RunCx,
-    VanillaIndex, View,
+    ClientRules, FileKind, Interner, JavaPattern, LogicalPath, PatternError, PhysPath, ResourceId,
+    RunCx, VanillaIndex, View,
 };
 
 use crate::facts::intern;
 use crate::json::{id_parts, type_name, unescape};
 pub use crate::walk::VanillaLayer;
 use crate::{RawRef, Role, tokenize};
+
+/// The input reasons of a palette as a client of another version than the jar's would read it: a view whose client may
+/// be any version reads it from every version's place.
+pub(crate) const OTHER_PALETTE_KEY: &str = "atlas.palette_key.other_version";
+pub(crate) const OTHER_PALETTE: &str = "atlas.palette.other_version";
+
+/// A palette id as written: the file it names depends on the client (`ClientRules::palettes`).
+type PaletteId = (Box<str>, Box<str>);
 
 /// A `filter` pattern: `None` matches everything; a pattern that does not compile fails the atlas that holds it.
 type Filter = Option<Result<JavaPattern, PatternError>>;
@@ -45,8 +54,8 @@ pub(crate) enum Source {
     },
     Paletted {
         bases: Vec<(Box<str>, Box<str>, Arc<str>)>,
-        key: Arc<str>,
-        permutations: Vec<(Box<str>, Arc<str>)>,
+        key: PaletteId,
+        permutations: Vec<(Box<str>, PaletteId)>,
         separator: Box<str>,
     },
 }
@@ -248,9 +257,11 @@ impl AtlasFile {
                             )
                         })
                         .collect();
-                    let mut permutations: Vec<(Box<str>, Arc<str>)> = Vec::new();
+                    let palette_id =
+                        |(ns, path): (String, String)| -> PaletteId { (ns.into(), path.into()) };
+                    let mut permutations: Vec<(Box<str>, PaletteId)> = Vec::new();
                     for token in source.under("permutations") {
-                        let Some(palette) = parse(token) else {
+                        let Some(palette) = parse(token).map(palette_id) else {
                             continue;
                         };
                         let name = unescape(token.pointer.0.rsplit('/').next().unwrap_or_default())
@@ -260,14 +271,14 @@ impl AtlasFile {
                             .iter_mut()
                             .find(|(existing, _)| *existing == name)
                         {
-                            Some(slot) => slot.1 = texture(&palette),
-                            None => permutations.push((name, texture(&palette))),
+                            Some(slot) => slot.1 = palette,
+                            None => permutations.push((name, palette)),
                         }
                     }
                     if let Some(key) = source.field("palette_key").and_then(&mut parse) {
                         file.sources.push(Source::Paletted {
                             bases,
-                            key: texture(&key),
+                            key: palette_id(key),
                             permutations,
                             separator: source
                                 .field("separator")
@@ -319,6 +330,9 @@ pub struct VanillaAtlases {
     textures: Textures,
     /// Atlas id, its logical path, vanilla's file.
     atlases: Vec<(Box<str>, String, Option<Arc<AtlasFile>>)>,
+    /// Where the jar's client reads palettes, then where other client versions do.
+    palettes: FileRule,
+    other_palettes: Vec<FileRule>,
 }
 
 impl VanillaAtlases {
@@ -355,7 +369,19 @@ impl VanillaAtlases {
             }
             atlases.push((atlas.as_str().into(), logical, file.map(Arc::new)));
         }
-        Ok(Self { textures, atlases })
+        let palettes = ClientRules::for_version(&vanilla.version).palettes;
+        let mut other_palettes = Vec::new();
+        for rules in ClientRules::every_version() {
+            if rules.palettes != palettes && !other_palettes.contains(&rules.palettes) {
+                other_palettes.push(rules.palettes.clone());
+            }
+        }
+        Ok(Self {
+            textures,
+            atlases,
+            palettes,
+            other_palettes,
+        })
     }
 
     /// Each atlas id the client loads, with the logical path of its file.
@@ -370,11 +396,15 @@ impl VanillaAtlases {
 #[derive(Debug, Default)]
 pub struct ViewAtlases {
     sprites: BTreeMap<Box<str>, HashMap<ResourceId, Sprite>>,
+    /// The pack's atlas files the jar has no atlas for, run in an unverified view: another version may load them.
+    others: BTreeSet<PhysPath>,
 }
 
 impl ViewAtlases {
     /// `pack_atlas` decodes the pack's atlas file at a physical path of `view`. A `filter` pattern that does not
-    /// compile fails the build, as it fails the client.
+    /// compile fails the build, as it fails the client. A verified view reads palettes as the jar's client; an
+    /// unverified one, whose client may be of any version, as every version does, and it also runs the pack's
+    /// `minecraft:` atlas files the jar has no atlas for.
     pub fn build<'a>(
         cx: &RunCx,
         vanilla: &VanillaAtlases,
@@ -387,6 +417,15 @@ impl ViewAtlases {
                 .map(LogicalPath::as_str)
                 .filter(|logical| FileKind::of(logical) == FileKind::Texture),
         );
+        let mut palettes = vec![(&vanilla.palettes, "atlas.palette_key", "atlas.palette")];
+        if !view.verified {
+            palettes.extend(
+                vanilla
+                    .other_palettes
+                    .iter()
+                    .map(|rule| (rule, OTHER_PALETTE_KEY, OTHER_PALETTE)),
+            );
+        }
         let mut atlases = Self::default();
         for (atlas, logical, vanilla_file) in &vanilla.atlases {
             let mut sprites = HashMap::new();
@@ -396,6 +435,7 @@ impl ViewAtlases {
                     None,
                     &mut sprites,
                     [&vanilla.textures, &textures],
+                    &palettes,
                     &cx.interner,
                 );
             }
@@ -411,12 +451,48 @@ impl ViewAtlases {
                     Some(physical),
                     &mut sprites,
                     [&vanilla.textures, &textures],
+                    &palettes,
                     &cx.interner,
                 );
             }
             atlases.sprites.insert(atlas.clone(), sprites);
         }
+        if !view.verified {
+            for (logical, physical) in &view.files {
+                let Some(path) = logical
+                    .as_str()
+                    .strip_prefix("assets/minecraft/atlases/")
+                    .and_then(|path| path.strip_suffix(".json"))
+                else {
+                    continue;
+                };
+                let atlas: Box<str> = format!("minecraft:{path}").into();
+                if atlases.sprites.contains_key(&atlas) {
+                    continue;
+                }
+                let Some(file) = pack_atlas(physical) else {
+                    continue;
+                };
+                file.check()?;
+                let mut sprites = HashMap::new();
+                run(
+                    file,
+                    Some(physical),
+                    &mut sprites,
+                    [&vanilla.textures, &textures],
+                    &palettes,
+                    &cx.interner,
+                );
+                atlases.sprites.insert(atlas, sprites);
+                atlases.others.insert(physical.clone());
+            }
+        }
         Ok(atlases)
+    }
+
+    /// True for a pack atlas file the jar has no atlas for: what it names is looked up, missing in no view.
+    pub(crate) fn is_other(&self, physical: &PhysPath) -> bool {
+        self.others.contains(physical)
     }
 
     /// The atlas ids the client loads.
@@ -490,11 +566,15 @@ impl ViewAtlases {
 /// Every texture an atlas loads, with the atlases that load it.
 pub(crate) type Loaded = BTreeMap<Arc<str>, BTreeSet<Box<str>>>;
 
+/// The palette rules a view reads, each with the reasons of the palette key's input and of a permutation's.
+type PaletteRules<'r> = [(&'r FileRule, &'static str, &'static str)];
+
 fn run(
     file: &AtlasFile,
     origin: Option<&PhysPath>,
     sprites: &mut HashMap<ResourceId, Sprite>,
     textures: [&Textures; 2],
+    palettes: &PaletteRules<'_>,
     interner: &Interner,
 ) {
     let sprite = |inputs: Vec<SpriteInput>, region: &str| Sprite {
@@ -554,14 +634,20 @@ fn run(
                 permutations,
                 separator,
             } => {
+                let file = |(ns, path): &PaletteId, rule: &FileRule| -> Arc<str> {
+                    rule.file(ns, path).into()
+                };
+                let keys: Vec<Arc<str>> =
+                    palettes.iter().map(|(rule, ..)| file(key, rule)).collect();
                 for (namespace, path, texture) in bases {
                     for (suffix, palette) in permutations {
                         let id = intern(interner, namespace, &format!("{path}{separator}{suffix}"));
-                        let inputs = vec![
-                            input(texture, "atlas.paletted_permutations"),
-                            input(key, "atlas.palette_key"),
-                            input(palette, "atlas.palette"),
-                        ];
+                        let mut inputs = vec![input(texture, "atlas.paletted_permutations")];
+                        for ((rule, key_reason, palette_reason), key) in palettes.iter().zip(&keys)
+                        {
+                            inputs.push(input(key, key_reason));
+                            inputs.push(input(&file(palette, rule), palette_reason));
+                        }
                         sprites.insert(id, sprite(inputs, ""));
                     }
                 }
