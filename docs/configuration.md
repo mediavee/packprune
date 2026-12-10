@@ -163,7 +163,7 @@ A rule reads `key` at any depth (`under` names its parent). `kind` is `item_defi
 ### `datapacks`
 
 Takes a data pack, a zip, or a folder of packs. It reads asset references from paintings, trims, banners,
-jukebox songs, instruments, mob and sound variants, advancements and dialogs
+decorated pot patterns, jukebox songs, instruments, mob and sound variants, advancements and dialogs
 ([rules](../crates/packprune-sources/data/datapack-rules.json)). Loot tables are not read.
 
 ## Zip layout

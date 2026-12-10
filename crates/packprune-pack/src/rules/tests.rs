@@ -57,17 +57,51 @@ fn rules_of_26_2_are_client_rules_json() {
     ));
 }
 
+/// 26.3 keeps every 26.2 rule; only its code-loaded files differ.
+#[test]
+fn rules_of_26_3_are_their_own() {
+    let rules = ClientRules::for_version("26.3");
+    assert_eq!(rules.version, "26.3");
+    assert_eq!(rules.warning, None);
+    let older = ClientRules::for_version("26.2");
+    assert_eq!(
+        ClientRules {
+            version: older.version.clone(),
+            code_loaded: older.code_loaded.clone(),
+            ..rules.clone()
+        },
+        older
+    );
+    let loaded =
+        |rules: &ClientRules, path: &str| rules.code_loaded.iter().any(|glob| glob.matches(path));
+    for path in [
+        "assets/minecraft/textures/block/destroy_oit_stage_0.png",
+        "assets/minecraft/textures/palettes/trim/amethyst.png",
+        "assets/minecraft/textures/trims/entity/humanoid/bolt.png",
+    ] {
+        assert!(loaded(&rules, path), "{path}");
+    }
+    assert!(!loaded(
+        &older,
+        "assets/minecraft/textures/block/destroy_oit_stage_0.png"
+    ));
+}
+
 #[test]
 fn a_version_without_rules_gets_the_newest_with_a_warning() {
     let rules = ClientRules::for_version("1.21.4");
-    assert_eq!(rules.version, "26.2");
+    assert_eq!(rules.version, "26.3");
     assert_eq!(
         rules.warning.as_deref(),
-        Some("client version 1.21.4 has no rules; using the rules of 26.2")
+        Some("client version 1.21.4 has no rules; using the rules of 26.3")
     );
     assert_eq!(
-        rules.missing_sprite,
-        ClientRules::for_version("26.2").missing_sprite
+        rules,
+        ClientRules {
+            version: "26.3".into(),
+            warning: rules.warning.clone(),
+            ..ClientRules::for_version("26.3")
+        }
     );
 }
 
@@ -80,11 +114,12 @@ fn versions_order_their_numbers_as_numbers() {
     assert_eq!(version_order("1.21.10", "1.21.9"), Ordering::Greater);
 }
 
-/// Every non-comment line of `vanilla-code-loaded.txt` is a code-loaded pattern.
+/// Every non-comment line of `vanilla-code-loaded/26.2.txt` is a code-loaded pattern.
 #[test]
 fn code_loaded_patterns_are_the_data_file() {
     let rules = ClientRules::for_version("26.2");
-    let lines = CODE_LOADED
+    let lines = CODE_LOADED[0]
+        .1
         .lines()
         .filter(|line| !line.trim().is_empty() && !line.trim().starts_with('#'))
         .count();
