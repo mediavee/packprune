@@ -10,7 +10,7 @@ use packprune_config::packsquash::{self, Settings};
 use packprune_engine::run::{self, Artefact, DropIn, Quirks, Request, RunError, Squashed};
 
 use crate::ExitClass;
-use crate::commands::optimise::{self, VanillaArgs};
+use crate::commands::optimise;
 
 /// packprune's own config, when not `packprune.toml` beside the executable.
 const CONFIG_VARIABLE: &str = "PACKPRUNE_CONFIG";
@@ -93,11 +93,7 @@ fn squash(
         Ok(squashed) => report(&squashed, &drop_in.output, out),
         Err(error) => {
             writeln!(out, "! {}", one_line(&error.to_string()))?;
-            Ok(if error.is_refusal() {
-                ExitClass::Refused
-            } else {
-                ExitClass::Error
-            })
+            Ok(ExitClass::of(&error))
         }
     }
 }
@@ -126,20 +122,14 @@ fn read_settings(path: &Utf8Path, config: &OwnConfig) -> Result<Settings, Config
 /// config sets wins, its overrides come before the settings' globs.
 fn request(settings: &Settings, config: Utf8PathBuf) -> Result<Request, RunError> {
     let mut request = optimise::request(&optimise::Args {
-        pack: settings.input.clone(),
+        input: optimise::Input {
+            pack: settings.input.clone(),
+            config: Some(config),
+            ..optimise::Input::default()
+        },
         output: settings.output.clone(),
         passes: None,
-        config: Some(config),
-        profile: None,
-        threads: None,
         expect_report: None,
-        vanilla: VanillaArgs {
-            client_jar: None,
-            asset_index: None,
-        },
-        sources: Vec::new(),
-        keep: None,
-        prune_unused: Vec::new(),
     })?;
     let own = request.profile;
     let mut profile = settings.profile.clone();

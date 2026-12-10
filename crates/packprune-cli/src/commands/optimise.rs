@@ -1,7 +1,5 @@
 //! `packprune optimise`: the run, its summary on stdout.
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
-
 use camino::{Utf8Path, Utf8PathBuf};
 use packprune_config::{Config, PassSelection, Profile};
 use packprune_engine::run::reports::read_report;
@@ -9,12 +7,13 @@ use packprune_engine::run::{
     self, CacheAt, Expected, Registry, Request, RunError, SourceRequest, Summary, VanillaInputs,
 };
 
+use super::guarded;
 use crate::ExitClass;
 
 #[derive(Debug, clap::Args)]
 pub struct Args {
-    /// Pack directory or zip.
-    pub pack: Utf8PathBuf,
+    #[command(flatten)]
+    pub input: Input,
     /// Output zip.
     #[arg(short, long)]
     pub output: Utf8PathBuf,
@@ -22,6 +21,17 @@ pub struct Args {
     /// comma-separated; overrides the profile's `passes`.
     #[arg(long, value_delimiter = ',')]
     pub passes: Option<Vec<String>>,
+    /// `report.json` of an earlier `report` on the same inputs: refuse the run if the pack, client jar, asset index,
+    /// sources or the files to drop differ from it.
+    #[arg(long)]
+    pub expect_report: Option<Utf8PathBuf>,
+}
+
+/// What `optimise`, `check` and `report` analyse: the pack, the client it is read against and the usage sources.
+#[derive(Clone, Debug, Default, clap::Args)]
+pub struct Input {
+    /// Pack directory or zip.
+    pub pack: Utf8PathBuf,
     /// packprune.toml.
     #[arg(long)]
     pub config: Option<Utf8PathBuf>,
@@ -30,10 +40,6 @@ pub struct Args {
     /// Worker threads; the machine's cores by default.
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
     pub threads: Option<u32>,
-    /// `report.json` of an earlier `report` on the same inputs: refuse the run if the pack, client jar, asset index,
-    /// sources or the files to drop differ from it.
-    #[arg(long)]
-    pub expect_report: Option<Utf8PathBuf>,
     #[command(flatten)]
     pub vanilla: VanillaArgs,
     /// A usage source on its input, `<id>=<path>` (keep, configs, datapacks, nexo), repeatable; replaces
@@ -50,7 +56,7 @@ pub struct Args {
 }
 
 /// The client the views resolve over; `[vanilla]` of the config when absent.
-#[derive(Debug, clap::Args)]
+#[derive(Clone, Debug, Default, clap::Args)]
 pub struct VanillaArgs {
     /// Vanilla client jar of the target version.
     #[arg(long)]
@@ -61,11 +67,8 @@ pub struct VanillaArgs {
 }
 
 pub fn run(args: &Args) -> ExitClass {
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        request(args).and_then(|request| run::optimise(&request))
-    }));
-    match result {
-        Ok(Ok(summary)) => {
+    match guarded(|| request(args).and_then(|request| run::optimise(&request))) {
+        Ok(summary) => {
             print(&summary);
             if summary.exceeded.is_empty() {
                 ExitClass::Clean
@@ -73,17 +76,7 @@ pub fn run(args: &Args) -> ExitClass {
                 ExitClass::Findings
             }
         }
-        Ok(Err(error)) => {
-            let refused = error.is_refusal();
-            eprintln!("{}: {error}", if refused { "refused" } else { "error" });
-            if refused {
-                ExitClass::Refused
-            } else {
-                ExitClass::Error
-            }
-        }
-        // The panic hook printed where: a bug of the tool, never written output.
-        Err(_) => ExitClass::Error,
+        Err(class) => class,
     }
 }
 
@@ -166,9 +159,10 @@ impl Loaded {
 }
 
 pub(crate) fn request(args: &Args) -> Result<Request, RunError> {
-    let loaded = load(args.config.as_deref())?;
+    let input = &args.input;
+    let loaded = load(input.config.as_deref())?;
     let config = loaded.config.as_ref();
-    let mut profile = profile(config, args.profile.as_deref())?;
+    let mut profile = profile(config, input.profile.as_deref())?;
     if let Some(passes) = &args.passes {
         profile.passes = Some(match passes.as_slice() {
             [preset] if preset == "lossless" || preset == "none" => {
@@ -177,12 +171,12 @@ pub(crate) fn request(args: &Args) -> Result<Request, RunError> {
             names => PassSelection::Names(names.to_vec()),
         });
     }
-    if args.threads.is_some() {
-        profile.threads = args.threads;
+    if input.threads.is_some() {
+        profile.threads = input.threads;
     }
     let configured = config.map(|config| &config.sources);
     let mut sources = Vec::new();
-    if args.sources.is_empty() && args.keep.is_none() {
+    if input.sources.is_empty() && input.keep.is_none() {
         if let Some(configured) = configured {
             let mut add = |id: &str, path: &str| {
                 sources.push(SourceRequest {
@@ -202,13 +196,13 @@ pub(crate) fn request(args: &Args) -> Result<Request, RunError> {
                 .for_each(|path| add("datapacks", path));
         }
     } else {
-        if let Some(keep) = &args.keep {
+        if let Some(keep) = &input.keep {
             sources.push(SourceRequest {
                 id: "keep".into(),
                 path: keep.clone(),
             });
         }
-        for source in &args.sources {
+        for source in &input.sources {
             let Some((id, path)) = source.split_once('=').filter(|(id, _)| !id.is_empty()) else {
                 return Err(RunError::Refused(format!(
                     "--source {source}: expected <id>=<path>"
@@ -220,18 +214,18 @@ pub(crate) fn request(args: &Args) -> Result<Request, RunError> {
             });
         }
     }
-    let prune_unused = if args.prune_unused.is_empty() {
+    let prune_unused = if input.prune_unused.is_empty() {
         configured
             .map(|sources| sources.prune_unused.clone())
             .unwrap_or_default()
     } else {
-        args.prune_unused.clone()
+        input.prune_unused.clone()
     };
     let cache = config.map(|config| &config.cache);
     Ok(Request {
-        input: args.pack.clone(),
+        input: input.pack.clone(),
         output: args.output.clone(),
-        vanilla: loaded.vanilla(&args.vanilla)?,
+        vanilla: loaded.vanilla(&input.vanilla)?,
         sources,
         prune_unused,
         profile,
@@ -372,20 +366,13 @@ mod tests {
 
     fn args(pack: &Utf8PathBuf, output: &Utf8PathBuf) -> Args {
         Args {
-            pack: pack.clone(),
+            input: Input {
+                pack: pack.clone(),
+                ..Input::default()
+            },
             output: output.clone(),
             passes: None,
-            config: None,
-            profile: None,
-            threads: None,
             expect_report: None,
-            vanilla: VanillaArgs {
-                client_jar: None,
-                asset_index: None,
-            },
-            sources: Vec::new(),
-            keep: None,
-            prune_unused: Vec::new(),
         }
     }
 
@@ -440,7 +427,7 @@ mod tests {
         let (pack, output) = (temp(&dir, "evil.zip"), temp(&dir, "out.zip"));
         std::fs::write(&pack, zip_named("assets/../evil")).unwrap();
         let mut args = args(&pack, &output);
-        args.vanilla.client_jar = Some(client_jar(&dir));
+        args.input.vanilla.client_jar = Some(client_jar(&dir));
         let error = request(&args)
             .and_then(|request| run::optimise(&request))
             .unwrap_err();
@@ -460,7 +447,7 @@ mod tests {
     fn a_missing_input_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let mut args = args(&temp(&dir, "absent.zip"), &temp(&dir, "out.zip"));
-        args.vanilla.client_jar = Some(client_jar(&dir));
+        args.input.vanilla.client_jar = Some(client_jar(&dir));
         assert_eq!(run(&args), ExitClass::Refused);
     }
 
@@ -481,8 +468,8 @@ mod tests {
             .join("packprune.toml");
         assert!(relative.is_relative(), "{relative}");
         let mut args = args(&temp(&dir, "in"), &temp(&dir, "out.zip"));
-        args.vanilla.client_jar = Some(client_jar(&dir));
-        args.config = Some(relative);
+        args.input.vanilla.client_jar = Some(client_jar(&dir));
+        args.input.config = Some(relative);
 
         let request = request(&args).unwrap();
 
@@ -501,8 +488,8 @@ mod tests {
         )
         .unwrap();
         let mut args = args(&temp(&dir, "in"), &temp(&dir, "out.zip"));
-        args.vanilla.client_jar = Some(client_jar(&dir));
-        args.config = Some(config);
+        args.input.vanilla.client_jar = Some(client_jar(&dir));
+        args.input.config = Some(config);
 
         let Err(error) = request(&args) else {
             panic!("refused at load");
