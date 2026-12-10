@@ -112,8 +112,8 @@ fn nexo_fixture_usages() {
             .filter(|u| u.location.starts_with("items/arms.yml:"))
             .all(|u| u.declares.is_some())
     );
-    // Nexo reads textures, models and sound files only to build the pack; the server sends the other kinds, and a
-    // camera overlay, to players by name.
+    // Nexo reads textures, models and sound files only to build the pack; the server sends the other kinds, a
+    // camera overlay and an animated glyph's gui sprite to players by name.
     use packprune_graph::UsageKind::{Equipment, Font, ItemDefinition, SoundEvent, TooltipStyle};
     for u in &usages {
         let runtime = matches!(
@@ -122,7 +122,8 @@ fn nexo_fixture_usages() {
         ) || u
             .reason
             .as_deref()
-            .is_some_and(|r| r.ends_with("camera_overlay"));
+            .is_some_and(|r| r.ends_with("camera_overlay"))
+            || u.atlas.is_some();
         let resolved = !u
             .reason
             .as_deref()
@@ -362,6 +363,57 @@ fn yaml_duplicates_preserve_config_tuples_and_nexo_last_non_null() {
     assert_eq!(
         format(&usages, &cx),
         "font | fx:other |  | glyphs/a.yml:4 | glyph b font\nfont | fx:last |  | glyphs/a.yml:6 | glyph a font\nsprite | fx:last |  | glyphs/a.yml:9 | glyph a texture\n"
+    );
+}
+
+/// A `gif` glyph runs as a gui sprite unless its `type` says otherwise, it sets a `height` or an `ascent`, or the
+/// settings make shader the default; in shader mode Nexo draws it in its own font, which names the texture.
+#[test]
+fn nexo_gif_glyphs_follow_their_animation_mode() {
+    let cx = RunCx::default();
+    let temp = tempfile::tempdir().unwrap();
+    let root = Utf8Path::from_path(temp.path()).unwrap();
+    fs::create_dir(root.join("glyphs")).unwrap();
+    fs::write(
+        root.join("glyphs/a.yml"),
+        "plain:\n  gif: fx:anim/plain.gif\n  font: fx:hud\n\
+         sized:\n  gif: fx:anim/sized\n  height: 8\n\
+         shader:\n  gif: anim/shader\n  type: Shader\n\
+         sprite:\n  gif: fx:anim/sprite\n  ascent: 7\n  type: SPRITE\n\
+         bad:\n  gif: FX:Bad\n",
+    )
+    .unwrap();
+    let usages = nexo::open(root, &cx).unwrap().collect().unwrap().usages;
+    assert_eq!(
+        format(&usages, &cx),
+        "sprite | fx:anim/plain | minecraft:gui | glyphs/a.yml:2 | glyph plain gif, sent to players as a gui sprite\n\
+         font | nexo:gifs/sized |  | glyphs/a.yml:4 | glyph sized: the font Nexo draws the gif frames in\n\
+         sprite | fx:anim/sized |  | glyphs/a.yml:5 | glyph sized gif frames\n\
+         font | nexo:gifs/shader |  | glyphs/a.yml:7 | glyph shader: the font Nexo draws the gif frames in\n\
+         sprite | minecraft:anim/shader |  | glyphs/a.yml:8 | glyph shader gif frames\n\
+         sprite | fx:anim/sprite | minecraft:gui | glyphs/a.yml:11 | glyph sprite gif, sent to players as a gui sprite\n\
+         sprite | FX:Bad |  | glyphs/a.yml:15 | unresolvable: glyph bad gif is not a resource id: a placeholder or an invalid key\n"
+    );
+    let weak: Vec<bool> = usages.iter().map(|u| u.weak).collect();
+    assert_eq!(weak, [false, false, true, false, true, false, false]);
+
+    fs::write(
+        root.join("settings.yml"),
+        "Glyphs:\n  default_gif_type: shader\n",
+    )
+    .unwrap();
+    let usages = nexo::open(root, &cx).unwrap().collect().unwrap().usages;
+    assert!(
+        format(&usages, &cx).starts_with(
+            "font | nexo:gifs/plain |  | glyphs/a.yml:1 | glyph plain: the font Nexo draws the gif frames in\n\
+             sprite | fx:anim/plain |  | glyphs/a.yml:2 | glyph plain gif frames\n"
+        ),
+        "{}",
+        format(&usages, &cx)
+    );
+    assert!(
+        usages.iter().any(|u| u.atlas.is_some()),
+        "type: SPRITE wins"
     );
 }
 
@@ -776,6 +828,39 @@ fn nexo_usages_follow_the_mappings_of_the_obfuscated_pack() {
     ] {
         assert!(rows.contains(row), "{row}in\n{rows}");
     }
+}
+
+/// Nexo obfuscates a gif glyph's gui sprite only when its mappings already name the texture; the usage then names
+/// the new sprite in the same atlas.
+#[test]
+fn a_mapped_nexo_gif_sprite_follows_the_mappings() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = Utf8Path::from_path(temp.path()).unwrap();
+    fs::create_dir_all(root.join("Nexo/glyphs")).unwrap();
+    fs::create_dir_all(root.join("Nexo/pack/.deobfCachedPacks")).unwrap();
+    fs::write(
+        root.join("Nexo/glyphs/ui.yml"),
+        "spin:\n  gif: fx:font/spin\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Nexo/pack/.deobfCachedPacks/aaaa.mappings.json"),
+        json!({"textures": {"fx:font/spin.png": "fx:9a0c.png"}}).to_string(),
+    )
+    .unwrap();
+    let pack = root.join("pack");
+    fs::create_dir_all(pack.join("assets/fx/textures")).unwrap();
+    fs::write(pack.join("assets/fx/textures/9a0c.png"), "png").unwrap();
+    let pack = packprune_pack::PackInput::open(&pack, &packprune_pack::Limits::default()).unwrap();
+    let cx = RunCx::default();
+    let mut source = nexo::open(&root.join("Nexo"), &cx).unwrap();
+
+    assert_eq!(source.bind_pack(&pack), None);
+    assert_eq!(
+        format(&source.collect().unwrap().usages, &cx),
+        "sprite | fx:9a0c | minecraft:gui | glyphs/ui.yml:2 | glyph spin gif, sent to players as a gui sprite, obfuscated by Nexo from fx:font/spin (aaaa.mappings.json)\n\
+         sprite | fx:font/spin | minecraft:gui | glyphs/ui.yml:2 | glyph spin gif, sent to players as a gui sprite | quiet\n"
+    );
 }
 
 #[test]
