@@ -251,11 +251,15 @@ Each pass checks its options at config load with the reader it runs with; `packp
   down to `cache.max_bytes` counted by on-disk allocated size (`st_blocks * 512` on Unix, 4 KiB-rounded
   length elsewhere). The location is `PACKPRUNE_CACHE`, else `[cache] dir`, else `.packprune-cache` beside
   the config; without a config or the variable, there is no cache.
-- **Input limits.** Defaults: 262 144 entries, 2 GiB in total, 512 MiB per entry, an inflated/compressed
-  ratio of at most 1 000 for entries over 1 MiB, and an inflated size equal to the declared size. Paths must be
+- **Input limits.** Defaults: 262 144 entries, 2 GiB in total, 512 MiB per entry, and an inflated/compressed
+  ratio of at most 1 000 for entries over 1 MiB, measured on the inflated bytes. Paths must be
   UTF-8, `/`-separated and relative, with no `\`, NUL, drive prefix, or `.`/`..` segment. Duplicate paths,
-  encrypted entries, methods other than stored and deflate, and symlinks in a directory input are refused.
-  Each refusal names the entry and exits 2. `[input.limits]` raises a limit.
+  encrypted entries, methods other than stored and deflate, directory entries with content, and symlinks in a
+  directory input are refused. Each refusal names the entry and exits 2. `[input.limits]` raises a limit.
+- **Zips as the client reads them.** A zip is read as `java.util.zip.ZipFile` (Java 25) reads it: the end
+  record's size, offset and comment length, then the central directory. Fields Java never reads may hold
+  anything, as "protected" packs (PackSquash's `disregard`) set them: disk numbers, entry counts, CRCs,
+  declared sizes, and local headers apart from their signature and lengths. An archive Java refuses is refused.
 - **Panics are bugs.** User input never panics (the fuzz targets check it); the drop-in catches a panic and
   falls back as for any failure of that step.
 

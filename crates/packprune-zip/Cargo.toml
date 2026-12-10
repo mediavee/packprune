@@ -16,11 +16,11 @@ memmap2.workspace = true
 rayon.workspace = true
 sha1.workspace = true
 thiserror.workspace = true
-zip.workspace = true
 zopfli.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+zip.workspace = true
 
 [lints]
 workspace = true

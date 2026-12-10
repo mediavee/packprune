@@ -15,6 +15,7 @@ struct Member<'a> {
     flags: u16,
     crc: u32,
     extra: Vec<u8>,
+    comment: Vec<u8>,
 }
 
 impl<'a> Member<'a> {
@@ -27,6 +28,7 @@ impl<'a> Member<'a> {
             flags: 0,
             crc: crc32fast::hash(bytes),
             extra: Vec::new(),
+            comment: Vec::new(),
         }
     }
 
@@ -71,11 +73,18 @@ fn fixture(members: &[Member<'_>]) -> Vec<u8> {
         u32s(&mut out, &[m.crc, m.bytes.len() as u32, m.size]);
         u16s(
             &mut out,
-            &[m.name.len() as u16, m.extra.len() as u16, 0, 0, 0],
+            &[
+                m.name.len() as u16,
+                m.extra.len() as u16,
+                m.comment.len() as u16,
+                0,
+                0,
+            ],
         );
         u32s(&mut out, &[0, offset]);
         out.extend(m.name);
         out.extend(&m.extra);
+        out.extend(&m.comment);
     }
     let size = out.len() as u32 - start;
     u32s(&mut out, &[0x06054b50]);
@@ -135,17 +144,14 @@ fn a_selected_read_keeps_only_what_it_selects_yet_checks_every_entry() {
     assert_eq!(files.keys().collect::<Vec<_>>(), ["assets/a.txt"]);
     assert_eq!(files["assets/a.txt"], b"kept");
 
-    let mut lying = class();
-    lying.size = 1;
-    let mut corrupt = class();
-    corrupt.crc ^= 1;
+    let mut truncated = class();
+    truncated.bytes.pop();
     let too_big = Limits {
         max_entry_bytes: 5,
         ..Limits::default()
     };
     for (members, limits, reason) in [
-        (vec![kept(), lying], Limits::default(), "size"),
-        (vec![kept(), corrupt], Limits::default(), "checksum"),
+        (vec![kept(), truncated], Limits::default(), "deflate"),
         (vec![kept(), class()], too_big, "entry size"),
     ] {
         match read(members, &limits) {
@@ -214,7 +220,7 @@ fn refuses_entry_count_including_directory_records() {
 }
 
 #[test]
-fn refuses_entry_and_total_sizes_before_inflation() {
+fn refuses_entry_and_total_sizes_by_name() {
     let bytes = fixture(&[
         Member::stored(b"first", b"123"),
         Member::stored(b"second", b"456"),
@@ -279,45 +285,97 @@ fn ratio_threshold_and_limit_are_inclusive() {
     );
     let mut empty_compressed = Member::stored(b"zero-compressed", b"");
     empty_compressed.size = 2;
-    refused(
+    let files = read_fixture(
         &fixture(&[empty_compressed]),
         &Limits {
             ratio_min_entry_bytes: 1,
             ..Limits::default()
         },
-        "zero-compressed",
-        "ratio",
-    );
+    )
+    .unwrap();
+    assert_eq!(files["zero-compressed"], b"");
 }
 
 #[test]
-fn refuses_lying_sizes_in_both_directions_and_checks_crc() {
+fn reads_entries_whatever_their_declared_size_and_crc() {
+    // PackSquash's obfuscation writes such sizes and XORs every CRC; ZipFile reads neither.
+    let content = vec![b'a'; 8192];
     for deflate in [false, true] {
-        for size in [1, 8193] {
+        for size in [0, 1, 4096 + 17, 8193, 0xFFFF_FF7F] {
             let mut m = if deflate {
-                Member::deflated(b"liar", &vec![b'a'; 8192])
+                Member::deflated(b"liar", &content)
             } else {
-                Member::stored(b"liar", &vec![b'a'; 8192])
+                Member::stored(b"liar", &content)
             };
             m.size = size;
-            refused(&fixture(&[m]), &Limits::default(), "liar", "size");
+            m.crc ^= 0x5A5A_5A5A;
+            let files = read_fixture(&fixture(&[m]), &Limits::default()).unwrap();
+            assert_eq!(files["liar"], content, "deflate {deflate}, size {size}");
         }
     }
-    let mut m = Member::deflated(b"corrupt", b"hello world");
-    m.crc ^= 1;
-    refused(&fixture(&[m]), &Limits::default(), "corrupt", "checksum");
+}
+
+#[test]
+fn limits_apply_to_inflated_bytes_whatever_the_declared_size() {
+    let mut bomb = Member::deflated(b"bomb", &vec![0; 4 << 20]);
+    bomb.size = 1;
+    refused(
+        &fixture(&[bomb]),
+        &Limits {
+            max_ratio: 10,
+            ratio_min_entry_bytes: 1024,
+            ..Limits::default()
+        },
+        "bomb",
+        "ratio",
+    );
+    let mut large = Member::deflated(b"large", &xorshift_bytes(4096, 7));
+    large.size = 1;
+    refused(
+        &fixture(&[large]),
+        &Limits {
+            max_entry_bytes: 4095,
+            ..Limits::default()
+        },
+        "large",
+        "entry size",
+    );
+    // Past 16 entries they inflate in parallel; the refusal still names the entry where the in-order total crosses.
+    let names: Vec<_> = (0..40).map(|i| format!("e{i:02}")).collect();
+    let members: Vec<_> = names
+        .iter()
+        .map(|name| {
+            let mut m = Member::deflated(name.as_bytes(), &[b'x'; 10]);
+            m.size = 0;
+            m
+        })
+        .collect();
+    let bytes = fixture(&members);
+    for _ in 0..8 {
+        refused(
+            &bytes,
+            &Limits {
+                max_total_bytes: 105,
+                ..Limits::default()
+            },
+            "e10",
+            "total size",
+        );
+    }
 }
 
 #[test]
 fn refuses_encryption_and_unknown_methods_by_name() {
-    let mut encrypted = Member::stored(b"secret", b"secret");
-    encrypted.flags = 1;
-    refused(
-        &fixture(&[encrypted]),
-        &Limits::default(),
-        "secret",
-        "encrypted",
-    );
+    for flags in [1, 0x40] {
+        let mut encrypted = Member::stored(b"secret", b"secret");
+        encrypted.flags = flags;
+        refused(
+            &fixture(&[encrypted]),
+            &Limits::default(),
+            "secret",
+            "encrypted",
+        );
+    }
     for method in [12, 99, 65535] {
         let mut unknown = Member::stored(b"unsupported", b"data");
         unknown.method = method;
@@ -588,26 +646,249 @@ fn stale_partial_is_replaced_and_removed_on_publication_failure() {
 }
 
 #[test]
-fn refuses_unicode_extra_fields_that_change_java_paths() {
+fn takes_the_central_name_and_ignores_unicode_path_extra_fields_as_java_does() {
     let mut member = Member::stored(b"safe", b"bytes");
     let mut value = vec![1];
     value.extend(crc32fast::hash(b"safe").to_le_bytes());
     value.extend(b"../unsafe");
     u16s(&mut member.extra, &[0x7075, value.len() as u16]);
     member.extra.extend(value);
-    refused(&fixture(&[member]), &Limits::default(), "safe", "path");
+    let files = read_fixture(&fixture(&[member]), &Limits::default()).unwrap();
+    assert_eq!(files.keys().collect::<Vec<_>>(), ["safe"]);
+}
+
+/// The end record's offset in a fixture, which has no archive comment.
+fn end_of(bytes: &[u8]) -> usize {
+    bytes.len() - 22
+}
+
+fn put16(bytes: &mut [u8], at: usize, value: u16) {
+    bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
+}
+
+fn put32(bytes: &mut [u8], at: usize, value: u32) {
+    bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+fn two_files() -> Vec<u8> {
+    fixture(&[
+        Member::stored(b"first", b"1"),
+        Member::deflated(b"second", b"two two two"),
+    ])
+}
+
+fn assert_two_files(bytes: &[u8]) {
+    let files = read_fixture(bytes, &Limits::default()).unwrap();
+    assert_eq!(files.len(), 2);
+    assert_eq!(files["first"], b"1");
+    assert_eq!(files["second"], b"two two two");
 }
 
 #[test]
-fn refuses_central_records_omitted_from_the_declared_count() {
-    let mut bytes = fixture(&[
-        Member::stored(b"first", b"1"),
-        Member::stored(b"hidden", b"2"),
-    ]);
-    let end = bytes.len() - 22;
-    bytes[end + 8..end + 10].copy_from_slice(&1_u16.to_le_bytes());
-    bytes[end + 10..end + 12].copy_from_slice(&1_u16.to_le_bytes());
-    refused(&bytes, &Limits::default(), "hidden", "indexed");
+fn reads_end_records_whatever_their_disk_numbers_and_entry_counts() {
+    // ZipFile reads only the end record's size, offset and comment length, and bounds the count by the size.
+    for (at, value) in [(4, 0xFFFF), (6, 0xFFFF), (4, 1), (6, 7)] {
+        let mut bytes = two_files();
+        let end = end_of(&bytes);
+        put16(&mut bytes, end + at, value);
+        assert_two_files(&bytes);
+    }
+    for count in [0, 1] {
+        let mut bytes = two_files();
+        let end = end_of(&bytes);
+        put16(&mut bytes, end + 8, count);
+        put16(&mut bytes, end + 10, count);
+        assert_two_files(&bytes);
+    }
+    // A count above the records is accepted up to the directory size over 46 bytes.
+    let name = "n".repeat(100);
+    let mut more = fixture(&[Member::stored(name.as_bytes(), b"x")]);
+    let end = end_of(&more);
+    put16(&mut more, end + 8, 3);
+    put16(&mut more, end + 10, 3);
+    assert_eq!(
+        read_fixture(&more, &Limits::default()).unwrap()[&name],
+        b"x"
+    );
+}
+
+#[test]
+fn reads_a_prefix_before_the_first_local_header_and_bytes_after_the_end_record() {
+    let mut prefixed = b"PK\x05\x06".to_vec();
+    prefixed.extend(two_files());
+    assert_two_files(&prefixed);
+
+    // A comment length short of the file's end is accepted once the record points at real headers.
+    let mut trailing = two_files();
+    trailing.extend(b"trailing bytes");
+    assert_two_files(&trailing);
+    let mut short_comment = two_files();
+    let end = end_of(&short_comment);
+    put16(&mut short_comment, end + 20, 3);
+    short_comment.extend(b"comment and more");
+    assert_two_files(&short_comment);
+}
+
+#[test]
+fn refuses_end_records_java_refuses() {
+    let refused_archive = |bytes: &[u8], reason: &str| match read_fixture(bytes, &Limits::default())
+    {
+        Err(ZipError::Refused { why, .. }) => {
+            assert!(why.contains(reason), "{why:?} does not contain {reason:?}");
+        }
+        other => panic!("expected a refusal for {reason}, got {other:?}"),
+    };
+    let mut long_comment = two_files();
+    let end = end_of(&long_comment);
+    put16(&mut long_comment, end + 20, 64);
+    long_comment.extend(b"short");
+    refused_archive(&long_comment, "comment");
+
+    let base = two_files();
+    let end = end_of(&base);
+    let size = u32::from_le_bytes(base[end + 12..end + 16].try_into().unwrap());
+    let offset = u32::from_le_bytes(base[end + 16..end + 20].try_into().unwrap());
+    for (at, value, reason) in [(12, end as u32 + 1, "size"), (16, offset + 1, "offset")] {
+        let mut bytes = base.clone();
+        put32(&mut bytes, end + at, value);
+        refused_archive(&bytes, reason);
+    }
+    let mut count = base.clone();
+    put16(&mut count, end + 10, (size / 46 + 1) as u16);
+    refused_archive(&count, "count");
+    // The central directory must end exactly where its size says.
+    let mut padded = base[..end].to_vec();
+    padded.extend([0; 4]);
+    padded.extend(&base[end..]);
+    put32(&mut padded, end + 4 + 12, size + 4);
+    refused_archive(&padded, "truncated central directory");
+    let mut signature = base;
+    signature[offset as usize] = b'X';
+    refused_archive(&signature, "signature");
+}
+
+#[test]
+fn reads_entries_whatever_their_local_header_holds() {
+    // Only the local header's signature, name length and extra length are read.
+    let mut bytes = two_files();
+    for local in [0, 30 + 5 + 1] {
+        put16(&mut bytes, local + 4, 0);
+        put16(&mut bytes, local + 6, 1);
+        put16(&mut bytes, local + 8, 99);
+        put32(&mut bytes, local + 14, 0xDEAD_BEEF);
+        put32(&mut bytes, local + 18, 0);
+        put32(&mut bytes, local + 22, 0xFFFF_FF7F);
+        bytes[local + 30] = b'X';
+    }
+    assert_two_files(&bytes);
+    let mut signature = two_files();
+    signature[0] = b'X';
+    refused(&signature, &Limits::default(), "first", "local file header");
+}
+
+#[test]
+fn checks_central_disk_numbers_and_zip64_fields_as_java_does() {
+    let central = |bytes: &[u8]| {
+        let end = end_of(bytes);
+        u32::from_le_bytes(bytes[end + 16..end + 20].try_into().unwrap()) as usize
+    };
+    let mut disk = two_files();
+    let at = central(&disk);
+    put16(&mut disk, at + 34, 0xFFFE);
+    assert_two_files(&disk);
+    put16(&mut disk, at + 34, 0xFFFF);
+    refused(&disk, &Limits::default(), "first", "ZIP64");
+
+    let zip64 = |extra: &[u8]| {
+        let mut m = Member::stored(b"big", b"zip64 sizes");
+        m.size = u32::MAX;
+        m.extra = extra.to_vec();
+        fixture(&[m])
+    };
+    let mut extra = Vec::new();
+    u16s(&mut extra, &[1, 8]);
+    extra.extend(11_u64.to_le_bytes());
+    let files = read_fixture(&zip64(&extra), &Limits::default()).unwrap();
+    assert_eq!(files["big"], b"zip64 sizes");
+    let mut wrong = Vec::new();
+    u16s(&mut wrong, &[1, 16]);
+    wrong.extend([0; 16]);
+    refused(&zip64(&wrong), &Limits::default(), "big", "ZIP64");
+    refused(&zip64(&[]), &Limits::default(), "big", "ZIP64");
+    let mut overrun = Vec::new();
+    u16s(&mut overrun, &[0x5455, 9]);
+    refused(&zip64(&overrun), &Limits::default(), "big", "extra field");
+}
+
+#[test]
+fn refuses_broken_deflate_streams_and_comments_java_cannot_read() {
+    let mut truncated = Member::deflated(b"cut", &xorshift_bytes(4096, 3));
+    truncated.bytes.truncate(truncated.bytes.len() / 2);
+    refused(&fixture(&[truncated]), &Limits::default(), "cut", "deflate");
+    let mut corrupt = Member::deflated(b"corrupt", b"hello");
+    corrupt.bytes = vec![0xFF; 8];
+    refused(
+        &fixture(&[corrupt]),
+        &Limits::default(),
+        "corrupt",
+        "deflate",
+    );
+    // Bytes after the stream's last block are never read.
+    let mut padded = Member::deflated(b"padded", b"hello");
+    padded.bytes.extend(b"padding");
+    let files = read_fixture(&fixture(&[padded]), &Limits::default()).unwrap();
+    assert_eq!(files["padded"], b"hello");
+    let mut comment = Member::stored(b"commented", b"x");
+    comment.comment = b"bad\xff".to_vec();
+    refused(
+        &fixture(&[comment]),
+        &Limits::default(),
+        "commented",
+        "comment",
+    );
+}
+
+#[test]
+fn refuses_directory_entries_with_content() {
+    // ZipFile.getEntry("a.png") falls back to "a.png/", which the client's listing skips: no pack file can say that.
+    refused(
+        &fixture(&[Member::stored(b"a.png/", b"png")]),
+        &Limits::default(),
+        "a.png/",
+        "directory entry has content",
+    );
+    let empty_deflate = fixture(&[Member::deflated(b"dir/", b"")]);
+    assert!(
+        read_fixture(&empty_deflate, &Limits::default())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+fn testdata(name: &str) -> Vec<u8> {
+    fs::read(
+        Utf8Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("testdata")
+            .join(name),
+    )
+    .unwrap()
+}
+
+#[test]
+fn reads_packsquash_obfuscated_zips_as_java_does() {
+    // PackSquash 0.4.1 on one pack: zip_spec_conformance_level 'high', then 'disregard' (disk 0xFFFF, entry counts
+    // off, XORed CRCs, false sizes, scrambled local headers), then 'disregard' with size_increasing_zip_obfuscation.
+    let high = read_fixture(&testdata("packsquash-high.zip"), &Limits::default()).unwrap();
+    assert_eq!(high.len(), 19);
+    let disregard =
+        read_fixture(&testdata("packsquash-disregard.zip"), &Limits::default()).unwrap();
+    assert_eq!(disregard, high);
+    refused(
+        &testdata("packsquash-disregard-concealed.zip"),
+        &Limits::default(),
+        "pack.mcmeta/",
+        "directory entry has content",
+    );
 }
 
 #[test]
@@ -1133,5 +1414,71 @@ fn zopfli_beats_libdeflate_and_round_trips_compressible_payloads() {
             .read_to_end(&mut inflated)
             .expect("valid raw deflate stream");
         assert_eq!(inflated, input, "{label}: round-trip mismatch");
+    }
+}
+
+/// One local record of `len` deflated zeros that `entries` central records all point at, each declaring `declared`.
+fn overlapping(entries: usize, len: usize, declared: u32) -> Vec<u8> {
+    let member = Member::deflated(b"b", &vec![0; len]);
+    let mut out = Vec::new();
+    u32s(&mut out, &[0x04034b50]);
+    u16s(&mut out, &[20, 0, 8, 0, 0x0041]);
+    u32s(
+        &mut out,
+        &[member.crc, member.bytes.len() as u32, len as u32],
+    );
+    u16s(&mut out, &[1, 0]);
+    out.extend(b"b");
+    out.extend(&member.bytes);
+    let start = out.len() as u32;
+    for i in 0..entries {
+        let name = format!("e{i:04}");
+        u32s(&mut out, &[0x02014b50]);
+        u16s(&mut out, &[20, 20, 0, 8, 0, 0x0041]);
+        u32s(&mut out, &[member.crc, member.bytes.len() as u32, declared]);
+        u16s(&mut out, &[name.len() as u16, 0, 0, 0, 0]);
+        u32s(&mut out, &[0, 0]);
+        out.extend(name.as_bytes());
+    }
+    let size = out.len() as u32 - start;
+    u32s(&mut out, &[0x06054b50]);
+    u16s(&mut out, &[0, 0, entries as u16, entries as u16]);
+    u32s(&mut out, &[size, start]);
+    u16s(&mut out, &[0]);
+    out
+}
+
+#[test]
+fn overlapping_entries_stop_inflating_at_the_total_limit() {
+    const MIB: u64 = 1 << 20;
+    let limits = Limits {
+        max_total_bytes: 4 * MIB,
+        max_entry_bytes: 8 * MIB,
+        max_ratio: u32::MAX,
+        ..Limits::default()
+    };
+    let dir = tempdir().unwrap();
+    let path = Utf8Path::from_path(dir.path()).unwrap().join("bomb.zip");
+    // Each thread may finish the 64 KiB step it is in; the in-order pass then stops at the total again.
+    let bound =
+        2 * limits.max_total_bytes + 2 * (rayon::current_num_threads() as u64 + 1) * (64 << 10);
+    for declared in [8 * MIB as u32, 0] {
+        fs::write(&path, overlapping(64, 8 * MIB as usize, declared)).unwrap();
+        for keep in [true, false] {
+            let inflated = std::sync::atomic::AtomicU64::new(0);
+            let result = reader::read(&path, &limits, &|_| keep, true, &inflated);
+            match result {
+                Err(ZipError::Refused { entry, why }) => {
+                    assert_eq!(entry, "e0000");
+                    assert!(why.contains("total size"), "{why}");
+                }
+                other => panic!("expected the total refused, got {other:?}"),
+            }
+            let inflated = inflated.into_inner();
+            assert!(
+                inflated <= bound,
+                "declared {declared}, keep {keep}: inflated {inflated} bytes, bound {bound}"
+            );
+        }
     }
 }
