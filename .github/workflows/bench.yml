@@ -16,7 +16,8 @@ concurrency:
 jobs:
   bench:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # The Faithful packs take up to 39 minutes with the corpus tests.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
