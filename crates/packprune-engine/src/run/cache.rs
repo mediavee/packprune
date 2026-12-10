@@ -90,7 +90,10 @@ impl Cache {
     ) -> Option<T> {
         let store = self.store.as_ref()?;
         let value = store
-            .get(&Key::derive(&self.build, step, options, inputs))
+            .get(
+                &self.build,
+                &Key::derive(&self.build, step, options, inputs),
+            )
             .and_then(|bytes| decode(&bytes));
         let counter = if value.is_some() {
             &self.hits
@@ -104,7 +107,11 @@ impl Cache {
     /// A failed write costs the next run its hit, not this run its output: it is logged and the run goes on.
     pub(crate) fn put(&self, step: &str, options: &[u8], inputs: &[[u8; 32]], value: &[u8]) {
         if let Some(store) = self.store.as_ref().filter(|_| !self.read_only)
-            && let Err(error) = store.put(&Key::derive(&self.build, step, options, inputs), value)
+            && let Err(error) = store.put(
+                &self.build,
+                &Key::derive(&self.build, step, options, inputs),
+                value,
+            )
         {
             tracing::warn!(%error, step, "cache write failed");
         }
@@ -123,10 +130,10 @@ impl Cache {
         )
     }
 
-    /// Least recently written entries out, down to the configured size.
+    /// Drops entries from other builds first, then least recently written entries down to the configured size.
     pub(crate) fn evict(&self) {
         if let Some(store) = self.store.as_ref().filter(|_| !self.read_only)
-            && let Err(error) = store.evict()
+            && let Err(error) = store.evict(&self.build)
         {
             tracing::warn!(%error, "cache eviction failed");
         }

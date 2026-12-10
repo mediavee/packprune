@@ -68,7 +68,7 @@ Then **restart the server**: `nexo reload pack` does not reread `executable_path
 - With obfuscation, the `nexo` source reads Nexo's mappings and follows the new names
   ([details](configuration.md#nexo)). Keep `Pack.obfuscation.cache: true`: without it Nexo writes no mappings.
 - packprune's own cache is `.packprune-cache` beside its config. A new binary never reuses an old one's
-  entries.
+  entries, and drops them on eviction.
 - The last report is in `reports/latest/` beside the config.
 
 ## When something fails

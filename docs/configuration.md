@@ -214,7 +214,8 @@ atlas_ram_mib = 96
 font_mib = 64
 ```
 
-- **Cache:** content-addressed, so an unchanged file is not optimised again.
+- **Cache:** content-addressed, so an unchanged file is not optimised again. `max_bytes` caps the on-disk
+  allocated size of the current build's entries; eviction drops entries from older builds first.
 - **Budgets:** `optimise` and `check` exit 1 when one is exceeded. Atlas and font budgets are client memory
   estimates; `atlas_gpu_mib` is the atlases' GPU memory with the default texture filtering, not anisotropic, and
   `atlas_ram_mib` the native RAM of their decoded sprites, which the client keeps until the next resource reload

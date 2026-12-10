@@ -231,13 +231,16 @@ Each pass checks its options at config load with the reader it runs with; `packp
   (`min_ssim`, `max_delta` for images; `max_lsd`, `min_snr` for sounds) keep the original file when they are
   exceeded, and the oracle reports what changed for the player.
 - **Content-addressed cache.** Keys are `blake3(build, step, canonical options, input digests)`, where
-  `build` is the blake3 of the running executable, so a rebuild never reads another build's entries. Cached
-  steps: file optimiser outputs (content, path, kind, quirks, options), zip entry compression (content,
-  class, effort), the vanilla index (jar digest), per-file usages of the configs source, the token memo
-  and the oracle memo. Whole-pack passes always rerun. Entries are written to a temporary file and renamed. A
-  corrupt entry is a miss, and a failed write is logged without failing the run. The location is
-  `PACKPRUNE_CACHE`, else `[cache] dir`, else `.packprune-cache` beside the config; without a config or the
-  variable, there is no cache.
+  `build` is the blake3 of the running executable, so a rebuild never reads another build's entries. Entries
+  live under `v2/<build digest>/<2 hex>/<62 hex>`, written to a temporary file and renamed. Cached steps: file
+  optimiser outputs (content, path, kind, quirks, options), zip entry compression (content, class, effort),
+  the vanilla index (jar digest), per-file usages of the configs source, the token memo and the oracle memo.
+  Whole-pack passes always rerun. A corrupt entry is a miss, and a failed write is logged without failing
+  the run. Eviction drops other builds' trees (and any legacy `v1/` tree from earlier versions) first,
+  leaving in-flight temporary files alone, then evicts the current build's least-recently-written entries
+  down to `cache.max_bytes` counted by on-disk allocated size (`st_blocks * 512` on Unix, 4 KiB-rounded
+  length elsewhere). The location is `PACKPRUNE_CACHE`, else `[cache] dir`, else `.packprune-cache` beside
+  the config; without a config or the variable, there is no cache.
 - **Input limits.** Defaults: 262 144 entries, 2 GiB in total, 512 MiB per entry, an inflated/compressed
   ratio of at most 1 000 for entries over 1 MiB, and an inflated size equal to the declared size. Paths must be
   UTF-8, `/`-separated and relative, with no `\`, NUL, drive prefix, or `.`/`..` segment. Duplicate paths,
