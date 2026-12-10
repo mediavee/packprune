@@ -3,6 +3,7 @@ use std::fs;
 
 use packprune_codec::DEFAULT_EFFORT;
 use packprune_codec::png::{self, Image};
+use packprune_graph::{IdGlob, SourceUsages, Usage, UsageKind};
 use packprune_pack::{
     ClientRules, FileKind, Limits, LogicalPath, PackInput, PhysPath, Quirks, RunCx, VanillaIndex,
 };
@@ -100,15 +101,25 @@ pub(crate) struct Fixture {
 
 impl Fixture {
     pub fn new() -> Self {
+        Self::client("26.2", "88.0", &[])
+    }
+
+    /// The fixtures' client as `version` at `format`, with `extra` vanilla names.
+    pub fn client(version: &str, format: &str, extra: &[&str]) -> Self {
         let path = format!(
             "{}/../../tests/fixtures/vanilla",
             env!("CARGO_MANIFEST_DIR")
         );
         let client = PackInput::open(path.as_str().as_ref(), &Limits::default()).unwrap();
         let vanilla = VanillaIndex {
-            version: "26.2".into(),
-            pack_format: "88.0".into(),
-            names: client.files.keys().map(ToString::to_string).collect(),
+            version: version.into(),
+            pack_format: format.into(),
+            names: client
+                .files
+                .keys()
+                .map(ToString::to_string)
+                .chain(extra.iter().map(|name| (*name).to_owned()))
+                .collect(),
             atlases: client
                 .files
                 .iter()
@@ -626,6 +637,343 @@ fn prune_kept_name_vanilla_sprite_missing_texture_and_scope_are_protected() {
         &[],
     );
     assert_eq!(bytes(&out, blocks), files[blocks]);
+}
+
+const SCOPE: &str = "assets/fx/textures/guns/scope.png";
+
+/// A pack whose items atlas lists `guns/` with a directory source, as Guns++ does, and one 64x64 texture there.
+fn listed() -> Files {
+    let mut files = files();
+    files.insert(
+        SCOPE.into(),
+        rgba_png(&Image {
+            width: 64,
+            height: 64,
+            rgba: [9, 9, 9, 255].repeat(64 * 64),
+        })
+        .unwrap(),
+    );
+    atlas(
+        &mut files,
+        &[r#"{"type":"directory","source":"guns","prefix":"guns/"}"#.into()],
+    );
+    files
+}
+
+/// The harness with `passes` on every path and what `sources` name.
+fn prune_listed(fixture: &Fixture, files: &Files, sources: &[SourceUsages], on: bool) -> Proof {
+    let cx = Context {
+        sources,
+        ..fixture.context()
+    };
+    let passes = if on {
+        vec![Enabled {
+            pass: &super::prune::PruneUnnamedSprites,
+            scope: Scope::all(),
+            options: toml::Table::new(),
+        }]
+    } else {
+        Vec::new()
+    };
+    prove(&cx, &fixture.client, pack(files), passes).unwrap()
+}
+
+fn has(proof: &Proof, path: &str) -> bool {
+    proof.output.pack.files.contains_key(&physical(path))
+}
+
+#[test]
+fn prune_unnamed_directory_sprite_only_under_the_opt_in() {
+    let fixture = Fixture::new();
+    let files = listed();
+    assert!(has(&prune_listed(&fixture, &files, &[], false), SCOPE));
+
+    let proof = prune_listed(&fixture, &files, &[], true);
+    assert!(!has(&proof, SCOPE));
+    assert!(has(&proof, ATLAS));
+    let report = &proof.reports[0];
+    let changes = &report.changes;
+    for line in [
+        "assets/fx/textures/guns/scope.png: removed fx:guns/scope of minecraft:items",
+        "1 sprite removed, 1 file removed",
+        "minecraft:items in view base: ",
+        "minecraft:items fx:guns/scope: removing it alone saves ",
+    ] {
+        assert!(
+            changes.iter().any(|change| change.starts_with(line)),
+            "{line} in {changes:#?}"
+        );
+    }
+    let saved = |metric: &str| {
+        report
+            .measured
+            .iter()
+            .find(|record| record.key == "minecraft:items fx:guns/scope" && record.metric == metric)
+            .map(|record| record.value)
+    };
+    assert!(
+        saved("gpu_bytes_saved").is_some_and(|bytes| bytes > 0.0),
+        "{report:#?}"
+    );
+    // 64x64 RGBA, no mip level outside the blocks atlas.
+    assert_eq!(saved("native_bytes_saved"), Some(64.0 * 64.0 * 4.0));
+}
+
+#[test]
+fn prune_keeps_directory_sprites_a_usage_a_model_a_font_or_the_client_names() {
+    let fixture = Fixture::new();
+    let configs = [SourceUsages {
+        source: "configs".into(),
+        path: "plugins".into(),
+        usages: vec![Usage {
+            kind: UsageKind::Sprite,
+            id: IdGlob("fx:guns/scope".into()),
+            atlas: None,
+            location: "plugins/Guns/scope.yml:3".into(),
+            reason: None,
+            declares: None,
+            quiet: false,
+            weak: false,
+        }],
+    }];
+    assert!(has(
+        &prune_listed(&fixture, &listed(), &configs, true),
+        SCOPE
+    ));
+
+    let mut model = listed();
+    text(
+        &mut model,
+        "assets/fx/items/scope.json",
+        r#"{"model":{"type":"minecraft:model","model":"fx:item/scope"}}"#,
+    );
+    text(
+        &mut model,
+        "assets/fx/models/item/scope.json",
+        &format!(r##"{{"textures":{{"a":"fx:guns/scope"}},"elements":[{NORTH}]}}"##),
+    );
+    assert!(has(&prune_listed(&fixture, &model, &[], true), SCOPE));
+
+    let mut font = listed();
+    text(
+        &mut font,
+        "assets/fx/font/default.json",
+        r#"{"providers":[{"type":"bitmap","file":"fx:guns/scope.png","ascent":7,"chars":["x"]}]}"#,
+    );
+    assert!(has(&prune_listed(&fixture, &font, &[], true), SCOPE));
+
+    // A pack copy of a vanilla texture, and a texture under a path the client's code loads by name.
+    for vanilla in [
+        "assets/minecraft/textures/block/stone.png",
+        "assets/minecraft/textures/gui/sprites/hud/scope.png",
+    ] {
+        let mut files = listed();
+        files.insert(vanilla.into(), files[SCOPE].clone());
+        let proof = prune_listed(&fixture, &files, &[], true);
+        assert!(has(&proof, vanilla), "{vanilla}");
+        assert!(!has(&proof, SCOPE));
+    }
+
+    let out = fixture.execute(
+        &listed(),
+        &super::prune::PruneUnnamedSprites,
+        "",
+        Scope::matching(|path| path.as_str() == ATLAS),
+        &[],
+    );
+    assert_eq!(bytes(&out, SCOPE), listed()[SCOPE]);
+}
+
+/// A pre-1.19.3 client (format < 12) has no atlas files: its models stitch `textures/<path>.png` directly, so a
+/// sprite one of its models names stays even when a newer view's directory listing is all that loads it there.
+#[test]
+fn prune_keeps_a_listed_texture_a_pre_atlas_view_names() {
+    let fixture = Fixture::new();
+    let mut files = listed();
+    text(
+        &mut files,
+        "pack.mcmeta",
+        r#"{"pack":{"min_format":9,"max_format":88,"description":"t"},"overlays":{"entries":[{"formats":[18,88],"directory":"new"}]}}"#,
+    );
+    let atlas = files.remove(ATLAS).unwrap();
+    files.insert(format!("new/{ATLAS}"), atlas);
+    text(
+        &mut files,
+        "assets/fx/items/scope.json",
+        r#"{"model":{"type":"minecraft:model","model":"fx:item/scope"}}"#,
+    );
+    let model =
+        |texture: &str| format!(r##"{{"textures":{{"a":"{texture}"}},"elements":[{NORTH}]}}"##);
+    text(
+        &mut files,
+        "assets/fx/models/item/scope.json",
+        &model("fx:guns/scope"),
+    );
+    files.insert(BIG.into(), files[SCOPE].clone());
+    text(
+        &mut files,
+        "new/assets/fx/models/item/scope.json",
+        &model("fx:item/big"),
+    );
+    let proof = prune_listed(&fixture, &files, &[], true);
+    assert!(has(&proof, SCOPE), "{:#?}", proof.reports[0].changes);
+}
+
+#[test]
+fn prune_keeps_a_listed_texture_whose_metadata_a_source_pins() {
+    let fixture = Fixture::new();
+    let mut files = listed();
+    let meta = format!("{SCOPE}.mcmeta");
+    text(&mut files, &meta, r#"{"texture":{"blur":true}}"#);
+    let cx = fixture.context();
+    let state = cx.analyse(pack(&files)).unwrap();
+    let kept = Kept {
+        names: BTreeSet::new(),
+        pinned: BTreeSet::from([physical(&meta)]),
+    };
+    let out = run(
+        &cx,
+        &kept,
+        &state,
+        &[Enabled {
+            pass: &super::prune::PruneUnnamedSprites,
+            scope: Scope::all(),
+            options: toml::Table::new(),
+        }],
+    )
+    .unwrap();
+    assert_eq!(bytes(&out, SCOPE), files[SCOPE]);
+    assert_eq!(bytes(&out, &meta), files[&meta]);
+}
+
+/// An atlas wider than the client's 16384 px limit still measures what a removal saves, and a region with a zero
+/// divisor is a sprite of unknown size, not one of `i64::MAX`.
+#[test]
+fn prune_measures_an_atlas_over_the_limit_and_skips_a_zero_divisor() {
+    let fixture = Fixture::new();
+    let mut files = listed();
+    let strip = |width: u32| {
+        rgba_png(&Image {
+            width,
+            height: 1,
+            rgba: [9, 9, 9, 255].repeat(width as usize),
+        })
+        .unwrap()
+    };
+    files.insert(SCOPE.into(), strip(16384));
+    files.insert("assets/fx/textures/sheet.png".into(), strip(4));
+    atlas(
+        &mut files,
+        &[
+            r#"{"type":"directory","source":"guns","prefix":"guns/"}"#.into(),
+            r#"{"type":"unstitch","resource":"fx:sheet","divisor_x":0,"divisor_y":1,"regions":[{"sprite":"fx:part","x":0,"y":0,"width":1,"height":1}]}"#.into(),
+        ],
+    );
+    let proof = prune_listed(&fixture, &files, &[], true);
+    assert!(!has(&proof, SCOPE));
+    let report = &proof.reports[0];
+    assert!(
+        report
+            .changes
+            .iter()
+            .any(|line| line.contains("the client fails to load it")),
+        "{:#?}",
+        report.changes
+    );
+    let gpu = report
+        .measured
+        .iter()
+        .find(|record| record.metric == "gpu_bytes_saved")
+        .map(|record| record.value);
+    assert!(gpu.is_some_and(|bytes| bytes > 0.0), "{report:#?}");
+}
+
+/// A 26.3 client reads files by paths 26.2 did not: palettes under `textures/palettes/`, a texture metadata's
+/// `base_palette`, equipment `trim_overrides` and the textures of a post effect it enables by id. A directory source
+/// listing every texture must not take them for unnamed sprites; a texture nothing reads still goes.
+#[test]
+fn prune_keeps_what_a_26_3_client_reads_by_other_paths() {
+    let trim = "assets/minecraft/textures/trims/entity/humanoid/bolt.png";
+    let fixture = Fixture::client("26.3", "97.1", &[trim]);
+    let mut files = files();
+    text(
+        &mut files,
+        "pack.mcmeta",
+        r#"{"pack":{"min_format":97,"max_format":97,"description":"t"}}"#,
+    );
+    text(
+        &mut files,
+        "assets/minecraft/atlases/blocks.json",
+        r#"{"sources":[{"type":"directory","source":"","prefix":""},{"type":"paletted_permutations","textures":["fx:trim/base"],"palette_key":"fx:trim/key","permutations":{"red":"fx:trim/red"}}]}"#,
+    );
+    text(
+        &mut files,
+        "assets/fx/items/trimmed.json",
+        r#"{"model":{"type":"minecraft:model","model":"fx:item/trimmed"}}"#,
+    );
+    text(
+        &mut files,
+        "assets/fx/models/item/trimmed.json",
+        r#"{"parent":"builtin/generated","textures":{"layer0":"fx:trim/base_red"}}"#,
+    );
+    text(
+        &mut files,
+        &format!("{trim}.mcmeta"),
+        r#"{"palette":{"base_palette":"fx:my_base"}}"#,
+    );
+    text(
+        &mut files,
+        "assets/fx/equipment/knight.json",
+        r#"{"layers":{"humanoid":[{"texture":"fx:knight"}]},"trim_overrides":[{"when":{"pattern":"minecraft:coast"},"texture":"fx:knight_coast","palette":"fx:trim/gold"}]}"#,
+    );
+    text(
+        &mut files,
+        "assets/fx/post_effect/glitch.json",
+        r#"{"passes":[{"vertex_shader":"fx:post/glitch","fragment_shader":"fx:post/glitch","inputs":[{"sampler_name":"Noise","location":"fx:noise"}],"output":"minecraft:main"}]}"#,
+    );
+    text(
+        &mut files,
+        "assets/fx/shaders/post/glitch.vsh",
+        "void main() {}\n",
+    );
+    text(
+        &mut files,
+        "assets/fx/shaders/post/glitch.fsh",
+        "void main() {}\n",
+    );
+    let read = [
+        "assets/fx/textures/trim/base.png",
+        "assets/fx/textures/palettes/trim/key.png",
+        "assets/fx/textures/palettes/trim/red.png",
+        trim,
+        "assets/fx/textures/palettes/my_base.png",
+        "assets/fx/textures/entity/equipment/humanoid/knight.png",
+        "assets/fx/textures/trims/entity/humanoid/knight_coast.png",
+        "assets/fx/textures/palettes/trim/gold.png",
+        "assets/fx/textures/effect/noise.png",
+    ];
+    let unnamed = "assets/fx/textures/junk/unnamed.png";
+    for texture in read.iter().chain([&unnamed]) {
+        files.insert((*texture).into(), files_png(16));
+    }
+    let proof = prune_listed(&fixture, &files, &[], true);
+    for texture in read {
+        assert!(
+            has(&proof, texture),
+            "{texture}: {:#?}",
+            proof.reports[0].changes
+        );
+    }
+    assert!(!has(&proof, unnamed), "{:#?}", proof.reports[0].changes);
+}
+
+fn files_png(side: u32) -> Vec<u8> {
+    rgba_png(&Image {
+        width: side,
+        height: side,
+        rgba: [9, 9, 9, 255].repeat((side * side) as usize),
+    })
+    .unwrap()
 }
 
 fn png_context(path: &str, quirks: Quirks) -> FileCx {

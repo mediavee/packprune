@@ -204,7 +204,7 @@ Lossy graph passes:
 | `overlay-floor` | Overlays | drops overlay entries below `oldest_format`, and their files; `oldest_format` in the profile enables it on every path |
 | `atlas-budget` | Lossy | simulates Minecraft's atlas stitcher and downscales the largest sprites until each atlas drops to the target GPU memory tier |
 | `font-downscale` | Lossy | downscales oversized bitmap font sheets so glyphs pack into far fewer 256×256 GPU glyph pages |
-| `prune-unnamed-sprites` | Lossy | removes `single` atlas sprites nothing names |
+| `prune-unnamed-sprites` | Lossy | removes atlas sprites nothing names (`single` sources, and the pack textures `directory` sources list) and reports the atlas GPU and native memory each saves |
 | `texel-downscale` | Lossy | downscales textures whose tightest face exceeds `ceiling` texels per model unit |
 | `stream-sounds` | Lossy | marks sounds longer than `seconds` (or above `max_pcm_bytes`) as streamed |
 | `sound-mono` | Lossy | downmixes stereo sounds to mono |

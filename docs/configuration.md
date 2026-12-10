@@ -76,7 +76,7 @@ A file that misses its threshold stays as it was, and the report lists it.
 | `texel-downscale` | downscales textures denser than `ceiling` texels per model unit | `ceiling` (4) |
 | `uv-crop-particles` | also crops model particle sprites | none |
 | `uv-repack-particles` | also repacks disjoint UV islands of model particle sprites | none |
-| `prune-unnamed-sprites` | removes unnamed single-atlas sprites | none |
+| `prune-unnamed-sprites` | removes atlas sprites nothing names: `single` sources, and textures a `directory` source lists; reports the atlas GPU and native memory each one saves | none |
 | `overlay-floor` | removes overlays older than a format | `oldest_format` (required) |
 | `ogg-transcode` | re-encodes Ogg Vorbis, kept only when smaller | `quality` (0.6), `min_quality` (optional perceptual search floor) |
 | `sound-mono` | downmixes stereo sounds to mono | `quality` (0.6), `min_quality` (optional) |
@@ -92,6 +92,13 @@ Quality thresholds, all optional:
 | `max_delta` | images | largest channel difference, 0 to 255 |
 | `max_lsd` | audio | log-spectral distance, dB |
 | `min_snr` | audio | signal-to-noise ratio, dB |
+
+`prune-unnamed-sprites` keeps a sprite that a pack file (model, font, item, equipment, text component, atlas)
+or a usage source names, one vanilla has or its code loads by name, and the `minecraft:` textures of a view the
+client jar does not verify. It cannot see a sprite a plugin names only at runtime, such as a text component built
+in code: that sprite disappears. Complete `configs` and `nexo` sources are what protects it (and `datapacks` for a
+data-pack asset id such as a painting); otherwise name it in `keep`, or leave its textures out of the pass's
+`globs`.
 
 Audio `quality` is the Vorbis quality, -2 to 10. `oldest_format = <n>` on a profile is a shorthand for
 `overlay-floor` on every path.
