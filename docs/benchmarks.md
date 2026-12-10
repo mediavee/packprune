@@ -61,8 +61,9 @@ Same settings as the public packs, with each pack's own PackSquash options.
   models and sounds that no item, glyph or config names any more: that is where most of the gap with PackSquash
   is.
 - **Zip.** Zopfli on both sides; packprune skips it on entries libdeflate barely shrinks.
-- **PNG.** Clients from 1.13 decode textures with stb_image, which ignores ancillary chunks and keeps the high
-  byte of 16-bit samples: packprune drops both.
+- **PNG.** Clients from 1.13 decode textures with stb_image, which ignores ancillary chunks and chunk CRCs and
+  keeps the high byte of 16-bit samples: packprune drops the chunks and the low bytes, and optimises a PNG whose
+  CRC is wrong.
 - **Lossy audio.** PackSquash's defaults transcode at quality 0.25 (stereo) or 0.0 (mono) and resample to
   40.05 or 32 kHz; packprune's `ogg-transcode` keeps the rate at quality 0.6. Its Enhanced Audio is larger, at a
   higher quality. Transcoding runs outside the cache, so a cached lossy run on an audio pack still
