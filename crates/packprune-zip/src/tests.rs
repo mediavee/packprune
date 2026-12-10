@@ -1416,3 +1416,69 @@ fn zopfli_beats_libdeflate_and_round_trips_compressible_payloads() {
         assert_eq!(inflated, input, "{label}: round-trip mismatch");
     }
 }
+
+/// One local record of `len` deflated zeros that `entries` central records all point at, each declaring `declared`.
+fn overlapping(entries: usize, len: usize, declared: u32) -> Vec<u8> {
+    let member = Member::deflated(b"b", &vec![0; len]);
+    let mut out = Vec::new();
+    u32s(&mut out, &[0x04034b50]);
+    u16s(&mut out, &[20, 0, 8, 0, 0x0041]);
+    u32s(
+        &mut out,
+        &[member.crc, member.bytes.len() as u32, len as u32],
+    );
+    u16s(&mut out, &[1, 0]);
+    out.extend(b"b");
+    out.extend(&member.bytes);
+    let start = out.len() as u32;
+    for i in 0..entries {
+        let name = format!("e{i:04}");
+        u32s(&mut out, &[0x02014b50]);
+        u16s(&mut out, &[20, 20, 0, 8, 0, 0x0041]);
+        u32s(&mut out, &[member.crc, member.bytes.len() as u32, declared]);
+        u16s(&mut out, &[name.len() as u16, 0, 0, 0, 0]);
+        u32s(&mut out, &[0, 0]);
+        out.extend(name.as_bytes());
+    }
+    let size = out.len() as u32 - start;
+    u32s(&mut out, &[0x06054b50]);
+    u16s(&mut out, &[0, 0, entries as u16, entries as u16]);
+    u32s(&mut out, &[size, start]);
+    u16s(&mut out, &[0]);
+    out
+}
+
+#[test]
+fn overlapping_entries_stop_inflating_at_the_total_limit() {
+    const MIB: u64 = 1 << 20;
+    let limits = Limits {
+        max_total_bytes: 4 * MIB,
+        max_entry_bytes: 8 * MIB,
+        max_ratio: u32::MAX,
+        ..Limits::default()
+    };
+    let dir = tempdir().unwrap();
+    let path = Utf8Path::from_path(dir.path()).unwrap().join("bomb.zip");
+    // Each thread may finish the 64 KiB step it is in; the in-order pass then stops at the total again.
+    let bound =
+        2 * limits.max_total_bytes + 2 * (rayon::current_num_threads() as u64 + 1) * (64 << 10);
+    for declared in [8 * MIB as u32, 0] {
+        fs::write(&path, overlapping(64, 8 * MIB as usize, declared)).unwrap();
+        for keep in [true, false] {
+            let inflated = std::sync::atomic::AtomicU64::new(0);
+            let result = reader::read(&path, &limits, &|_| keep, true, &inflated);
+            match result {
+                Err(ZipError::Refused { entry, why }) => {
+                    assert_eq!(entry, "e0000");
+                    assert!(why.contains("total size"), "{why}");
+                }
+                other => panic!("expected the total refused, got {other:?}"),
+            }
+            let inflated = inflated.into_inner();
+            assert!(
+                inflated <= bound,
+                "declared {declared}, keep {keep}: inflated {inflated} bytes, bound {bound}"
+            );
+        }
+    }
+}

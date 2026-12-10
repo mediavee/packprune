@@ -41,11 +41,13 @@ impl From<ZipError> for Failure {
     }
 }
 
+/// `inflated` counts every byte extracted, through both passes.
 pub(crate) fn read(
     path: &Utf8Path,
     limits: &Limits,
     select: &dyn Fn(&str) -> bool,
     verify_unselected: bool,
+    inflated: &AtomicU64,
 ) -> Result<BTreeMap<String, Vec<u8>>, ZipError> {
     let file = File::open(path)?;
     if file.metadata()?.len() == 0 {
@@ -129,8 +131,9 @@ pub(crate) fn read(
     let budget = Budget {
         used: &used,
         max: limits.max_total_bytes,
+        inflated,
     };
-    let extract_one = |job: &Job| extract(raw, job, limits, Some(&budget), job.keep);
+    let extract_one = |job: &Job| extract(raw, job, limits, &budget, job.keep);
     let results: Vec<_> = if jobs.len() >= 16 {
         jobs.par_iter().map(extract_one).collect()
     } else {
@@ -140,7 +143,8 @@ pub(crate) fn read(
         .iter()
         .any(|result| matches!(result, Err(Failure::Budget)))
     {
-        return Err(first_failure(raw, &jobs, limits));
+        drop(results);
+        return Err(first_failure(raw, &jobs, limits, inflated));
     }
 
     let mut files = BTreeMap::new();
@@ -323,31 +327,40 @@ fn zip64_fields(extra: &[u8], header: &[u8]) -> Result<[u64; 3], &'static str> {
 struct Budget<'a> {
     used: &'a AtomicU64,
     max: u64,
+    inflated: &'a AtomicU64,
 }
 
 impl Budget<'_> {
     fn take(&self, bytes: u64) -> Result<(), Failure> {
+        self.inflated.fetch_add(bytes, Ordering::Relaxed);
         let before = self.used.fetch_add(bytes, Ordering::Relaxed);
         if before.saturating_add(bytes) > self.max {
             return Err(Failure::Budget);
         }
         Ok(())
     }
+
+    fn remaining(&self) -> Result<u64, Failure> {
+        self.max
+            .checked_sub(self.used.load(Ordering::Relaxed))
+            .ok_or(Failure::Budget)
+    }
 }
 
-/// The refusal a sequential, in-order read meets first: the same entry whatever the thread timing.
-fn first_failure(raw: &[u8], jobs: &[Job], limits: &Limits) -> ZipError {
-    let mut total = 0_u64;
+/// The refusal a sequential, in-order read meets first: the same entry whatever the thread timing. It stops at the
+/// entry that crosses the total, so it inflates at most the total limit again.
+fn first_failure(raw: &[u8], jobs: &[Job], limits: &Limits, inflated: &AtomicU64) -> ZipError {
+    let used = AtomicU64::new(0);
+    let budget = Budget {
+        used: &used,
+        max: limits.max_total_bytes,
+        inflated,
+    };
     for job in jobs {
-        match extract(raw, job, limits, None, false) {
-            Ok((size, _)) => {
-                total = total.saturating_add(size);
-                if total > limits.max_total_bytes {
-                    return refuse(&job.name, "total size limit exceeded");
-                }
-            }
+        match extract(raw, job, limits, &budget, false) {
+            Ok(_) => {}
             Err(Failure::Refused(error)) => return error,
-            Err(Failure::Budget) => unreachable!("no budget is given"),
+            Err(Failure::Budget) => return refuse(&job.name, "total size limit exceeded"),
         }
     }
     refuse("<archive>", "total size limit exceeded")
@@ -360,9 +373,10 @@ fn extract(
     raw: &[u8],
     job: &Job,
     limits: &Limits,
-    budget: Option<&Budget<'_>>,
+    budget: &Budget<'_>,
     keep: bool,
 ) -> Result<(u64, Option<Vec<u8>>), Failure> {
+    budget.remaining()?;
     let header_start = usize::try_from(job.header_start)
         .map_err(|_| refuse(&job.name, "invalid local header offset"))?;
     let header = raw
@@ -391,16 +405,15 @@ fn extract(
             refuse(&job.name, "compression ratio limit exceeded")
         }
     };
-    let take = |bytes: u64| budget.map_or(Ok(()), |budget| budget.take(bytes));
 
     let (size, bytes) = if job.deflated {
-        inflate(payload, job, cap, &over, &take, keep)?
+        inflate(payload, job, cap, &over, budget, keep)?
     } else {
         let size = payload.len() as u64;
         if size > cap {
             return Err(over().into());
         }
-        take(size)?;
+        budget.take(size)?;
         (size, keep.then(|| payload.to_vec()))
     };
     if job.directory && size > 0 {
@@ -413,41 +426,54 @@ fn extract(
     Ok((size, bytes))
 }
 
+/// Inflates at most `CHUNK` bytes per step and charges each step to the budget, so an archive past its total stops
+/// within a step per thread, whatever sizes it declares.
 fn inflate(
     payload: &[u8],
     job: &Job,
     cap: u64,
     over: &dyn Fn() -> ZipError,
-    take: &dyn Fn(u64) -> Result<(), Failure>,
+    budget: &Budget<'_>,
     keep: bool,
 ) -> Result<(u64, Option<Vec<u8>>), Failure> {
-    const CHUNK: usize = 32 << 10;
+    const CHUNK: usize = 64 << 10;
+    const MAX_HINT: u64 = 4 << 20;
     let mut inflater = Decompress::new(false);
-    // The declared size is only a capacity hint: the client never reads it.
-    let hint = if keep && job.declared_size <= cap {
-        job.declared_size as usize
+    // The declared size is only a capacity hint, since the client never reads it: bounded, and only when the entry
+    // may reach it.
+    let hint = if !keep {
+        CHUNK as u64
+    } else if job.declared_size <= cap {
+        job.declared_size.min(MAX_HINT).min(budget.remaining()?)
     } else {
-        CHUNK
+        CHUNK as u64
     };
-    let mut out = Vec::with_capacity(hint);
+    let mut out = Vec::with_capacity(hint as usize);
     let mut probe = [0_u8; 64];
     let mut size = 0_u64;
     loop {
         let consumed = inflater.total_in() as usize;
         let produced_before = inflater.total_out();
         let input = &payload[consumed..];
-        let status = if out.len() < out.capacity() {
-            inflater.decompress_vec(input, &mut out, FlushDecompress::None)
+        let status = if !keep {
+            out.resize(CHUNK, 0);
+            inflater.decompress(input, &mut out, FlushDecompress::None)
+        } else if out.len() < out.capacity() {
+            let len = out.len();
+            out.resize(len + (out.capacity() - len).min(CHUNK), 0);
+            let status = inflater.decompress(input, &mut out[len..], FlushDecompress::None);
+            out.truncate(len + (inflater.total_out() - produced_before) as usize);
+            status
         } else {
             // Look for the stream end before growing, so an exact hint never reallocates.
             let status = inflater.decompress(input, &mut probe, FlushDecompress::None);
             let probed = (inflater.total_out() - produced_before) as usize;
             if probed > 0 {
-                let room = usize::try_from(cap.saturating_add(1) - out.len() as u64)
-                    .unwrap_or(usize::MAX)
-                    .min(out.len().max(CHUNK))
-                    .max(probed);
-                out.reserve_exact(room);
+                let room = (cap.saturating_add(1) - out.len() as u64)
+                    .min(budget.remaining()?.saturating_add(CHUNK as u64))
+                    .min(out.len().max(CHUNK) as u64)
+                    .max(probed as u64);
+                out.reserve_exact(room as usize);
                 out.extend_from_slice(&probe[..probed]);
             }
             status
@@ -458,10 +484,7 @@ fn inflate(
         if size > cap {
             return Err(over().into());
         }
-        take(produced)?;
-        if !keep {
-            out.clear();
-        }
+        budget.take(produced)?;
         match status {
             Status::StreamEnd => break,
             _ if produced == 0 && inflater.total_in() as usize == consumed => {
