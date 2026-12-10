@@ -971,23 +971,68 @@ fn sound_cost_counts_openal_pcm_for_buffered_sounds_and_excludes_streamed() {
 }
 
 #[test]
-fn atlas_cost_tracks_anisotropic_worst_case_and_animation_frame_gpu() {
+fn each_anisotropic_level_pads_the_atlas_as_the_client() {
+    let cost = Fixture::new().cost();
+    let blocks = cost.atlas("minecraft:blocks");
+    // The missing sprite alone at mip 4: 16 + 2 * 16 px padded rounds to 64 px when filtering is not anisotropic and
+    // at 2x, 16 + 2 * 32 to 128 px at 4x, 16 + 2 * 64 to 256 px at 8x; each over its 5 mip levels.
+    let levels: Vec<(u32, Option<u64>)> = blocks
+        .anisotropic
+        .iter()
+        .map(|level| (level.level, level.gpu))
+        .collect();
+    assert_eq!(blocks.gpu, 4 * 5456);
+    assert_eq!(
+        levels,
+        [
+            (2, Some(4 * 5456)),
+            (4, Some(4 * 21824)),
+            (8, Some(4 * 87296))
+        ]
+    );
+}
+
+#[test]
+fn an_atlas_that_fits_no_texture_at_a_level_is_reported_unfittable() {
+    let mut fixture = Fixture::new();
+    fixture
+        .client_png("assets/minecraft/textures/item/a.png", 8189, 8189)
+        .client_png("assets/minecraft/textures/item/b.png", 8189, 8189);
+    let cost = fixture.cost();
+    let items = cost.atlas("minecraft:items");
+    // No mip level: padded by 1 px, as at 2x, two 8191 px squares and the missing sprite fit 16384 px. Padded by 2 px
+    // at 4x and 4 px at 8x, the second square fits beside the first in neither direction.
+    assert_eq!(
+        (items.width, items.height, items.gpu),
+        (16384, 16384, 4 * 16384 * 16384)
+    );
+    let levels: Vec<(u32, Option<u64>)> = items
+        .anisotropic
+        .iter()
+        .map(|level| (level.level, level.gpu))
+        .collect();
+    assert_eq!(levels, [(2, Some(items.gpu)), (4, None), (8, None)]);
+    assert_eq!(cost.anisotropic_atlas_gpu_bytes(4), None);
+}
+
+#[test]
+fn animation_textures_are_one_per_distinct_frame_played() {
     let mut fixture = Fixture::new();
     fixture
         .pack_png("assets/minecraft/textures/block/anim.png", 16, 64)
         .pack_file(
             "assets/minecraft/textures/block/anim.png.mcmeta",
-            r#"{"animation":{"frametime":2}}"#,
+            r#"{"animation":{"frames":[0,1,0,1],"interpolate":true}}"#,
+        )
+        .pack_png("assets/minecraft/textures/block/still.png", 16, 32)
+        .pack_file(
+            "assets/minecraft/textures/block/still.png.mcmeta",
+            r#"{"animation":{"frames":[1,7]}}"#,
         );
     let cost = fixture.cost();
     let blocks = cost.atlas("minecraft:blocks");
-    assert!(
-        blocks.aniso_gpu >= blocks.gpu,
-        "anisotropic padding cannot shrink the atlas"
-    );
-    assert!(
-        blocks.animation_gpu > 0,
-        "animated 4-frame sprite allocates per-frame GPU textures"
-    );
-    assert_eq!(blocks.reload_peak_gpu, blocks.gpu + blocks.decoded);
+    // `anim` plays frames 0 and 1: two 16x16 textures over 5 mip levels (341 px each). `still` keeps one frame once
+    // the client drops index 7, past its two, so it is not animated.
+    assert_eq!(blocks.animation_gpu, 2 * 341 * 4);
+    assert_eq!((blocks.animated, blocks.interpolated), (1, 1));
 }

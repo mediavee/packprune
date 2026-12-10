@@ -2,7 +2,7 @@ use std::fs;
 
 use super::*;
 use crate::budgets::Exceeded;
-use crate::cost::{AtlasCost, Cost, FontCost};
+use crate::cost::{AnisotropicCost, AtlasCost, Cost, FontCost};
 
 /// A report of schema 4 with one finding in a subset of the views.
 const SAMPLE: &str = r#"{
@@ -277,9 +277,15 @@ fn cost(gpu: u64, font: u64, exclusions: &[&str]) -> Cost {
             width: 16,
             height: 16,
             gpu,
-            aniso_gpu: gpu,
+            anisotropic: [2, 4, 8]
+                .map(|level| AnisotropicCost {
+                    level,
+                    gpu: Some(gpu),
+                })
+                .to_vec(),
             animation_gpu: 0,
-            reload_peak_gpu: gpu.saturating_mul(2),
+            animated: 0,
+            interpolated: 0,
             decoded: gpu,
             largest: Vec::new(),
             largest_decoded: Vec::new(),
@@ -392,6 +398,28 @@ fn render_gives_back_the_markdown_write_made_with_every_section() {
     }
 
     assert_eq!(render(dir.path()).unwrap(), written);
+}
+
+#[test]
+fn client_memory_shows_each_anisotropic_level_and_the_atlas_ram() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("report.json"), SAMPLE).unwrap();
+    // The input as this version writes it; the output as an older version did, without the newer figures.
+    let run = r#"{"cost": {
+      "input": {"atlases": [{"gpu": 1048576, "decoded": 3145728, "animation_gpu": 0, "interpolated": 2,
+        "anisotropic": [{"level": 2, "gpu": 1048576}, {"level": 4, "gpu": 2097152}, {"level": 8, "gpu": null}]}],
+        "fonts": [], "exclusions": []},
+      "output": {"atlases": [{"gpu": 1048576}], "fonts": [], "exclusions": []}}}"#;
+    fs::write(dir.path().join("run.json"), run).unwrap();
+
+    let markdown = render(dir.path()).unwrap();
+
+    for row in [
+        "| Input | 1.0 | 1.0 | 2.0 | no fit | 3.0 | 0.0 | 2 | 0.0 | 0.0 | complete |",
+        "| Output | 1.0 | n/a | n/a | n/a | 0.0 | 0.0 | n/a | 0.0 | 0.0 | complete |",
+    ] {
+        assert!(markdown.contains(row), "{row}\n{markdown}");
+    }
 }
 
 #[test]
