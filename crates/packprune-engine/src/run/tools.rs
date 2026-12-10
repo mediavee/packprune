@@ -65,7 +65,7 @@ pub fn diff(request: &DiffRequest) -> Result<Diff, RunError> {
         &|_| true,
         None,
     );
-    let labels = view_labels(&before_layout, &after_layout);
+    let labels = view_labels(&before_layout, &after_layout, &vanilla);
     Ok(Diff {
         verdict: verdict(&comparison, &labels, started),
     })

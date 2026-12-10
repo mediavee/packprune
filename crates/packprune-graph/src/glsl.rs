@@ -1,6 +1,7 @@
 //! The `#moj_import` directives the 26.2 client reads, as `GlslPreprocessor` finds them: `REGEX_MOJ_IMPORT` and
 //! `isDirectiveDisabled` ported by hand, over the file decoded as UTF-8 (malformed bytes replaced), with Java's
-//! positions (UTF-16 units) where the client compares them.
+//! positions (UTF-16 units) where the client compares them. And the `#include` directives the 26.3 client's shaderc
+//! preprocessor reads.
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -52,6 +53,104 @@ pub(crate) fn imports(bytes: &[u8]) -> Vec<RawRef> {
         });
     }
     out
+}
+
+/// Every `#include` in text order: the name between the quotes or the angle brackets. As in the GLSL preprocessor,
+/// a comment is a space and a backslash before a line break joins two lines; a directive in a group an `#if` skips
+/// counts too, which only keeps more.
+pub(crate) fn includes(bytes: &[u8]) -> Vec<RawRef> {
+    let mut out = Vec::new();
+    let mut line_start = true;
+    let mut i = 0;
+    while i < bytes.len() {
+        i = skip_blank(bytes, i);
+        match bytes.get(i) {
+            None => break,
+            Some(b'\n' | b'\r') => {
+                line_start = true;
+                i += 1;
+            }
+            Some(b'/') if bytes.get(i + 1) == Some(&b'/') => {
+                while i < bytes.len() && !matches!(bytes[i], b'\n' | b'\r') {
+                    i = if bytes[i] == b'\\' {
+                        splice(bytes, i).unwrap_or(i + 1)
+                    } else {
+                        i + 1
+                    };
+                }
+            }
+            Some(b'#') if line_start => {
+                line_start = false;
+                i = skip_blank(bytes, i + 1);
+                let word = b"include";
+                let ident = |at: usize| {
+                    bytes
+                        .get(at)
+                        .is_some_and(|&b| b.is_ascii_alphanumeric() || b == b'_')
+                };
+                if !bytes[i..].starts_with(word) || ident(i + word.len()) {
+                    continue;
+                }
+                i = skip_blank(bytes, i + word.len());
+                let close = match bytes.get(i) {
+                    Some(b'"') => b'"',
+                    Some(b'<') => b'>',
+                    _ => continue,
+                };
+                let start = i + 1;
+                let Some(length) = bytes[start..]
+                    .iter()
+                    .position(|&b| b == close || matches!(b, b'\n' | b'\r'))
+                    .filter(|&length| bytes[start + length] == close)
+                else {
+                    continue;
+                };
+                i = start + length + 1;
+                if let Ok(raw) = std::str::from_utf8(&bytes[start..start + length]) {
+                    out.push(RawRef {
+                        pointer: Pointer::new(""),
+                        span: start as u32..(start + length) as u32,
+                        raw: raw.into(),
+                        role: Role::ShaderInclude,
+                    });
+                }
+            }
+            Some(_) => {
+                line_start = false;
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// Past spaces, tabs, block comments and line splices from `at`.
+fn skip_blank(bytes: &[u8], mut at: usize) -> usize {
+    loop {
+        match bytes.get(at) {
+            Some(b' ' | b'\t' | b'\x0b' | b'\x0c') => at += 1,
+            Some(b'/') if bytes.get(at + 1) == Some(&b'*') => {
+                at = bytes[at + 2..]
+                    .windows(2)
+                    .position(|w| w == b"*/")
+                    .map_or(bytes.len(), |close| at + 2 + close + 2);
+            }
+            Some(b'\\') => match splice(bytes, at) {
+                Some(next) => at = next,
+                None => return at,
+            },
+            _ => return at,
+        }
+    }
+}
+
+/// Past a backslash and the line break right after it.
+fn splice(bytes: &[u8], at: usize) -> Option<usize> {
+    match bytes.get(at + 1..) {
+        Some([b'\r', b'\n', ..]) => Some(at + 3),
+        Some([b'\n' | b'\r', ..]) => Some(at + 2),
+        _ => None,
+    }
 }
 
 struct Found {
@@ -245,6 +344,38 @@ mod tests {
             raws("x\n/* c */ #moj_import <a>\n// q\n#moj_import <b>").len(),
             2
         );
+    }
+
+    #[test]
+    fn includes_are_directives_outside_comments() {
+        let names = |text: &str| -> Vec<String> {
+            includes(text.as_bytes())
+                .into_iter()
+                .map(|token| token.raw.to_string())
+                .collect()
+        };
+        let text = "#version 330\n#include <fx:a.glsl>\n  # include \"fx:b.glsl\"\n/* c */#/* c */include<c.glsl>\n";
+        assert_eq!(names(text), ["fx:a.glsl", "fx:b.glsl", "c.glsl"]);
+        let token = &includes(text.as_bytes())[0];
+        assert_eq!(
+            &text[token.span.start as usize..token.span.end as usize],
+            "fx:a.glsl"
+        );
+        assert_eq!(
+            names("#include \\\n <a.glsl>\r\n#include\t<b.glsl>"),
+            ["a.glsl", "b.glsl"]
+        );
+        for none in [
+            "// #include <a.glsl>\n",
+            "/* #include <a.glsl> */\n",
+            "// a \\\n#include <a.glsl>\n",
+            "x #include <a.glsl>\n",
+            "#includes <a.glsl>\n",
+            "#include <a.glsl\n>\n",
+            "#moj_import <a.glsl>\n",
+        ] {
+            assert_eq!(names(none), Vec::<String>::new(), "{none:?}");
+        }
     }
 
     #[test]

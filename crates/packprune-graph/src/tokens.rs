@@ -32,9 +32,26 @@ pub(crate) fn tokenize(bytes: &[u8], kind: FileKind) -> Result<Vec<RawRef>, Inva
         let root = json::parse(bytes).map_err(|error| Invalid(error.to_string()))?;
         walk(&root, &mut out);
     }
+    // A `.mcmeta` the tokenizer cannot read stays as it was before palettes: no tokens, not invalid.
+    if kind == FileKind::TextureMeta
+        && bytes.windows(12).any(|window| window == b"base_palette")
+        && let Ok(root) = json::parse(bytes)
+    {
+        out.field(
+            "/palette",
+            root.path("palette"),
+            "base_palette",
+            Role::Other,
+        );
+    }
     // The client reads any file a shader imports as GLSL text, whatever its kind.
     if bytes.windows(10).any(|window| window == b"moj_import") {
         out.0.extend(glsl::imports(bytes));
+    }
+    if matches!(kind, FileKind::Shader | FileKind::ShaderInclude)
+        && bytes.windows(7).any(|window| window == b"include")
+    {
+        out.0.extend(glsl::includes(bytes));
     }
     Ok(out.0)
 }
@@ -222,6 +239,11 @@ fn equipment(root: &Node, out: &mut Out) {
                 Role::Other,
             );
         }
+    }
+    for (index, entry) in root.path("trim_overrides").items().iter().enumerate() {
+        let at = child("/trim_overrides", Seg::Index(index));
+        out.field(&at, entry, "texture", Role::Other);
+        out.field(&at, entry, "palette", Role::Other);
     }
 }
 
