@@ -12,6 +12,7 @@ mod optimisers;
 mod options;
 mod origins;
 mod report;
+mod schema;
 mod squash;
 mod tools;
 

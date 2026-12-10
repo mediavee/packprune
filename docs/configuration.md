@@ -31,7 +31,9 @@ passes = "lossless"
 - Paths are relative to the config file. Unknown keys are refused.
 - `client_jar` is the vanilla client of the pack's Minecraft version; analysis needs it.
 - `asset_index` is the launcher's index (`assets/indexes/<id>.json`); it names vanilla sounds.
-- `packprune schema` prints the [JSON schema](packprune.schema.json), for editor completion.
+- `packprune schema` prints the [JSON schema](packprune.schema.json), for editor completion and validation.
+  It describes the options of each `lossy.<name>` table and of each override kind, and refuses unknown names
+  and option keys as the config load does.
 
 ## Profiles
 

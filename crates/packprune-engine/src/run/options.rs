@@ -249,7 +249,7 @@ impl Registry {
 }
 
 /// `custom = { force_include = true }`: a file the run keeps by path, as a root of every analysis.
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub(crate) struct Custom {
     pub force_include: bool,

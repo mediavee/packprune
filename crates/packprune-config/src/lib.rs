@@ -130,9 +130,12 @@ pub enum PassSelection {
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Zip {
+    // `default` keeps a `schema_with` field optional in the schema, as an `Option` is when it is read.
+    #[serde(default)]
     #[schemars(schema_with = "schema_types::zip_mode")]
     pub mode: Option<String>,
     /// 0 stores, 1 to 254 deflate with libdeflate, 255 or `"max"` also tries Zopfli where libdeflate saves over 1 %.
+    #[serde(default)]
     #[schemars(schema_with = "schema_types::effort")]
     pub effort: Option<serde_json::Value>,
     pub recompress_compressed: Option<bool>,
@@ -243,7 +246,7 @@ pub fn parse_with(
     parse_config(text, path, Some(check))
 }
 
-/// The config schema, the passes' `options_schema()` merged in by the caller.
+/// The config schema with option tables left open: the caller, which owns pass names, describes them.
 pub fn schema() -> schemars::Schema {
     schemars::schema_for!(Config)
 }
