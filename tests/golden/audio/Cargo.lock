@@ -562,6 +562,7 @@ dependencies = [
  "crc32fast",
  "flate2",
  "imagequant",
+ "libdeflater",
  "ogg",
  "optivorbis",
  "oxipng",
