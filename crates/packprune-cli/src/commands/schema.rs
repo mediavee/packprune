@@ -1,6 +1,8 @@
-//! Print the generated configuration schema.
+//! Print the generated configuration schema, with each pass's and optimiser's options.
 
 use std::io::{self, Write};
+
+use packprune_engine::run::Registry;
 
 use crate::ExitClass;
 
@@ -11,7 +13,7 @@ pub fn run(_args: &Args) -> ExitClass {
     match writeln!(
         io::stdout().lock(),
         "{:#}",
-        packprune_config::schema().as_value()
+        Registry::default().config_schema().as_value()
     ) {
         Ok(()) => ExitClass::Clean,
         Err(error) => {

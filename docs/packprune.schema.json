@@ -115,56 +115,120 @@
       },
       "type": "object"
     },
-    "Lossy": {
-      "additionalProperties": true,
-      "description": "A lossy pass is off unless its table exists; its globs are required.",
+    "Override": {
+      "additionalProperties": false,
+      "description": "Per glob, in order: the first that sets an option for the file's kind wins.",
       "properties": {
-        "globs": {
-          "items": {
-            "type": "string"
-          },
-          "minItems": 1,
-          "type": "array"
-        },
-        "max_loss": {
+        "audio": {
           "additionalProperties": false,
-          "minProperties": 1,
           "properties": {
-            "lsd_max": {
-              "minimum": 0.0,
-              "type": "number"
+            "empty_audio": {
+              "type": "boolean"
             },
-            "max_channel_delta": {
-              "maximum": 255.0,
-              "minimum": 0.0,
-              "type": "number"
+            "optimize_ogg": {
+              "type": "boolean"
             },
-            "snr_min": {
-              "type": "number"
-            },
-            "ssim_min": {
-              "maximum": 1.0,
-              "minimum": 0.0,
-              "type": "number"
+            "transcode": {
+              "enum": [
+                false
+              ]
             }
           },
           "type": "object"
-        }
-      },
-      "required": [
-        "globs"
-      ],
-      "type": "object"
-    },
-    "Override": {
-      "additionalProperties": {
-        "additionalProperties": true,
-        "type": "object"
-      },
-      "description": "Per glob, in order: the first that sets an option for the file's kind wins.",
-      "properties": {
+        },
+        "custom": {
+          "additionalProperties": false,
+          "description": "`custom = { force_include = true }`: a file the run keeps by path, as a root of every analysis.",
+          "properties": {
+            "force_include": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
         "glob": {
           "type": "string"
+        },
+        "json": {
+          "additionalProperties": false,
+          "properties": {
+            "minify": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "legacy_lang": {
+          "additionalProperties": false,
+          "properties": {
+            "minify": {
+              "type": "boolean"
+            },
+            "strip_bom": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "mcfunction": {
+          "additionalProperties": false,
+          "properties": {
+            "minify": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "nbt": {
+          "additionalProperties": false,
+          "properties": {
+            "effort": {
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "png": {
+          "additionalProperties": false,
+          "properties": {
+            "alpha": {
+              "enum": [
+                "keep"
+              ]
+            },
+            "effort": {
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "quantization": {
+              "enum": [
+                "none"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "properties": {
+          "additionalProperties": false,
+          "properties": {
+            "minify": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "shader": {
+          "additionalProperties": false,
+          "properties": {
+            "minify": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
         }
       },
       "required": [
@@ -218,8 +282,576 @@
           "type": "array"
         },
         "lossy": {
-          "additionalProperties": {
-            "$ref": "#/$defs/Lossy"
+          "additionalProperties": false,
+          "properties": {
+            "atlas-budget": {
+              "additionalProperties": false,
+              "description": "A lossy pass is off unless its table exists; its globs are required.",
+              "properties": {
+                "globs": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "max_atlas_bytes": {
+                  "default": null,
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "max_delta": {
+                  "default": null,
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "max_factor": {
+                  "default": 4,
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "min_dim": {
+                  "default": 16,
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "min_ssim": {
+                  "default": null,
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "globs"
+              ],
+              "type": "object"
+            },
+            "audio-to-ogg": {
+              "additionalProperties": false,
+              "description": "A lossy pass is off unless its table exists; its globs are required.",
+              "properties": {
+                "globs": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "max_lsd": {
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "min_quality": {
+                  "description": "Optional lower bound for perceptual quality search when `max_lsd` or `min_snr` is set.",
+                  "format": "float",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "min_snr": {
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "quality": {
+                  "default": 0.6000000238418579,
+                  "description": "Vorbis quality, from -2 to 10 (or upper bound when `min_quality` is set).",
+                  "format": "float",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "globs"
+              ],
+              "type": "object"
+            },
+            "font-downscale": {
+              "additionalProperties": false,
+              "description": "A lossy pass is off unless its table exists; its globs are required.",
+              "properties": {
+                "globs": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "max_delta": {
+                  "default": null,
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "max_oversample": {
+                  "default": 2.0,
+                  "description": "The most texels per GUI pixel a cell keeps: a cell taller than `height` times this is resampled.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "min_ssim": {
+                  "default": null,
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "globs"
+              ],
+              "type": "object"
+            },
+            "ogg-transcode": {
+              "additionalProperties": false,
+              "description": "A lossy pass is off unless its table exists; its globs are required.",
+              "properties": {
+                "globs": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "max_lsd": {
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "min_quality": {
+                  "description": "Optional lower bound for perceptual quality search when `max_lsd` or `min_snr` is set.",
+                  "format": "float",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "min_snr": {
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "quality": {
+                  "default": 0.6000000238418579,
+                  "description": "Vorbis quality, from -2 to 10 (or upper bound when `min_quality` is set).",
+                  "format": "float",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "globs"
+              ],
+              "type": "object"
+            },
+            "overlay-floor": {
+              "additionalProperties": false,
+              "description": "A lossy pass is off unless its table exists; its globs are required.",
+              "properties": {
+                "globs": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "oldest_format": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "globs",
+                "oldest_format"
+              ],
+              "type": "object"
+            },
+            "png-alpha": {
+              "additionalProperties": false,
+              "description": "A lossy pass is off unless its table exists; its globs are required.",
+              "properties": {
+                "effort": {
+                  "default": 15,
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "globs": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "max_delta": {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "min_ssim": {
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "globs"
+              ],
+              "type": "object"
+            },
+            "png-quantize": {
+              "additionalProperties": false,
+              "description": "A lossy pass is off unless its table exists; its globs are required.",
+              "properties": {
+                "dithering": {
+                  "default": 1.0,
+                  "format": "float",
+                  "type": "number"
+                },
+                "effort": {
+                  "default": 15,
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "globs": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "max_colors": {
+                  "default": 256,
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "max_delta": {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "min_ssim": {
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "quality": {
+                  "default": 100,
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "globs"
+              ],
+              "type": "object"
+            },
+            "png-single-color": {
+              "additionalProperties": false,
+              "description": "A lossy pass is off unless its table exists; its globs are required.",
+              "properties": {
+                "effort": {
+                  "default": 15,
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "globs": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "max_delta": {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "min_ssim": {
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "globs"
+              ],
+              "type": "object"
+            },
+            "prune-unnamed-sprites": {
+              "additionalProperties": false,
+              "description": "A lossy pass is off unless its table exists; its globs are required.",
+              "properties": {
+                "globs": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "globs"
+              ],
+              "type": "object"
+            },
+            "sound-mono": {
+              "additionalProperties": false,
+              "description": "A lossy pass is off unless its table exists; its globs are required.",
+              "properties": {
+                "globs": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "max_lsd": {
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "min_quality": {
+                  "description": "Optional lower bound for perceptual quality search when `max_lsd` or `min_snr` is set.",
+                  "format": "float",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "min_snr": {
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "quality": {
+                  "default": 0.6000000238418579,
+                  "description": "Vorbis quality, from -2 to 10 (or upper bound when `min_quality` is set).",
+                  "format": "float",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "globs"
+              ],
+              "type": "object"
+            },
+            "sound-rate": {
+              "additionalProperties": false,
+              "description": "A lossy pass is off unless its table exists; its globs are required.",
+              "properties": {
+                "cap": {
+                  "default": 48000,
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "globs": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "max_lsd": {
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "min_quality": {
+                  "description": "Optional lower bound for perceptual quality search when `max_lsd` or `min_snr` is set.",
+                  "format": "float",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "min_snr": {
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "quality": {
+                  "default": 0.6000000238418579,
+                  "description": "Vorbis quality, from -2 to 10 (or upper bound when `min_quality` is set).",
+                  "format": "float",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "globs"
+              ],
+              "type": "object"
+            },
+            "stream-sounds": {
+              "additionalProperties": false,
+              "description": "A lossy pass is off unless its table exists; its globs are required.",
+              "properties": {
+                "globs": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "max_pcm_bytes": {
+                  "default": null,
+                  "description": "Optional 16-bit OpenAL PCM byte ceiling: any sound whose decoded buffer exceeds this size is streamed.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "seconds": {
+                  "default": 5.0,
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "globs"
+              ],
+              "type": "object"
+            },
+            "texel-downscale": {
+              "additionalProperties": false,
+              "description": "A lossy pass is off unless its table exists; its globs are required.",
+              "properties": {
+                "ceiling": {
+                  "default": 4.0,
+                  "format": "double",
+                  "type": "number"
+                },
+                "globs": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "max_delta": {
+                  "default": null,
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "min_ssim": {
+                  "default": null,
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "globs"
+              ],
+              "type": "object"
+            },
+            "uv-crop-particles": {
+              "additionalProperties": false,
+              "description": "A lossy pass is off unless its table exists; its globs are required.",
+              "properties": {
+                "globs": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "globs"
+              ],
+              "type": "object"
+            },
+            "uv-repack-particles": {
+              "additionalProperties": false,
+              "description": "A lossy pass is off unless its table exists; its globs are required.",
+              "properties": {
+                "globs": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "globs"
+              ],
+              "type": "object"
+            }
           },
           "type": "object"
         },
@@ -375,6 +1007,7 @@
               "type": "null"
             }
           ],
+          "default": null,
           "description": "0 stores, 1 to 254 deflate with libdeflate, 255 or `\"max\"` also tries Zopfli where libdeflate saves over 1 %."
         },
         "mode": {
@@ -389,7 +1022,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "default": null
         },
         "recompress_compressed": {
           "type": [
@@ -398,10 +1032,6 @@
           ]
         }
       },
-      "required": [
-        "mode",
-        "effort"
-      ],
       "type": "object"
     }
   },
