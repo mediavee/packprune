@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::Exclusions;
 use super::read::{Failure, Json, Key, Res};
 use super::stack::{CLIENT_FILE, Found, Matcher, Stack};
-use super::stitch::{Item, mip_chain_bytes, stitch, stitch_with_aniso};
+use super::stitch::{Item, mip_chain_bytes, sprite_mip_level, stitch, stitch_with_aniso};
 
 /// The client's `maxTextureSize` for an atlas.
 pub const MAX_TEXTURE_SIZE: i64 = 16384;
@@ -61,6 +61,22 @@ pub struct AtlasCost {
     pub largest: Vec<SpriteRow>,
     /// By decoded bytes, whole animation strips included.
     pub largest_decoded: Vec<SpriteRow>,
+    /// The sprites whose size lowers the atlas's mip level below its default, most limiting first.
+    pub mip_limits: Vec<MipLimit>,
+}
+
+/// A sprite whose size caps the mip level of its whole atlas: `SpriteLoader.stitch` takes the lowest power of two
+/// that divides every sprite's width and height (and logs "Texture ... limits mip level").
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MipLimit {
+    pub sprite: String,
+    pub file: String,
+    pub width: i64,
+    pub height: i64,
+    /// The highest mip level the sprite allows.
+    pub level: u32,
+    /// The atlas's mip level once no sprite allows `level` or fewer.
+    pub without: u32,
 }
 
 /// The atlas texture with anisotropic filtering at `level`x.
@@ -225,6 +241,7 @@ impl<'a, 'e> Atlases<'a, 'e> {
                         .map(|stitched| stitched.gpu_bytes()),
                 })
                 .collect();
+            let mip_limits = mip_limits(&sprites, &items, mipmaps);
             let decoded: u64 = sprites.iter().map(|sprite| sprite.decoded(mip)).sum();
             let animations: Vec<(&Sprite, Animation)> = sprites
                 .iter()
@@ -253,6 +270,7 @@ impl<'a, 'e> Atlases<'a, 'e> {
                 largest: largest(&sprites, |s| (s.width * s.height) as u64, mip),
                 largest_decoded: largest(&sprites, |s| s.decoded(mip), mip),
                 mip_level: mip,
+                mip_limits,
                 id,
             });
         }
@@ -713,6 +731,34 @@ impl<'a, 'e> Atlases<'a, 'e> {
             key.namespace, self.palette_directory, key.value
         )
     }
+}
+
+/// The sprites that allow fewer than `max_mip` levels, by level then name.
+fn mip_limits(sprites: &[Sprite], items: &[Item<'_>], max_mip: u32) -> Vec<MipLimit> {
+    let levels: Vec<u32> = items
+        .iter()
+        .map(|item| sprite_mip_level(item, max_mip))
+        .collect();
+    let mut limits: Vec<MipLimit> = sprites
+        .iter()
+        .zip(&levels)
+        .filter(|&(_, &level)| level < max_mip)
+        .map(|(sprite, &level)| MipLimit {
+            sprite: sprite.name.to_string(),
+            file: sprite.file.clone(),
+            width: sprite.width,
+            height: sprite.height,
+            level,
+            without: levels
+                .iter()
+                .copied()
+                .filter(|&other| other > level)
+                .min()
+                .unwrap_or(max_mip),
+        })
+        .collect();
+    limits.sort_by(|a, b| (a.level, &a.sprite).cmp(&(b.level, &b.sprite)));
+    limits
 }
 
 fn texture_path(key: &Key) -> String {

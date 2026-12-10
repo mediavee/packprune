@@ -5,14 +5,14 @@ use serde::Serialize;
 
 use super::Exclusions;
 use super::read::{Failure, Json, Key, Res};
-use super::stack::Stack;
+use super::stack::{CLIENT_FILE, Stack};
 
 /// Bytes of a client glyph page: 256 x 256 RGBA.
 pub const PAGE_BYTES: u64 = 4 * 256 * 256;
 const PAGE: i64 = 256;
 
-/// The cost of one font id of the pack: its bitmap sheets decoded, the staging copy of each sheet a glyph was drawn
-/// from, and the glyph pages the client stitches.
+/// The cost of one font id the client loads: its bitmap sheets decoded, the staging copy of each sheet a glyph was
+/// drawn from, and the glyph pages the client stitches.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct FontCost {
     pub font: String,
@@ -86,8 +86,8 @@ impl Provider {
     }
 }
 
-/// The font sets of the pack, loaded as the client's `FontManager` does with the defaults (Force Unicode and
-/// Japanese variants off): the pack's own providers, `reference` providers spliced in place.
+/// The font sets of the pack stacked over the jar, loaded as the client's `FontManager` does with the defaults (Force
+/// Unicode and Japanese variants off): `reference` providers spliced in place.
 struct Loader<'a, 'e> {
     stack: &'a Stack<'a>,
     exclusions: &'e mut Exclusions,
@@ -97,27 +97,43 @@ struct Loader<'a, 'e> {
 }
 
 impl Loader<'_, '_> {
-    /// Providers declared by the pack's file of `font`, disabled ones included.
+    /// Providers declared by the stacked files of `font`, disabled ones included.
     fn declared(&mut self, font: &Key) -> Res<Vec<usize>> {
         if let Some(found) = self.declared.get(font) {
             return Ok(found.clone());
         }
         let path = font_path(font);
         let mut indices = Vec::new();
-        if let Some((file, entry)) = self.stack.pack_file(&path) {
-            // The client reads fonts with a lenient Gson.
-            let root = json::parse_lenient(&entry.blob)
-                .map_err(|e| Failure(format!("{file} > {path}: {e}")))?;
-            let root = Json::new(file, &path, &root);
-            for (index, input) in root.field("providers")?.array()?.iter().enumerate() {
-                if let Some(provider) = self.provider(font, input, file, &path, index)? {
-                    self.arena.push(provider);
-                    indices.push(self.arena.len() - 1);
-                }
+        // `FontManager.loadResourceStack` lists each pack's providers, then reverses the whole list: the pack's come
+        // first, in their order, then the jar's.
+        for (file, bytes) in self.stack.definitions(&path) {
+            let providers = match self.layer(font, file, &path, bytes) {
+                Ok(providers) => providers,
+                // The client logs a font file it cannot read and goes on without it. A pack's is refused here so
+                // that the report says why; the jar's is left out as the client does.
+                Err(_) if file == CLIENT_FILE => continue,
+                Err(failure) => return Err(failure),
+            };
+            for provider in providers {
+                self.arena.push(provider);
+                indices.push(self.arena.len() - 1);
             }
         }
         self.declared.insert(font.clone(), indices.clone());
         Ok(indices)
+    }
+
+    /// The providers of one font file.
+    fn layer(&mut self, font: &Key, file: &str, path: &str, bytes: &[u8]) -> Res<Vec<Provider>> {
+        // The client reads fonts with a lenient Gson.
+        let root =
+            json::parse_lenient(bytes).map_err(|e| Failure(format!("{file} > {path}: {e}")))?;
+        let root = Json::new(file, path, &root);
+        let mut providers = Vec::new();
+        for (index, input) in root.field("providers")?.array()?.iter().enumerate() {
+            providers.extend(self.provider(font, input, file, path, index)?);
+        }
+        Ok(providers)
     }
 
     /// Active providers with references spliced in place; an external reference stays as it is.
@@ -139,7 +155,7 @@ impl Loader<'_, '_> {
                     provider.origin
                 )));
             }
-            if self.stack.pack_file(&font_path(&reference)).is_none() {
+            if self.stack.definitions(&font_path(&reference)).is_empty() {
                 resolved.push(index);
             } else {
                 resolved.extend(self.resolve(&reference, chain)?);
@@ -298,16 +314,21 @@ impl Loader<'_, '_> {
         Ok(Some(provider))
     }
 
-    /// The size of a sheet of the pack, decoded to certify it; `None` and a listed exclusion when it cannot be.
+    /// The size of a sheet: the pack's, decoded to certify it, else the jar's; `None` and a listed exclusion when it
+    /// cannot be.
     fn sheet(&mut self, texture: &str, origin: &str) -> Option<(i64, i64)> {
         if let Some(found) = self.sheets.get(texture) {
             return *found;
         }
-        let decoded = match self.stack.pack_file(texture) {
-            None => Err("missing font texture".to_owned()),
-            Some((_, entry)) => packprune_codec::png::decode(&entry.blob)
+        let decoded = match (
+            self.stack.pack_file(texture),
+            self.stack.client_png(texture),
+        ) {
+            (Some((_, entry)), _) => packprune_codec::png::decode(&entry.blob)
                 .map(|image| (i64::from(image.width), i64::from(image.height)))
                 .map_err(|e| format!("unreadable PNG: {e}")),
+            (None, Some(size)) => Ok((i64::from(size.width), i64::from(size.height))),
+            (None, None) => Err("missing font texture".to_owned()),
         };
         if let Err(why) = &decoded {
             self.exclusions.add(format!("{origin}: {why} {texture}"));
@@ -336,9 +357,9 @@ struct Account {
     drawn: BTreeSet<usize>,
 }
 
-/// Every font of the pack, each bitmap glyph reachable drawn once in provider declaration then `chars` row order:
-/// a simulation of the client's allocation, not a measurement. `staging_copy` is whether the client keeps a staging
-/// copy of an uploaded sheet (26.2 and later).
+/// Every font of the pack and the jar, each bitmap glyph reachable drawn once in provider declaration then `chars` row
+/// order: a simulation of the client's allocation, not a measurement. `staging_copy` is whether the client keeps a
+/// staging copy of an uploaded sheet (26.2 and later).
 pub(super) fn audit(
     stack: &Stack<'_>,
     staging_copy: bool,
@@ -352,7 +373,7 @@ pub(super) fn audit(
         sheets: BTreeMap::new(),
     };
     let mut fonts: BTreeMap<String, Key> = BTreeMap::new();
-    for path in stack.pack_paths() {
+    for path in stack.font_paths() {
         let mut parts = path.splitn(4, '/');
         if let (Some("assets"), Some(namespace), Some("font"), Some(rest)) =
             (parts.next(), parts.next(), parts.next(), parts.next())
@@ -395,7 +416,7 @@ pub(super) fn audit(
             let provider = &loader.arena[index];
             if let Some(reference) = &provider.reference {
                 loader.exclusions.add(format!(
-                    "{}.id: external font reference {reference} (not in this pack)",
+                    "{}.id: font reference {reference} to a font neither the pack nor the client jar has",
                     provider.origin
                 ));
             }

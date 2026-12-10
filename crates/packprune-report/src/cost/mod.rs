@@ -17,9 +17,9 @@ mod stitch;
 #[cfg(test)]
 mod tests;
 
-pub use atlases::{AnisotropicCost, AtlasCost, MAX_TEXTURE_SIZE, SpriteRow};
+pub use atlases::{AnisotropicCost, AtlasCost, MAX_TEXTURE_SIZE, MipLimit, SpriteRow};
 pub use fonts::{Duplicate, FontCost, PAGE_BYTES};
-pub use sounds::SoundCost;
+pub use sounds::{SoundCost, Unplayable};
 
 /// The first format whose client keeps a staging copy of each uploaded font sheet (26.2).
 const STAGING_COPY_FORMAT: Format = (88, 0);
@@ -92,6 +92,52 @@ impl Cost {
     pub fn redundant_decoded_bytes(&self) -> u64 {
         self.duplicates.iter().map(|d| d.redundant_decoded).sum()
     }
+
+    /// What the client handles worse than the pack intends: sprites that cap an atlas's mip level and sounds it
+    /// cannot play. They are findings of `check` and `report`.
+    pub fn findings(&self) -> Vec<(&'static str, String)> {
+        findings(
+            self.atlases
+                .iter()
+                .map(|atlas| (atlas.id.as_str(), &atlas.mip_limits[..])),
+            &self.sounds.unplayable,
+        )
+    }
+}
+
+/// The findings of a cost, `(kind, text)`: [`Cost::findings`] and `report.md` read back from `run.json`.
+pub(crate) fn findings<'a>(
+    atlases: impl IntoIterator<Item = (&'a str, &'a [MipLimit])>,
+    unplayable: &[Unplayable],
+) -> Vec<(&'static str, String)> {
+    let mut findings = Vec::new();
+    for (atlas, limits) in atlases {
+        for limit in limits {
+            findings.push((
+                "mip level limited",
+                format!(
+                    "{atlas} at {} by `{}` ({}x{}, `{}`); {} once no sprite is at {}",
+                    limit.level,
+                    limit.sprite,
+                    limit.width,
+                    limit.height,
+                    limit.file,
+                    limit.without,
+                    limit.level
+                ),
+            ));
+        }
+    }
+    for sound in unplayable {
+        findings.push((
+            "unplayable sound",
+            format!(
+                "`{}` has {} channels, OpenAL plays at most 2",
+                sound.file, sound.channels
+            ),
+        ));
+    }
+    findings
 }
 
 /// The sum of the atlases' GPU bytes at an anisotropic filtering `level`: `None` when an atlas has no texture at it.

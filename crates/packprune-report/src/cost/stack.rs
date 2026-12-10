@@ -1,11 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use packprune_pack::{Entry, JavaPattern, PackInput, TextureSize, VanillaIndex, View};
+use packprune_pack::{Entry, JavaPattern, PackInput, SoundFile, TextureSize, VanillaIndex, View};
 
 use super::Exclusions;
 
 /// The label of a resource that comes from the client jar.
 pub(super) const CLIENT_FILE: &str = "<client jar>";
+/// The one `sounds.json` the client's own assets have.
+pub(super) const VANILLA_SOUNDS: &str = "assets/minecraft/sounds.json";
 
 /// A file of the pack as the view resolves it, or of the client jar.
 pub(super) enum Found<'a> {
@@ -164,9 +166,10 @@ impl<'a> Stack<'a> {
             || (self.vanilla.textures.contains_key(path) && !self.hides(path))
     }
 
-    /// The definitions of one atlas, topmost first: the pack's, then the jar's if the filter leaves it. The pack gives
-    /// one copy, the view's winner: the client's `CompositePackResources.getResource` returns the topmost overlay's file
-    /// and `getResourceStack` asks each pack once, so overlays replace the root's file and never add to it.
+    /// The definitions of one atlas or font, topmost first: the pack's, then the jar's if the filter leaves it. The
+    /// pack gives one copy, the view's winner: the client's `CompositePackResources.getResource` returns the topmost
+    /// overlay's file and `getResourceStack` asks each pack once, so overlays replace the root's file and never add to
+    /// it.
     pub(super) fn definitions(&self, path: &str) -> Vec<(&'a str, &'a [u8])> {
         let mut layers = Vec::new();
         if let Some((file, entry)) = self.pack_file(path) {
@@ -175,9 +178,39 @@ impl<'a> Stack<'a> {
         if self.hides(path) {
             return layers;
         }
-        if let Some(bytes) = self.vanilla.atlases.get(path) {
+        let client = self.vanilla.atlases.get(path);
+        if let Some(bytes) = client.or_else(|| self.vanilla.fonts.get(path)) {
             layers.push((CLIENT_FILE, bytes.as_slice()));
         }
         layers
+    }
+
+    /// Every font definition the client lists: the pack's, then the jar's that the filter leaves.
+    pub(super) fn font_paths(&self) -> BTreeSet<&'a str> {
+        let pack = self
+            .pack_paths()
+            .filter(|path| path.split('/').nth(2) == Some("font"));
+        let client = self
+            .vanilla
+            .fonts
+            .keys()
+            .map(String::as_str)
+            .filter(|path| !self.hides(path));
+        pack.chain(client).collect()
+    }
+
+    /// A font sheet's size: the pack's PNG, decoded by the caller, else the jar's `IHDR` unless the filter hides it.
+    pub(super) fn client_png(&self, path: &str) -> Option<TextureSize> {
+        self.vanilla
+            .textures
+            .get(path)
+            .filter(|_| !self.hides(path))
+            .copied()
+    }
+
+    /// The vanilla `sounds.json`'s file sounds per event, unless the pack's filter hides it.
+    pub(super) fn client_sounds(&self) -> Option<&'a BTreeMap<String, Vec<SoundFile>>> {
+        let sounds = self.vanilla.sounds.as_ref()?;
+        (!self.hides(VANILLA_SOUNDS)).then_some(sounds)
     }
 }

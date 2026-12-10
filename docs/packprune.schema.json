@@ -11,6 +11,15 @@
             "null"
           ]
         },
+        "atlas_ram_mib": {
+          "description": "Native RAM of the decoded atlas sprites, which the client keeps until the next resource reload.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "font_mib": {
           "format": "uint64",
           "minimum": 0,

@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::budgets::Exceeded;
-use crate::cost::{AnisotropicCost, Cost, anisotropic_total};
+use crate::cost::{AnisotropicCost, Cost, MipLimit, Unplayable, anisotropic_total, findings};
 
 /// `passes.json`: each pass's gain and changes, the oracle's verdict and the lossy passes' loss.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -137,6 +137,8 @@ pub struct CostLine {
 /// then show as unknown.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 struct Atlas {
+    #[serde(default)]
+    id: String,
     gpu: u64,
     #[serde(default)]
     anisotropic: Vec<AnisotropicCost>,
@@ -146,6 +148,8 @@ struct Atlas {
     interpolated: Option<usize>,
     #[serde(default)]
     decoded: u64,
+    #[serde(default)]
+    mip_limits: Vec<MipLimit>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -157,6 +161,8 @@ struct Font {
 struct SoundLine {
     #[serde(default)]
     pcm_bytes: u64,
+    #[serde(default)]
+    unplayable: Vec<Unplayable>,
 }
 
 /// The figures of a view's memory that `report.md` shows.
@@ -174,6 +180,8 @@ pub trait Figures {
     fn sound_pcm_bytes(&self) -> u64;
     /// What the model leaves out; empty when it is complete.
     fn exclusions(&self) -> &[String];
+    /// [`Cost::findings`].
+    fn findings(&self) -> Vec<(&'static str, String)>;
 }
 
 impl Figures for Cost {
@@ -207,6 +215,10 @@ impl Figures for Cost {
 
     fn exclusions(&self) -> &[String] {
         &self.exclusions
+    }
+
+    fn findings(&self) -> Vec<(&'static str, String)> {
+        Cost::findings(self)
     }
 }
 
@@ -250,6 +262,15 @@ impl Figures for CostLine {
 
     fn exclusions(&self) -> &[String] {
         &self.exclusions
+    }
+
+    fn findings(&self) -> Vec<(&'static str, String)> {
+        findings(
+            self.atlases
+                .iter()
+                .map(|atlas| (atlas.id.as_str(), &atlas.mip_limits[..])),
+            &self.sounds.unplayable,
+        )
     }
 }
 

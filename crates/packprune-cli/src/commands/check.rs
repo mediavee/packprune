@@ -1,6 +1,6 @@
 //! `packprune check`: analyse a pack as `optimise` would and say what is wrong with it, writing nothing. Exit 1 on
-//! findings (missing references, sprites no atlas stitches, unreadable files, anything removable) or on a budget the
-//! pack exceeds.
+//! findings (missing references, sprites no atlas stitches, unreadable files, anything removable, sprites that lower
+//! an atlas's mip level, sounds the client cannot play) or on a budget the pack exceeds.
 
 use camino::Utf8PathBuf;
 use packprune_engine::run::{self, Checked, Request, RunError};
@@ -58,7 +58,7 @@ fn print(checked: &Checked) {
     let report = &checked.bundle.analysis.report;
     println!("{}", report.headline());
     print_memory(checked);
-    let kinds: [(&str, Vec<String>); 5] = [
+    let mut kinds: Vec<(&str, Vec<String>)> = vec![
         (
             "missing reference",
             report
@@ -100,6 +100,12 @@ fn print(checked: &Checked) {
                 .collect(),
         ),
     ];
+    for (kind, text) in checked.client_findings() {
+        match kinds.iter_mut().find(|(listed, _)| *listed == kind) {
+            Some((_, lines)) => lines.push(text),
+            None => kinds.push((kind, vec![text])),
+        }
+    }
     for (kind, lines) in kinds {
         for line in lines.iter().take(LISTED) {
             println!("{kind}: {line}");
@@ -125,8 +131,9 @@ fn print_memory(checked: &Checked) {
         .and_then(|cost| cost.input.as_ref());
     if let Some(cost) = cost {
         println!(
-            "client memory: atlas GPU {:.1} MiB, fonts {:.1} MiB{}",
+            "client memory: atlas GPU {:.1} MiB, atlas RAM {:.1} MiB, fonts {:.1} MiB{}",
             cost.atlas_gpu_bytes() as f64 / 1_048_576.0,
+            cost.atlas_decoded_bytes() as f64 / 1_048_576.0,
             cost.font_bytes() as f64 / 1_048_576.0,
             if cost.complete() {
                 ""
