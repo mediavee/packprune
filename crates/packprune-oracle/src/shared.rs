@@ -112,11 +112,11 @@ impl Shared {
             .get(&digest, || json::parse_lenient(bytes).ok().map(Arc::new))
     }
 
-    /// The image of a file with content digest `digest`, decoded as the client's stb_image does; `None` when the
-    /// client would not load it.
+    /// The image of a file with content digest `digest`, decoded as the client's stb_image does (chunk CRCs
+    /// unchecked); `None` when the client would not load it.
     pub(crate) fn image(&self, digest: Digest, bytes: &[u8]) -> Option<Arc<Image>> {
         self.decoded.get(&digest, || {
-            let image = png::decode(bytes).ok()?;
+            let image = png::decode_stb(bytes).ok()?;
             Some(Arc::new(Image {
                 width: i32::try_from(image.width).ok()?,
                 height: i32::try_from(image.height).ok()?,

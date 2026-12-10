@@ -149,7 +149,7 @@ Lossless file optimisers (their names are also the override kinds in `[[profiles
 | Optimiser | Does |
 |---|---|
 | `json` | strips whitespace between JSON tokens of `.json` and `.mcmeta`; every token's bytes kept |
-| `png` | oxipng, output decoded and compared to the input pixels |
+| `png` | oxipng, output decoded and compared to the input pixels; for stb_image clients, wrong chunk CRCs are ignored and rewritten, as stb_image skips them |
 | `audio` | OptiVorbis remux, and silent sounds replaced by the smallest stream of the same length; PCM compared |
 | `shader` | removes GLSL comments and spaces, keeps line breaks and preprocessor lines byte for byte |
 | `properties` | removes comments and blank lines; enabled only with `keep_mod_files = ["optifine"]` |
