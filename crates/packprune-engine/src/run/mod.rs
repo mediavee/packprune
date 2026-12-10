@@ -987,7 +987,7 @@ fn guard_output(input: &Utf8Path, output: &Utf8Path) -> Result<(), RunError> {
 }
 
 /// `path` (a `what`) is none of: the input, inside it, around it.
-fn guard(input: &Utf8Path, path: &Utf8Path, what: &str) -> Result<(), RunError> {
+pub fn guard(input: &Utf8Path, path: &Utf8Path, what: &str) -> Result<(), RunError> {
     let input = input
         .canonicalize_utf8()
         .map_err(|error| RunError::Refused(format!("{input}: {error}")))?;

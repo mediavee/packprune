@@ -6,7 +6,8 @@ use std::io;
 use camino::{Utf8Path, Utf8PathBuf};
 use packprune_engine::run::{self, reports};
 
-use super::check::{self, Input};
+use super::check;
+use super::optimise::Input;
 use crate::ExitClass;
 
 #[derive(Debug, clap::Args)]
@@ -24,10 +25,10 @@ pub fn run(args: &Args) -> ExitClass {
         return render(pack, &args.out);
     }
     if let Err(why) = guard_out(pack, &args.out) {
-        eprintln!("refused: --out {}: {why}", args.out);
+        eprintln!("refused: {why}");
         return ExitClass::Refused;
     }
-    let checked = match args.input.analyse() {
+    let checked = match check::analyse(&args.input) {
         Ok(checked) => checked,
         Err(class) => return class,
     };
@@ -81,26 +82,17 @@ fn render(dir: &Utf8Path, out: &Utf8Path) -> ExitClass {
     }
 }
 
-/// The report directory is never the pack, inside it or around it, where a later run would read
-/// it as pack files; and it is a directory or absent.
+/// The report directory is not where a later run would read it as pack files (the engine's output guard, which
+/// follows links), and it is a directory or absent. Any error refuses: nothing is written yet.
 fn guard_out(pack: &Utf8Path, out: &Utf8Path) -> Result<(), String> {
-    let pack = pack
-        .canonicalize_utf8()
-        .map_err(|error| format!("{pack}: {error}"))?;
-    // The destination itself is followed too: a link to the pack is the pack, and the report is written into it.
-    let real = run::resolve(out).map_err(|error| format!("{out}: {error}"))?;
-    if real == pack {
-        return Err(format!("is the pack {pack}"));
-    }
-    if real.starts_with(&pack) {
-        return Err(format!("is inside the pack {pack}"));
-    }
-    if pack.starts_with(&real) {
-        return Err(format!("contains the pack {pack}"));
-    }
+    run::guard(pack, out, "--out").map_err(|error| error.to_string())?;
     match std::fs::metadata(out) {
-        Ok(metadata) if !metadata.is_dir() => Err("is a file, expected a directory".into()),
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.to_string()),
+        Ok(metadata) if !metadata.is_dir() => {
+            Err(format!("--out {out}: is a file, expected a directory"))
+        }
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            Err(format!("--out {out}: {error}"))
+        }
         _ => Ok(()),
     }
 }

@@ -1,5 +1,6 @@
 //! The `tracing` subscriber: to stderr, results stay on stdout. `-v` shows each stage's
 //! wall time, `-vv` more, `-q` only errors; `PACKPRUNE_LOG` (an `EnvFilter` directive) overrides both.
+//! The codecs' `log` records (oxipng, OptiVorbis) come through it too.
 
 use std::io::{self, IsTerminal};
 
@@ -12,7 +13,8 @@ fn directive(verbose: u8, quiet: bool) -> &'static str {
     match (quiet, verbose) {
         (true, _) => "error",
         (false, 0) => "warn",
-        (false, 1) => "info",
+        // The codecs log several info lines per file, thousands of lines that would bury the stage timings.
+        (false, 1) => "warn,packprune=info",
         (false, 2) => "debug",
         (false, _) => "trace",
     }
@@ -47,7 +49,7 @@ mod tests {
     #[test]
     fn verbosity_picks_the_level() {
         assert_eq!(directive(0, false), "warn");
-        assert_eq!(directive(1, false), "info");
+        assert_eq!(directive(1, false), "warn,packprune=info");
         assert_eq!(directive(2, false), "debug");
         assert_eq!(directive(5, false), "trace");
         assert_eq!(directive(3, true), "error");
