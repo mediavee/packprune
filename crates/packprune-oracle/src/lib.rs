@@ -181,42 +181,14 @@ impl VanillaAssets for PackInput {
 /// `named`: the files something outside the pack can name: their atlas sprites compare by sprite id and
 /// their textures, sounds and font files whole; the others compare through what draws them. Files at vanilla paths
 /// always compare whole, since the client loads them by path.
-pub fn compare_with(
-    cx: &RunCx,
-    before: &OracleInput<'_>,
-    after: &OracleInput<'_>,
-    vanilla: &VanillaIndex,
-    assets: &dyn VanillaAssets,
-    remap: &Remap,
-    named: &dyn Fn(&LogicalPath) -> bool,
-) -> Comparison {
-    compare_inner(cx, before, after, vanilla, assets, remap, named, None)
-}
-
-/// [`compare_with`] reusing the digests `memo` holds from earlier comparisons wherever every query their resolution
-/// made has the same answer, and recording the others into it.
+///
+/// `memo`: digests from earlier comparisons, reused wherever every query their resolution made has the same answer;
+/// the others are recorded into it.
 #[expect(
     clippy::too_many_arguments,
-    reason = "compare_with's inputs and the memo, each borrowed from a different owner"
+    reason = "the two packs, the client and the run's names, each borrowed from a different owner"
 )]
-pub fn compare_memoised(
-    cx: &RunCx,
-    before: &OracleInput<'_>,
-    after: &OracleInput<'_>,
-    vanilla: &VanillaIndex,
-    assets: &dyn VanillaAssets,
-    remap: &Remap,
-    named: &dyn Fn(&LogicalPath) -> bool,
-    memo: &Memo,
-) -> Comparison {
-    compare_inner(cx, before, after, vanilla, assets, remap, named, Some(memo))
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the inputs of the three public entry points"
-)]
-fn compare_inner(
+pub fn compare(
     cx: &RunCx,
     before: &OracleInput<'_>,
     after: &OracleInput<'_>,

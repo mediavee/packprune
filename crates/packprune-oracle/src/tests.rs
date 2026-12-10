@@ -251,7 +251,7 @@ fn compare_over(
         layout,
         index: &index,
     };
-    let comparison = compare_with(
+    let comparison = compare(
         &cx,
         &input(&before_pack, &before_layout),
         &input(&after_pack, &after_layout),
@@ -259,6 +259,7 @@ fn compare_over(
         &Client(client),
         remap,
         &|_: &LogicalPath| named,
+        None,
     );
     let labels = view_labels(&before_layout, &after_layout);
     let lines = comparison
@@ -849,7 +850,7 @@ fn compare_renamed(after: &Files, remap: impl Fn(&RunCx) -> Remap) -> Result {
     };
     let (before_layout, after_layout) = (layout(&before_pack), layout(&after_pack));
     let index = ReferenceIndex::default();
-    let comparison = compare_with(
+    let comparison = compare(
         &cx,
         &OracleInput {
             pack: &before_pack,
@@ -865,6 +866,7 @@ fn compare_renamed(after: &Files, remap: impl Fn(&RunCx) -> Remap) -> Result {
         &Client(client),
         &remap,
         &|_: &LogicalPath| true,
+        None,
     );
     let labels = view_labels(&before_layout, &after_layout);
     let lines = comparison
@@ -1434,7 +1436,7 @@ fn verify_env() {
     let index = ReferenceIndex::default();
     let cx = RunCx::default();
     let start = Instant::now();
-    let comparison = compare_with(
+    let comparison = compare(
         &cx,
         &OracleInput {
             pack: &before,
@@ -1450,6 +1452,7 @@ fn verify_env() {
         &assets,
         &Remap::default(),
         &|_: &LogicalPath| true,
+        None,
     );
     let elapsed = start.elapsed();
     let labels = view_labels(&before_layout, &after_layout);

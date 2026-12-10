@@ -6,7 +6,7 @@ use std::time::Instant;
 use camino::{Utf8Path, Utf8PathBuf};
 use packprune_config::InputLimits;
 use packprune_graph::{Computed, Inputs, Policy, Reached, ReferenceIndex, Status};
-use packprune_oracle::{OracleInput, Remap, compare_with, view_labels};
+use packprune_oracle::{OracleInput, Remap, compare, view_labels};
 use packprune_pack::{
     ClientRules, Entry, FileKind, Layout, Limits, PackInput, PackMeta, PhysPath, RunCx,
     VanillaIndex,
@@ -47,7 +47,7 @@ pub fn diff(request: &DiffRequest) -> Result<Diff, RunError> {
     let (after_pack, after_layout, after_index) = read(&request.after)?;
     let assets = JarAssets::new(&request.vanilla.client_jar, &limits);
     let started = Instant::now();
-    let comparison = compare_with(
+    let comparison = compare(
         &cx,
         &OracleInput {
             pack: &before_pack,
@@ -63,6 +63,7 @@ pub fn diff(request: &DiffRequest) -> Result<Diff, RunError> {
         assets.load()?,
         &Remap::default(),
         &|_| true,
+        None,
     );
     let labels = view_labels(&before_layout, &after_layout);
     Ok(Diff {
