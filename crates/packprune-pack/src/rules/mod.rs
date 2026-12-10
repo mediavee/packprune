@@ -7,11 +7,22 @@ use serde_json::Value;
 mod tests;
 
 const CLIENT_RULES: &str = include_str!("../../data/client-rules.json");
-const CODE_LOADED: &str = include_str!("../../data/vanilla-code-loaded.txt");
+/// One entry per version of `client-rules.json`.
+const CODE_LOADED: [(&str, &str); 2] = [
+    (
+        "26.2",
+        include_str!("../../data/vanilla-code-loaded/26.2.txt"),
+    ),
+    (
+        "26.3",
+        include_str!("../../data/vanilla-code-loaded/26.3.txt"),
+    ),
+];
 
 /// What the client's code decides and its assets do not say, for one client version: which atlases a reference kind
 /// looks in, the folders code prefixes to an id (`client-rules.json`), and the vanilla files code loads by name
-/// (`vanilla-code-loaded.txt`). Ids are text (`minecraft:missingno`): a run interns them with its own interner.
+/// (`vanilla-code-loaded/<version>.txt`). Ids are text (`minecraft:missingno`): a run interns them with its own
+/// interner.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClientRules {
     /// The version whose rules these are: the client's, or the newest when it has none.
@@ -83,7 +94,12 @@ impl ClientRules {
                 )),
             ),
         };
-        let rules = &all[own.unwrap_or(newest)];
+        let key = own.unwrap_or(newest);
+        let rules = &all[key];
+        let (_, code_loaded) = CODE_LOADED
+            .iter()
+            .find(|(version, _)| *version == key.as_str())
+            .expect("every client-rules.json version has a vanilla-code-loaded file");
         let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
         let strings = |value: &Value| {
             value
@@ -130,7 +146,7 @@ impl ClientRules {
                 .flatten()
                 .map(sprite)
                 .collect(),
-            code_loaded: CODE_LOADED
+            code_loaded: code_loaded
                 .lines()
                 .map(str::trim)
                 .filter(|line| !line.is_empty() && !line.starts_with('#'))
