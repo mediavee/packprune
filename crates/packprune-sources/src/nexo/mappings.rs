@@ -1,7 +1,7 @@
 //! Nexo's pack obfuscation (1.29+): the pack it hands the optimiser renames textures, models and sounds, and
 //! `pack/.deobfCachedPacks/<hash>.mappings.json` records each original name and its new one. The hash names the
-//! pack before obfuscation, which the obfuscated input cannot give back: a file matches the input when every
-//! name it gives exists in it.
+//! pack before obfuscation, and Nexo hands the optimiser a folder of the same name: the file of the input's name is
+//! its mappings. Another input matches a file when every name the file gives exists in it.
 
 use std::collections::BTreeMap;
 
@@ -132,8 +132,8 @@ pub(super) fn files(dir: &Utf8Path) -> Result<Vec<Utf8PathBuf>, SourceError> {
         .collect())
 }
 
-/// The one mappings file under `dir` that matches `pack`, and a warning when there are some and not exactly one
-/// matches.
+/// The mappings file of `pack`'s name, else the one under `dir` that matches `pack`, and a warning when there are
+/// some and none is chosen.
 pub(super) fn select(dir: &Utf8Path, pack: &PackInput) -> (Option<Mapping>, Option<String>) {
     let names: Vec<String> = match files(dir) {
         Ok(files) => files
@@ -150,13 +150,28 @@ pub(super) fn select(dir: &Utf8Path, pack: &PackInput) -> (Option<Mapping>, Opti
     if names.is_empty() {
         return (None, None);
     }
+    let read = |name: &str| {
+        std::fs::read(dir.join(name))
+            .map_err(|e| format!("{name}: {e}"))
+            .and_then(|bytes| Mapping::parse(name, &bytes))
+    };
+    // Nexo renames a texture a model names even when the pack lacks it, so its own mappings may not match.
+    let stem = pack.name.strip_suffix(".zip").unwrap_or(&pack.name);
+    if let Some(name) = names.iter().find(|n| n.strip_suffix(SUFFIX) == Some(stem)) {
+        return match read(name) {
+            Ok(mapping) => (Some(mapping), None),
+            Err(why) => (
+                None,
+                Some(format!(
+                    "Nexo mappings of the input pack unreadable: {why}: Nexo usages keep their original names"
+                )),
+            ),
+        };
+    }
     let mut skipped = Vec::new();
     let mut matching = Vec::new();
     for name in &names {
-        match std::fs::read(dir.join(name))
-            .map_err(|e| format!("{name}: {e}"))
-            .and_then(|bytes| Mapping::parse(name, &bytes))
-        {
+        match read(name) {
             Ok(mapping) if mapping.matches(pack) => matching.push(mapping),
             Ok(_) => {}
             Err(why) => skipped.push(why),

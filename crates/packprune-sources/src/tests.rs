@@ -709,8 +709,8 @@ fn packprune_folders_under_a_configs_root_change_nothing() {
 }
 
 /// A Nexo folder whose items, glyphs and sounds name `fx:item/ruby_sword`, `fx:font/heart` and `fx:ui/click`, and
-/// an obfuscated pack holding them under the names `mappings` gives them.
-fn obfuscated_nexo(root: &Utf8Path) -> packprune_pack::PackInput {
+/// an obfuscated pack, in the folder `name`, holding them under the names `mappings` gives them.
+fn obfuscated_nexo(root: &Utf8Path, name: &str) -> packprune_pack::PackInput {
     fs::create_dir_all(root.join("Nexo/items")).unwrap();
     fs::create_dir_all(root.join("Nexo/glyphs")).unwrap();
     fs::create_dir_all(root.join("Nexo/pack/.deobfCachedPacks")).unwrap();
@@ -729,7 +729,7 @@ fn obfuscated_nexo(root: &Utf8Path) -> packprune_pack::PackInput {
         "settings:\n  generate_sounds: true\nsounds:\n  - id: fx:ui.click\n    sound: fx:ui/click.ogg\n",
     )
     .unwrap();
-    let pack = root.join("pack");
+    let pack = root.join(name);
     for file in [
         "assets/fx/models/0b8e.json",
         "assets/fx/textures/5c1e.png",
@@ -785,7 +785,7 @@ fn unmatched(usages: &[Usage], pack: &packprune_pack::PackInput) -> Vec<String> 
 fn nexo_usages_follow_the_mappings_of_the_obfuscated_pack() {
     let temp = tempfile::tempdir().unwrap();
     let root = Utf8Path::from_path(temp.path()).unwrap();
-    let pack = obfuscated_nexo(root);
+    let pack = obfuscated_nexo(root, "pack");
     write_mappings(root, "aaaa", "fx:0b8e");
     write_mappings(root, "bbbb", "fx:stale");
     let cx = RunCx::default();
@@ -832,6 +832,28 @@ fn nexo_usages_follow_the_mappings_of_the_obfuscated_pack() {
     }
 }
 
+/// Nexo names the folder it hands the optimiser after its mappings file, which may rename a texture the pack lacks.
+#[test]
+fn nexo_usages_follow_the_mappings_named_after_the_input_pack() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = Utf8Path::from_path(temp.path()).unwrap();
+    let pack = obfuscated_nexo(root, "aaaa");
+    write_mappings(root, "aaaa", "fx:0b8e");
+    write_mappings(root, "bbbb", "fx:0b8e");
+    let path = root.join("Nexo/pack/.deobfCachedPacks/aaaa.mappings.json");
+    let mut mappings: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    mappings["textures"]["fx:block/lamp_e.png"] = json!("fx:9d41.png");
+    fs::write(&path, mappings.to_string()).unwrap();
+    let cx = RunCx::default();
+    let mut source = nexo::open(&root.join("Nexo"), &cx).unwrap();
+
+    assert_eq!(source.bind_pack(&pack), None);
+    let rows = format(&source.collect().unwrap().usages, &cx);
+    let row = "model | fx:0b8e |  | items/arms.yml:4 | item ruby_sword Pack.model, obfuscated by Nexo from fx:item/ruby_sword (aaaa.mappings.json)\n";
+    assert!(rows.contains(row), "{row}in\n{rows}");
+}
+
 /// Nexo obfuscates a gif glyph's gui sprite only when its mappings already name the texture; the usage then names
 /// the new sprite in the same atlas.
 #[test]
@@ -869,7 +891,7 @@ fn a_mapped_nexo_gif_sprite_follows_the_mappings() {
 fn nexo_usages_keep_their_names_without_exactly_one_matching_mappings_file() {
     let temp = tempfile::tempdir().unwrap();
     let root = Utf8Path::from_path(temp.path()).unwrap();
-    let pack = obfuscated_nexo(root);
+    let pack = obfuscated_nexo(root, "pack");
     let cx = RunCx::default();
     let unbound = format(
         &nexo::open(&root.join("Nexo"), &cx)
