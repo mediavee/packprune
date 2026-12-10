@@ -154,6 +154,25 @@ fn snakeyaml_quoted_continuation_indentation() {
     assert_eq!(usages[0].location, "input.yml:2 next.title <font:fx:hud>");
 }
 
+#[test]
+fn snakeyaml_surrogate_pair_escapes() {
+    let docs = crate::document::parse("input.yml", br#"title: "\uD83E\uDE93 x""#, false).unwrap();
+    assert_eq!(docs[0].get("title").unwrap().text(), Some("\u{1FA93} x"));
+    for lone in [
+        r#"a: "\uD83E x""#,
+        r#"a: "\uDE93 x""#,
+        r#"a: "\uD83E\u0041""#,
+    ] {
+        let error = crate::document::parse("input.yml", lone.as_bytes(), false).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("invalid Unicode character escape"),
+            "{lone}: {error}"
+        );
+    }
+}
+
 pub(super) fn rows(usages: &[Usage], cx: &RunCx) -> Vec<Value> {
     usages
         .iter()
