@@ -1,10 +1,9 @@
 //! `packprune diff`: what changes for the player between two packs, view by view; exit 1 with the
 //! located differences.
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use packprune_engine::run::{self, DiffRequest};
 
-use packprune_engine::run::{self, DiffRequest, RunError};
-
+use super::guarded;
 use super::optimise::{VanillaArgs, load};
 use crate::ExitClass;
 
@@ -25,7 +24,7 @@ pub struct Args {
 }
 
 pub fn run(args: &Args) -> ExitClass {
-    let result = catch_unwind(AssertUnwindSafe(|| -> Result<_, RunError> {
+    let result = guarded(|| {
         let loaded = load(args.config.as_deref())?;
         run::diff(&DiffRequest {
             before: args.before.clone(),
@@ -36,9 +35,9 @@ pub fn run(args: &Args) -> ExitClass {
                 .map(|config| config.input.limits)
                 .unwrap_or_default(),
         })
-    }));
+    });
     match result {
-        Ok(Ok(diff)) => {
+        Ok(diff) => {
             let verdict = diff.verdict;
             for difference in verdict.differences.iter().take(LISTED) {
                 println!("DIFFERS {difference}");
@@ -56,14 +55,6 @@ pub fn run(args: &Args) -> ExitClass {
                 ExitClass::Findings
             }
         }
-        Ok(Err(error)) if error.is_refusal() => {
-            eprintln!("refused: {error}");
-            ExitClass::Refused
-        }
-        Ok(Err(error)) => {
-            eprintln!("error: {error}");
-            ExitClass::Error
-        }
-        Err(_) => ExitClass::Error,
+        Err(class) => class,
     }
 }

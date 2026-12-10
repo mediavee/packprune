@@ -9,6 +9,7 @@ use std::process::ExitCode;
 
 use camino::Utf8Path;
 use clap::{CommandFactory, Parser, Subcommand};
+use packprune_engine::run::RunError;
 
 /// The process exit codes: 0 clean, 1 findings, 2 refused input, 3 error.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,6 +18,17 @@ pub enum ExitClass {
     Findings = 1,
     Refused = 2,
     Error = 3,
+}
+
+impl ExitClass {
+    /// 2 for a refusal, 3 for any other error.
+    pub fn of(error: &RunError) -> Self {
+        if error.is_refusal() {
+            Self::Refused
+        } else {
+            Self::Error
+        }
+    }
 }
 
 #[derive(Debug, Parser)]
