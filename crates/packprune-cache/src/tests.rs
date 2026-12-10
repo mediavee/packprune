@@ -597,7 +597,8 @@ fn an_unreadable_old_tree_does_not_stop_the_current_eviction() {
     let privileged = fs::read_dir(&legacy).is_ok();
 
     let result = store.evict(BUILD);
-    fs::set_permissions(&legacy, fs::Permissions::from_mode(0o755)).unwrap();
+    // A privileged sweep removes the empty tree, so there may be nothing left to restore.
+    let _ = fs::set_permissions(&legacy, fs::Permissions::from_mode(0o755));
 
     // A privileged user reads the tree anyway: then only the current eviction is checked.
     assert!(
