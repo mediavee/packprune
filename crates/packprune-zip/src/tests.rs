@@ -946,3 +946,171 @@ fn lean_shares_data_and_empties_local_names_with_an_exact_directory() {
     // (a.json 6 B, empty 5 B, été.txt 9 B).
     assert_eq!(sizes[0] - sizes[1], 30 + 6 + 1300 + 6 + 5 + 9);
 }
+
+fn xorshift_bytes(len: usize, mut seed: u32) -> Vec<u8> {
+    (0..len)
+        .map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as u8
+        })
+        .collect()
+}
+
+fn minecraft_model_json(elements: usize) -> Vec<u8> {
+    let mut out = String::from(
+        r##"{"parent":"minecraft:block/block","textures":{"0":"demo:block/body","1":"demo:block/trim","particle":"#0"},"elements":["##,
+    );
+    for i in 0..elements {
+        if i > 0 {
+            out.push(',');
+        }
+        let x0 = (i * 3) % 14;
+        let y0 = (i * 5) % 14;
+        let z0 = (i * 7) % 14;
+        let tex = if i % 3 == 0 { "#0" } else { "#1" };
+        out.push_str(&format!(
+            r#"{{"from":[{x0},{y0},{z0}],"to":[{},{},{}],"faces":{{"north":{{"uv":[0,0,16,16],"texture":"{tex}"}},"south":{{"uv":[0,0,16,16],"texture":"{tex}"}},"east":{{"uv":[0,0,8,8],"texture":"{tex}"}},"west":{{"uv":[0,0,8,8],"texture":"{tex}"}},"up":{{"uv":[0,0,16,16],"texture":"{tex}"}},"down":{{"uv":[0,0,16,16],"texture":"{tex}"}}}}}}"#,
+            x0 + 2,
+            y0 + 2,
+            z0 + 2
+        ));
+    }
+    out.push_str("]}");
+    out.into_bytes()
+}
+
+fn png_like_scanlines(width: usize, height: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(height * (1 + width * 4));
+    for y in 0..height {
+        // Sub-filtered RGBA scanline of a tiled pixel-art sprite: mostly small residuals with edges.
+        out.push(1);
+        for x in 0..width {
+            let tile_x = x % 16;
+            let tile_y = y % 16;
+            let edge = tile_x == 0 || tile_y == 0;
+            let dr = if edge { ((x / 16) & 7) as u8 } else { 0 };
+            let dg = if tile_x == 8 { 2 } else { 0 };
+            let db = if tile_y == 8 { 254 } else { 1 };
+            let da = if tile_x == 15 && tile_y == 15 { 128 } else { 0 };
+            out.extend_from_slice(&[dr, dg, db, da]);
+        }
+    }
+    out
+}
+
+#[test]
+fn zopfli_round_trips_and_is_deterministic_across_diverse_inputs() {
+    use std::io::Read;
+
+    let mut rle_mixed = Vec::new();
+    rle_mixed.extend(std::iter::repeat_n(0xAAu8, 2048));
+    rle_mixed.extend_from_slice(b"boundary-marker-1234567890");
+    rle_mixed.extend(std::iter::repeat_n(0x00u8, 4096));
+    rle_mixed.extend_from_slice(b"tail");
+
+    // 1 MiB structured payload exercises master-block splitting (`ZOPFLI_MASTER_BLOCK_SIZE = 1_000_000`).
+    let mut one_mib = Vec::with_capacity(1024 * 1024);
+    let chunk = minecraft_model_json(16);
+    while one_mib.len() < 1024 * 1024 {
+        let take = (1024 * 1024 - one_mib.len()).min(chunk.len());
+        one_mib.extend_from_slice(&chunk[..take]);
+    }
+
+    let cases: [(&str, Vec<u8>); 10] = [
+        ("empty", Vec::new()),
+        ("1B", vec![b'x']),
+        (
+            "64B",
+            b"{\"parent\":\"minecraft:block/cube_all\",\"textures\":{\"all\":\"a\"}}".to_vec(),
+        ),
+        ("1KB", minecraft_model_json(4)),
+        ("64KB", png_like_scanlines(128, 128)),
+        ("1MB", one_mib),
+        ("random-16KB", xorshift_bytes(16 * 1024, 0xCAFE_BABE)),
+        ("rle-64KB", vec![0x55u8; 64 * 1024]),
+        ("rle-mixed", rle_mixed),
+        ("mc-json-200", minecraft_model_json(200)),
+    ];
+
+    for (label, input) in &cases {
+        let c1 = compression::zopfli(input).expect("below 16 MiB budget");
+        let c2 = compression::zopfli(input).expect("below 16 MiB budget");
+        assert_eq!(
+            c1, c2,
+            "{label}: Zopfli output must be deterministic across reused scratch"
+        );
+
+        let mut inflated = Vec::new();
+        flate2::read::DeflateDecoder::new(c1.as_slice())
+            .read_to_end(&mut inflated)
+            .expect("valid raw deflate stream");
+        assert_eq!(&inflated, input, "{label}: deflate round-trip mismatch");
+    }
+
+    // Verify zlib and gzip wrappers round-trip and stay deterministic on PNG-like scanlines.
+    let sample = png_like_scanlines(64, 64);
+    let opts = zopfli::Options {
+        iteration_count: std::num::NonZeroU64::new(5).expect("non-zero"),
+        ..zopfli::Options::default()
+    };
+    let mut zlib1 = Vec::new();
+    let mut zlib2 = Vec::new();
+    zopfli::compress(opts, zopfli::Format::Zlib, sample.as_slice(), &mut zlib1).expect("zlib1");
+    zopfli::compress(opts, zopfli::Format::Zlib, sample.as_slice(), &mut zlib2).expect("zlib2");
+    assert_eq!(zlib1, zlib2, "zlib output must be deterministic");
+    let mut inflated = Vec::new();
+    flate2::read::ZlibDecoder::new(zlib1.as_slice())
+        .read_to_end(&mut inflated)
+        .expect("valid zlib");
+    assert_eq!(inflated, sample);
+
+    let mut gzip1 = Vec::new();
+    zopfli::compress(opts, zopfli::Format::Gzip, sample.as_slice(), &mut gzip1).expect("gzip1");
+    inflated.clear();
+    flate2::read::GzDecoder::new(gzip1.as_slice())
+        .read_to_end(&mut inflated)
+        .expect("valid gzip");
+    assert_eq!(inflated, sample);
+}
+
+#[test]
+fn zopfli_beats_libdeflate_within_tight_ratio_budget() {
+    let json = minecraft_model_json(250);
+    let png_rows = png_like_scanlines(128, 128);
+    let text = b"minecraft:assets/minecraft/models/block/oak_planks.json\n"
+        .iter()
+        .copied()
+        .cycle()
+        .take(32 * 1024)
+        .enumerate()
+        .map(|(i, b)| {
+            if i % 97 == 0 {
+                b.wrapping_add((i / 97) as u8)
+            } else {
+                b
+            }
+        })
+        .collect::<Vec<u8>>();
+
+    for (label, input, max_bytes) in [
+        ("mc-json", json.as_slice(), 1600),
+        ("png-scanlines", png_rows.as_slice(), 500),
+        ("text", text.as_slice(), 1265),
+    ] {
+        let fast = compression::libdeflate(input);
+        let slow = compression::zopfli(input).expect("below budget");
+        assert!(
+            slow.len() < fast.len(),
+            "{label}: expected Zopfli ({}) to beat libdeflate ({})",
+            slow.len(),
+            fast.len()
+        );
+        assert!(
+            slow.len() <= max_bytes,
+            "{label}: Zopfli output ({} B) exceeded reference budget ({max_bytes} B)",
+            slow.len()
+        );
+    }
+}
