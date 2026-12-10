@@ -12,3 +12,5 @@ usage lines usages.txt:6 vanilla
 usage lines usages.txt:7 vanilla
 usage lines usages.txt:8 vanilla
 usage lines usages.txt:9 matched
+usage lines usages.txt:10 vanilla
+usage lines usages.txt:11 unmatched

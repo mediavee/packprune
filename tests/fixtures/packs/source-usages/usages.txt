@@ -7,3 +7,5 @@ sprite minecraft:block/stone
 sprite minecraft:hud/hotbar minecraft:gui
 model minecraft:item/*
 sprite fx:icon/c?in minecraft:gui
+sound_event minecraft:block.metal.break
+sound_event fx:gone.event
