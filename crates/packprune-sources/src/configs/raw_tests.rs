@@ -225,6 +225,43 @@ fn a_line_of_angle_brackets_is_scanned_in_linear_time() {
     );
 }
 
+/// A broken file with at most `MAX_VALUES` distinct words is read as text; one more refuses it, as before text
+/// scans.
+#[test]
+fn a_broken_file_past_the_word_limit_is_refused() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = Utf8Path::from_path(temp.path()).unwrap().join("data.yml");
+    let cx = RunCx::default();
+    for (words, readable) in [
+        (super::raw::MAX_VALUES, true),
+        (super::raw::MAX_VALUES + 1, false),
+    ] {
+        let text: Vec<String> = (0..words).map(|i| format!("w{i}")).collect();
+        fs::write(&file, format!("[ {}", text.join(" "))).unwrap();
+        let collected = super::open(&file, &cx).unwrap().collect();
+        if readable {
+            let (_, notes) = crate::notes(collected.unwrap());
+            assert_eq!(notes.len(), 1, "{words}: {notes:?}");
+        } else {
+            let Err(crate::SourceError::Refused(at, why)) = collected else {
+                panic!("{words} words read");
+            };
+            assert_eq!(at, file.as_str());
+            assert!(
+                why.starts_with("not a readable config: not valid YAML"),
+                "{why}"
+            );
+            assert!(
+                why.ends_with(&format!(
+                    "more than {words_limit} distinct words to read it as text",
+                    words_limit = super::raw::MAX_VALUES
+                )),
+                "{why}"
+            );
+        }
+    }
+}
+
 /// Only a note's exact shape is taken out: a usage a source read keeps its location.
 #[test]
 fn notes_take_out_only_notes() {

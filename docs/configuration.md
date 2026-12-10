@@ -150,8 +150,9 @@ past the YAML size limit) does not refuse the run: its text is scanned instead, 
 file. The scan reads every run of id characters, as written and with escapes and line continuations decoded, each
 `:`-separated part and each two adjacent parts. It applies every rule, whatever the key, and the text component
 and MiniMessage font, all quietly: only the usages that match the pack show. A sprite pairs with the blocks atlas,
-the atlases named after an `atlas` word, and those written near it. A file the source cannot open still stops the
-run.
+the atlases named after an `atlas` word, and those written near it. A broken file with more than 50,000 distinct
+words (a large player or economy data file) is refused instead, as is a file the source cannot open: the scan's
+memory grows with those words, and packprune runs beside the game server.
 
 For plugin-specific keys, add a profile in `<scanned folder>/packprune-profiles/<name>.json`:
 

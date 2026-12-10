@@ -71,7 +71,7 @@ step reads it, and a failed step writes nothing.
    references. `keep` (a YAML keep-list), `configs` (plugin YAML, JSON and properties files), `datapacks` and
    `nexo` turn that data into `Usage`s, which become roots. `prune_unused` turns declared items into roots only
    when a source uses them. A config file no parser reads is scanned as text, every id-like word a quiet usage under
-   every rule, with one warning per file. Sources never read the run's own cache or report folders. `--expect-report` refuses
+   every rule, with one warning per file; past 50,000 distinct words it is refused. Sources never read the run's own cache or report folders. `--expect-report` refuses
    the run when this analysis differs from a report an operator reviewed.
 5. **Prune.** Orphans, dead block states and unused items are dropped.
 6. **Lossless passes.** These run on every path, sorted by `(stage, name)`. The framework applies each

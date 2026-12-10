@@ -20,23 +20,28 @@ const NEAR: usize = 8;
 /// from its sprite; past this many, only with the sprites near them.
 const SHARED_ATLASES: usize = 16;
 
-/// The usages of a file read as text, each `(kind, id, atlas)` once, at the first line that gives it.
+/// The distinct values a file read as text may hold: its usages grow with them, and packprune shares the memory of
+/// the game server it runs beside.
+pub(super) const MAX_VALUES: usize = 50_000;
+
+/// The usages of a file read as text, each `(kind, id, atlas)` once, at the first line that gives it; `None` past
+/// [`MAX_VALUES`].
 pub(super) fn usages(
     bytes: &[u8],
     relative: &str,
     applicable: &[&Profile],
     cx: &RunCx,
-) -> Vec<Usage> {
+) -> Option<Vec<Usage>> {
     let text = String::from_utf8_lossy(bytes);
     let mut scan = Scan::new(relative, applicable, cx);
     words(text.chars().lines_of(), &mut |line, word| {
         scan.word(line, word)
-    });
+    })?;
     scan.end_pass();
     words(Decoded::new(text.chars()), &mut |line, word| {
         scan.word(line, word)
-    });
-    scan.finish()
+    })?;
+    Some(scan.finish())
 }
 
 /// The rules of the profiles, once each, quiet, with the text components' and MiniMessage tags' font; sprites
@@ -115,8 +120,9 @@ impl<'a> Scan<'a> {
         }
     }
 
-    /// The values of a word: each of its `:`-separated parts, and each two adjacent parts.
-    fn word(&mut self, line: usize, word: &str) {
+    /// The values of a word: each of its `:`-separated parts, and each two adjacent parts. `None` once the file
+    /// holds more than [`MAX_VALUES`].
+    fn word(&mut self, line: usize, word: &str) -> Option<()> {
         let colons: Vec<usize> = std::iter::once(0)
             .chain(word.match_indices(':').map(|(at, _)| at + 1))
             .chain([word.len() + 1])
@@ -145,7 +151,11 @@ impl<'a> Scan<'a> {
                 self.push(usage);
             }
             self.values.insert(value.to_owned());
+            if self.values.len() > MAX_VALUES {
+                return None;
+            }
         }
+        Some(())
     }
 
     /// Follows the `sprite` and `atlas` windows, and pairs each sprite in them with the atlases near it.
@@ -275,8 +285,12 @@ impl<'a> Scan<'a> {
     }
 }
 
-/// Each run of id characters (letters of either case, digits, `_.-/:`) with its line; longer runs are no ids.
-fn words(chars: impl Iterator<Item = (char, usize)>, each: &mut dyn FnMut(usize, &str)) {
+/// Each run of id characters (letters of either case, digits, `_.-/:`) with its line; longer runs are no ids. Stops
+/// at the first `None` from `each`.
+fn words(
+    chars: impl Iterator<Item = (char, usize)>,
+    each: &mut dyn FnMut(usize, &str) -> Option<()>,
+) -> Option<()> {
     let mut word = String::new();
     let mut start = 1;
     let mut long = false;
@@ -292,12 +306,13 @@ fn words(chars: impl Iterator<Item = (char, usize)>, each: &mut dyn FnMut(usize,
             }
         } else if !word.is_empty() {
             if !long {
-                each(start, &word);
+                each(start, &word)?;
             }
             word.clear();
             long = false;
         }
     }
+    Some(())
 }
 
 /// The characters of the text with their line.

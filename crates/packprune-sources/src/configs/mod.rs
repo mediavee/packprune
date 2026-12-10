@@ -202,7 +202,15 @@ fn collect(
         match parse(&file, &bytes) {
             Ok(strings) => scan(strings, relative, &applicable, &profiles, cx, &mut usages),
             Err(error) => {
-                usages = raw::usages(&bytes, relative, &applicable, cx);
+                usages = raw::usages(&bytes, relative, &applicable, cx).ok_or_else(|| {
+                    refused(
+                        &file,
+                        format!(
+                            "not a readable config: {error}; more than {} distinct words to read it as text",
+                            raw::MAX_VALUES
+                        ),
+                    )
+                })?;
                 usages.push(crate::note(format!(
                     "{relative}: not a readable config ({error}); every id-like word in it is read as a usage"
                 )));
@@ -225,12 +233,10 @@ pub(crate) fn text_usages(path: &Utf8Path, cx: &RunCx) -> Result<Vec<Usage>, Sou
             .iter()
             .filter(|p| p.files.iter().any(|g| g.matches(relative)))
             .collect();
-        out.extend(raw::usages(
-            &std::fs::read(&file)?,
-            relative,
-            &applicable,
-            cx,
-        ));
+        out.extend(
+            raw::usages(&std::fs::read(&file)?, relative, &applicable, cx)
+                .expect("a fixture holds few words"),
+        );
     }
     Ok(out)
 }
