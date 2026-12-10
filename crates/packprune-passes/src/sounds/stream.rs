@@ -8,6 +8,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::ogg::Ogg;
+use crate::read_options;
 
 pub(super) struct StreamSounds;
 
@@ -30,10 +31,7 @@ impl Default for Options {
 
 impl Options {
     fn read(options: &toml::Table) -> Result<Self, String> {
-        let options: Self = options
-            .clone()
-            .try_into()
-            .map_err(|error: toml::de::Error| error.to_string())?;
+        let options: Self = read_options(options)?;
         if !options.seconds.is_finite() || options.seconds < 0.0 {
             return Err("seconds must be finite and non-negative".into());
         }

@@ -9,6 +9,8 @@ use packprune_pass::{Edits, Loss, Pass, PassCx, PassError, Stage};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+use crate::read_options;
+
 pub struct ShortNames;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -25,15 +27,6 @@ struct Options {
     /// Which non-vanilla assets to shorten: `uuids` (default, 36-char UUID names) or `all` (any safe
     /// referenced custom-namespace model, texture or sound whose shortened path is strictly shorter).
     mode: Mode,
-}
-
-impl Options {
-    fn read(options: &toml::Table) -> Result<Self, String> {
-        options
-            .clone()
-            .try_into()
-            .map_err(|error: toml::de::Error| error.to_string())
-    }
 }
 
 type Origins = BTreeMap<LogicalPath, BTreeSet<PhysPath>>;
@@ -53,11 +46,11 @@ impl Pass for ShortNames {
         schemars::schema_for!(Options)
     }
     fn validate_options(&self, options: &toml::Table) -> Result<(), String> {
-        Options::read(options).map(drop)
+        read_options::<Options>(options).map(drop)
     }
 
     fn run(&self, cx: &PassCx<'_>) -> Result<Edits, PassError> {
-        let options = Options::read(cx.options).map_err(|why| PassError::Refused {
+        let options: Options = read_options(cx.options).map_err(|why| PassError::Refused {
             pass: self.name(),
             why,
         })?;

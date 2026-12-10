@@ -12,9 +12,21 @@ use packprune_pass::Pass;
 
 pub fn passes() -> Vec<Box<dyn Pass>> {
     vec![
-        Box::new(uv_crop::UvCrop { particles: false }),
-        Box::new(uv_crop::UvCrop { particles: true }),
-        Box::new(uv_crop::UvRepack { particles: false }),
-        Box::new(uv_crop::UvRepack { particles: true }),
+        Box::new(uv_crop::UvCrop {
+            particles: false,
+            repack: false,
+        }),
+        Box::new(uv_crop::UvCrop {
+            particles: true,
+            repack: false,
+        }),
+        Box::new(uv_crop::UvCrop {
+            particles: false,
+            repack: true,
+        }),
+        Box::new(uv_crop::UvCrop {
+            particles: true,
+            repack: true,
+        }),
     ]
 }

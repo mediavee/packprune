@@ -6,7 +6,8 @@ use packprune_pack::json::{self, TokenKind};
 use packprune_pack::{Entry, FileKind, Layer, LogicalPath, PhysPath};
 use packprune_pass::{Edits, Loss, Pass, PassCx, PassError, Stage};
 
-use super::{kind, no_options};
+use super::kind;
+use crate::no_options;
 
 /// The first format whose clients refuse a resource path outside `[a-z0-9/._-]` (1.13, `pack_format` 4); 1.11 and
 /// 1.12 only lowercase it.

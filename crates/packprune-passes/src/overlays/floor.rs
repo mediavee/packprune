@@ -6,6 +6,7 @@ use serde::Deserialize;
 use std::collections::BTreeSet;
 
 use super::entries::{fail, read, replace};
+use crate::read_options;
 
 pub struct OverlayFloor;
 
@@ -17,10 +18,7 @@ struct Options {
 
 /// The floor of `options`, as the config is checked and as the pass reads it.
 fn oldest_format(options: &toml::Table) -> Result<u32, String> {
-    let options: Options = options
-        .clone()
-        .try_into()
-        .map_err(|error: toml::de::Error| error.to_string())?;
+    let options: Options = read_options(options)?;
     if options.oldest_format > i32::MAX as u32 {
         return Err("oldest_format exceeds i32::MAX".into());
     }

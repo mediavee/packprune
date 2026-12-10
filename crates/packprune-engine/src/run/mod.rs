@@ -408,6 +408,7 @@ fn run(request: &Request, seams: &Seams<'_>, progress: &Progress) -> Result<Summ
         packprune_pass::run(&cx, &kept, &pruned, &lossless)
     })?;
     let changed = first.changed();
+    log_elapsed(&first.reports);
     let mut reports = first.reports;
     let (proved, proof) = if changed {
         let proved = reprune_with(&cx, reprune, first.state, &mut repruned)?;
@@ -443,6 +444,7 @@ fn run(request: &Request, seams: &Seams<'_>, progress: &Progress) -> Result<Summ
             lossy::run(&cx, &kept, &proved, &selection, &start, &first.remap)
         })?;
         let changed = second.changed();
+        log_elapsed(&second.reports);
         reports.extend(second.reports);
         let remap = first.remap.then(&second.remap);
         if changed {
@@ -1028,6 +1030,13 @@ pub fn resolve(path: &Utf8Path) -> io::Result<Utf8PathBuf> {
         }
     }
     Ok(real)
+}
+
+/// Each pass's wall time, for the log only: reports stay a function of the inputs.
+fn log_elapsed(reports: &[PassReport]) {
+    for report in reports {
+        tracing::debug!(pass = report.pass, elapsed = ?report.elapsed, "pass");
+    }
 }
 
 fn timed<T>(step: &str, work: impl FnOnce() -> T) -> T {

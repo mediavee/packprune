@@ -27,7 +27,3 @@ fn kind(cx: &PassCx<'_>, path: &PhysPath) -> FileKind {
         .copied()
         .unwrap_or(FileKind::Unknown)
 }
-
-fn no_options() -> schemars::Schema {
-    schemars::json_schema!({"type": "object", "additionalProperties": false})
-}

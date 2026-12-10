@@ -1,12 +1,13 @@
 //! Run-scoped memo shared by passes within a single [`crate::run`] invocation: parsed JSON trees keyed by content
-//! digest (so edits naturally miss), and typed derived views keyed by `(pack digest, tag)`.
+//! digest (so edits naturally miss), and typed derived views keyed by `(pack digest, tag)`. [`PassMemo::retain`]
+//! drops what an applied edit superseded, so the memo holds one pack state rather than every one the run went through.
 
 use std::any::{Any, TypeId};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, RwLock};
 
 use packprune_pack::json::{self, Node};
-use packprune_pack::{Digest, Entry};
+use packprune_pack::{Digest, Entry, PackInput};
 
 const SHARDS: usize = 32;
 
@@ -44,6 +45,21 @@ impl PassMemo {
         let mut map = shard.write().expect("pass memo lock poisoned");
         let slot = map.entry(entry.digest).or_insert(parsed);
         slot.as_ref().map(Arc::clone)
+    }
+
+    /// Drops the trees of contents `pack` no longer holds and the views of other pack states.
+    pub fn retain(&self, pack: &PackInput) {
+        let live: HashSet<Digest> = pack.files.values().map(|entry| entry.digest).collect();
+        for shard in &self.json {
+            shard
+                .write()
+                .expect("pass memo lock poisoned")
+                .retain(|digest, _| live.contains(digest));
+        }
+        self.slots
+            .write()
+            .expect("pass memo lock poisoned")
+            .retain(|(_, digest, _), _| *digest == pack.digest);
     }
 
     /// Returns a cached value of type `T` for `(digest, tag)`, or builds and inserts it once.

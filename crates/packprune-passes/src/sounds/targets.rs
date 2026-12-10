@@ -57,7 +57,7 @@ impl Pass for Targets {
         Loss::Lossy
     }
     fn options_schema(&self) -> schemars::Schema {
-        schemars::json_schema!({"type": "object", "additionalProperties": false})
+        crate::no_options()
     }
     fn run(&self, cx: &PassCx<'_>) -> Result<Edits, PassError> {
         transcode(cx, &self.selections, self.name())

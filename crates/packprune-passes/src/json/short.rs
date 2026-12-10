@@ -3,7 +3,8 @@ use packprune_pack::{FileKind, PhysPath, ResourceId};
 use packprune_pass::{Edits, Loss, Pass, PassCx, PassError, Stage};
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 
-use super::{kind, no_options};
+use super::kind;
+use crate::no_options;
 
 /// Only files the client reads as JSON resources; never lang files, text or `pack.mcmeta`.
 const KINDS: [FileKind; 11] = [

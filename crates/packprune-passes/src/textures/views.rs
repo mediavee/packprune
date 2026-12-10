@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use packprune_graph::atlases::{AtlasFile, Sprite, VanillaAtlases, VanillaLayer, ViewAtlases};
-use packprune_pack::json::{Node, Value};
+use packprune_pack::json::{self, Node, Value};
 use packprune_pack::{FileKind, Interner, PhysPath, ResourceId, View};
 use packprune_pass::{PassCx, PassError};
 
@@ -100,7 +100,7 @@ pub(crate) fn at<'n>(node: &'n Node, pointer: &str) -> &'n Node {
     };
     let mut current = node;
     for segment in pointer.split('/').skip(1) {
-        let segment = segment.replace("~1", "/").replace("~0", "~");
+        let segment = json::unescape_segment(segment);
         let next = if current.is_array() {
             segment
                 .parse::<usize>()
@@ -115,9 +115,4 @@ pub(crate) fn at<'n>(node: &'n Node, pointer: &str) -> &'n Node {
         }
     }
     current
-}
-
-/// The options of a pass that has none.
-pub(crate) fn no_options() -> schemars::Schema {
-    schemars::json_schema!({"type": "object", "additionalProperties": false})
 }

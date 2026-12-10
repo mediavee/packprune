@@ -19,7 +19,7 @@ impl Pass for AtlasDirectory {
         Loss::Lossless
     }
     fn options_schema(&self) -> schemars::Schema {
-        schemars::schema_for!(crate::overlays::json::NoOptions)
+        crate::no_options()
     }
 
     fn run(&self, cx: &PassCx<'_>) -> Result<Edits, PassError> {
