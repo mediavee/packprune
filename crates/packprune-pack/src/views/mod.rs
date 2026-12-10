@@ -119,14 +119,6 @@ impl ViewSet {
         }
     }
 
-    pub fn intersect_with(&mut self, other: &Self) {
-        self.words.truncate(other.words.len());
-        for (slot, word) in self.words.iter_mut().zip(&other.words) {
-            *slot &= word;
-        }
-        self.trim();
-    }
-
     /// Trailing zero words dropped, so equal sets compare and hash equal.
     fn trim(&mut self) {
         while self.words.last() == Some(&0) {

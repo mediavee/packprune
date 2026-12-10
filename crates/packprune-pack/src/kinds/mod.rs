@@ -33,9 +33,6 @@ pub enum FileKind {
     Unknown,
 }
 
-/// What a texture's metadata adds to its path: the client reads `x.png.mcmeta` with `x.png`.
-pub const META_SUFFIX: &str = ".mcmeta";
-
 /// A logical path `assets/<namespace>/<folder>/<rest>`; a file directly in the namespace has an empty folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ResourcePath<'a> {
