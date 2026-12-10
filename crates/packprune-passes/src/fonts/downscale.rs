@@ -14,6 +14,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::{Bitmap, Font, Grid, Readers, actual_width, advance, plural, rgba};
+use crate::read_options;
 use crate::textures::{Use, Views};
 
 const NAME: &str = "font-downscale";
@@ -41,10 +42,7 @@ impl Default for Options {
 
 impl Options {
     fn read(options: &toml::Table) -> Result<Self, String> {
-        let options: Self = options
-            .clone()
-            .try_into()
-            .map_err(|error: toml::de::Error| error.to_string())?;
+        let options: Self = read_options(options)?;
         if !options.max_oversample.is_finite()
             || options.max_oversample <= 0.0
             || options

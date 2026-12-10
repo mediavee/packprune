@@ -8,13 +8,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use packprune_codec::png::{self, Image};
 use packprune_pack::json::{self, Splice, Writer};
-use packprune_pack::{FileKind, LogicalPath, PhysPath};
+use packprune_pack::{FileKind, LogicalPath, PhysPath, TextureSize};
 use packprune_pass::{Edits, Loss, Pass, PassCx, PassError, Stage};
 use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 
 use super::{Bitmap, Font, Readers, always, chars, provider_type};
-use crate::textures::{Use, Views, no_options};
+use crate::no_options;
+use crate::textures::{Use, Views};
 
 const NAME: &str = "font-pack";
 const MAX_SHEET_DIM: u32 = 2048;
@@ -53,9 +54,10 @@ impl Pass for FontPack {
     fn run(&self, cx: &PassCx<'_>) -> Result<Edits, PassError> {
         let views = Views::new(cx, NAME)?;
         if !cx.layout.kinds.values().any(|kind| *kind == FileKind::Font) {
-            let mut edits = Edits::default();
-            edits.changes.push("0 font sheets packed into grids".into());
-            return Ok(edits);
+            return Ok(Edits {
+                changes: changes(0, 0, 0, 0),
+                ..Edits::default()
+            });
         }
         let usage = Use::new(cx, &views);
         let readers = Readers::new(cx, &usage);
@@ -163,7 +165,9 @@ impl Pass for FontPack {
                     {
                         continue;
                     }
-                    let Some((width, height)) = ihdr_size(&cx.pack.files[sheet].blob) else {
+                    let Some(TextureSize { width, height }) =
+                        TextureSize::of_png(&cx.pack.files[sheet].blob)
+                    else {
                         continue;
                     };
                     // `Bitmap::read` checked the grid is a non-empty rectangle, `glyph_cells` its size.
@@ -262,9 +266,10 @@ impl Pass for FontPack {
         }
 
         if all_jobs.is_empty() {
-            let mut edits = Edits::default();
-            edits.changes.push("0 font sheets packed into grids".into());
-            return Ok(edits);
+            return Ok(Edits {
+                changes: changes(0, 0, 0, 0),
+                ..Edits::default()
+            });
         }
 
         // Decode, blit, hash, and PNG-encode all candidate grids in parallel.
@@ -344,11 +349,15 @@ impl Pass for FontPack {
             }
         }
 
-        edits.changes.push(format!(
-            "{sheets_packed} font sheets packed into {grids_written} grids ({bytes_before} -> {bytes_after} B PNG)"
-        ));
+        edits.changes = changes(sheets_packed, grids_written, bytes_before, bytes_after);
         Ok(edits)
     }
+}
+
+fn changes(sheets: usize, grids: usize, before: usize, after: usize) -> Vec<String> {
+    vec![format!(
+        "{sheets} font sheets packed into {grids} grids ({before} -> {after} B PNG)"
+    )]
 }
 
 /// A non-`\0` cell of a provider's grid: its codepoint and where its texels are in the provider's sheet.
@@ -604,15 +613,6 @@ fn layer_prefix<'a>(phys: &'a PhysPath, logical: &LogicalPath) -> &'a str {
     let p = phys.as_str();
     let l = logical.as_str();
     p.strip_suffix(l).unwrap_or("")
-}
-
-fn ihdr_size(bytes: &[u8]) -> Option<(u32, u32)> {
-    if bytes.len() < 24 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" || &bytes[12..16] != b"IHDR" {
-        return None;
-    }
-    let w = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
-    let h = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
-    (w > 0 && h > 0).then_some((w, h))
 }
 
 #[cfg(test)]

@@ -63,3 +63,16 @@ fn models<'a>(cx: &'a PassCx<'_>) -> Vec<Model<'a>> {
         })
         .collect()
 }
+
+/// A model's `[x, y, z]` as the client reads it, in `f32`.
+fn point(node: &Node) -> Option<[f32; 3]> {
+    let items = node.items();
+    if items.len() != 3 {
+        return None;
+    }
+    Some([
+        items[0].double_value()? as f32,
+        items[1].double_value()? as f32,
+        items[2].double_value()? as f32,
+    ])
+}

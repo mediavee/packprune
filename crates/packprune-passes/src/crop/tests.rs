@@ -1,19 +1,32 @@
-//! uv-crop and uv-crop-particles: each lossless run goes through the harness, whose oracle must find the result the
+//! uv-crop, uv-repack and their `-particles` variants: each lossless run goes through the harness, whose oracle must find the result the
 //! same for the player.
 
 use packprune_pack::rules::Glob;
-use packprune_pass::{Loss, Scope};
+use packprune_pass::{Loss, Pass, Scope};
 
-use super::uv_crop::{UvCrop, UvRepack};
+use super::uv_crop::UvCrop;
 use crate::textures::tests::support::{Files, Fixture, Ran, decode, files_of, png, put, text};
 
 const MODEL: &str = "assets/fx/models/item/box.json";
 const SKIN: &str = "assets/fx/textures/item/skin.png";
 const BLOCK_SKIN: &str = "assets/fx/textures/block/skin.png";
 
-const EXACT: UvCrop = UvCrop { particles: false };
-const PARTICLES: UvCrop = UvCrop { particles: true };
-const REPACK: UvRepack = UvRepack { particles: false };
+const EXACT: UvCrop = UvCrop {
+    particles: false,
+    repack: false,
+};
+const PARTICLES: UvCrop = UvCrop {
+    particles: true,
+    repack: false,
+};
+const REPACK: UvCrop = UvCrop {
+    particles: false,
+    repack: true,
+};
+const REPACK_PARTICLES: UvCrop = UvCrop {
+    particles: true,
+    repack: true,
+};
 
 /// An item drawn by [`MODEL`], whose one cube has `faces` and samples `fx:item/skin` as `#skin`.
 fn crop_pack(faces: &str, width: u32, height: u32) -> Files {
@@ -544,6 +557,50 @@ fn uv_repack_packs_disjoint_corner_islands_into_a_smaller_canvas() {
         u64::from(w) * u64::from(h),
         32,
         "two 4x4 islands pack into 32 texels (got {w}x{h})"
+    );
+}
+
+#[test]
+fn uv_repack_particles_also_repacks_a_particle_texture_and_reports_the_loss() {
+    let mut files = crop_pack(
+        r##""north": {"uv": [0, 0, 4, 4], "texture": "#skin"}, "south": {"uv": [12, 12, 16, 16], "texture": "#skin"}"##,
+        16,
+        16,
+    );
+    replace(
+        &mut files,
+        MODEL,
+        r#"{"skin": "fx:item/skin"}"#,
+        r##"{"skin": "fx:item/skin", "particle": "#skin"}"##,
+    );
+    assert_eq!(REPACK_PARTICLES.loss(), Loss::Lossy);
+    let lossless = Fixture::new().same(&files, &[], &REPACK);
+    assert_eq!(
+        lossless.out[SKIN], files[SKIN],
+        "uv-repack keeps a particle whole"
+    );
+
+    let ran = Fixture::new()
+        .prove(&files, &[], &[&REPACK_PARTICLES], Scope::all())
+        .unwrap();
+
+    let out = files_of(&ran.output.pack);
+    let skin = decode(&out[SKIN]);
+    assert_eq!(u64::from(skin.width) * u64::from(skin.height), 32);
+    assert!(
+        ran.reports[0].changes.iter().any(|line| line
+            == "1 particle sprites repacked, 256 -> 32 texels: their particles show only the texels the faces sample"),
+        "{:?}",
+        ran.reports[0].changes
+    );
+    let loss = ran.loss.as_ref().unwrap();
+    assert_eq!(loss.differing_keys, 1, "{:?}", loss.differences);
+    assert!(
+        loss.differences
+            .iter()
+            .all(|difference| difference.detail.starts_with("/model/model/particle/")),
+        "{:?}",
+        loss.differences
     );
 }
 

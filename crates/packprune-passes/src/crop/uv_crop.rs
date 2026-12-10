@@ -6,13 +6,14 @@ use std::sync::Arc;
 use packprune_codec::png::{self, Image};
 use packprune_graph::Names;
 use packprune_pack::json::{self, Node, Value};
-use packprune_pack::{FileKind, Interner, LogicalPath, PhysPath, ResourceId, View};
+use packprune_pack::{FileKind, Interner, LogicalPath, PhysPath, ResourceId, TextureSize, View};
 use packprune_pass::{Edits, Loss, Pass, PassCx, PassError, Stage};
 use rayon::iter::{IntoParallelIterator, IntoParallelRefIterator, ParallelIterator};
 
 use super::crop_box::{Axis, CropBox, Span};
 use super::repack;
-use crate::textures::{Views, file, no_options};
+use crate::no_options;
+use crate::textures::{Views, file};
 
 /// `ModelManager`: a model face looks in the items atlas, then the blocks atlas.
 const FACE_ATLASES: [&str; 2] = ["minecraft:items", "minecraft:blocks"];
@@ -41,16 +42,23 @@ type FaceId = u32;
 /// by vanilla) stays as it is, and so does one whose rescaled UVs a float cannot hold exactly. On a mipmapped atlas,
 /// every mip level of what is kept stays the same. `uv-crop-particles` also crops what models use as their particle,
 /// which then shows only the cropped texels: lossy.
+///
+/// With `repack`, disjoint model-face UV islands of static textures are packed into a strictly smaller power-of-two
+/// (mip-aligned) canvas, remapping each face's UVs with exact f32 roundtrip under the oracle's quantization. Targets
+/// Blockbench / multi-part textures whose islands sit in separate corners so a single bounding-box crop cannot shrink
+/// them.
 pub(crate) struct UvCrop {
     pub particles: bool,
+    pub repack: bool,
 }
 
 impl Pass for UvCrop {
     fn name(&self) -> &'static str {
-        if self.particles {
-            "uv-crop-particles"
-        } else {
-            "uv-crop"
+        match (self.repack, self.particles) {
+            (false, false) => "uv-crop",
+            (false, true) => "uv-crop-particles",
+            (true, false) => "uv-repack",
+            (true, true) => "uv-repack-particles",
         }
     }
 
@@ -72,45 +80,7 @@ impl Pass for UvCrop {
 
     fn run(&self, cx: &PassCx<'_>) -> Result<Edits, PassError> {
         let collected = collect_shared(cx, self.name(), self.particles)?;
-        crop(cx, &collected, self.particles, self.name(), false)
-    }
-}
-
-/// Packs disjoint model-face UV islands of static textures into a strictly smaller power-of-two (mip-aligned) canvas,
-/// remapping each face's UVs with exact f32 roundtrip under the oracle's quantization. Targets Blockbench / multi-part
-/// textures whose islands sit in separate corners so a single bounding-box crop cannot shrink them.
-pub(crate) struct UvRepack {
-    pub particles: bool,
-}
-
-impl Pass for UvRepack {
-    fn name(&self) -> &'static str {
-        if self.particles {
-            "uv-repack-particles"
-        } else {
-            "uv-repack"
-        }
-    }
-
-    fn stage(&self) -> Stage {
-        Stage::Textures
-    }
-
-    fn loss(&self) -> Loss {
-        if self.particles {
-            Loss::Lossy
-        } else {
-            Loss::Lossless
-        }
-    }
-
-    fn options_schema(&self) -> schemars::Schema {
-        no_options()
-    }
-
-    fn run(&self, cx: &PassCx<'_>) -> Result<Edits, PassError> {
-        let collected = collect_shared(cx, self.name(), self.particles)?;
-        crop(cx, &collected, self.particles, self.name(), true)
+        crop(cx, &collected, self.particles, self.name(), self.repack)
     }
 }
 
@@ -1110,7 +1080,14 @@ fn prepare_one(
 ) -> Result<Result<Job, Outcome>, PassError> {
     let texture = &collected.textures[id as usize];
     let physical = texture.physical.clone();
-    let Some((width, height)) = png_header_size(&cx.pack.files[&physical].blob) else {
+    let Some((width, height)) =
+        TextureSize::of_png(&cx.pack.files[&physical].blob).and_then(|size| {
+            Some((
+                i32::try_from(size.width).ok()?,
+                i32::try_from(size.height).ok()?,
+            ))
+        })
+    else {
         return Ok(Err(left("not a PNG the client reads")));
     };
     let (align, faces) = (texture.align, &texture.faces);
@@ -1449,16 +1426,6 @@ impl Job {
             }
         }
     }
-}
-
-/// Reads positive `(width, height)` from a PNG's 24-byte IHDR header without inflating IDAT.
-fn png_header_size(bytes: &[u8]) -> Option<(i32, i32)> {
-    if bytes.len() < 24 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" || &bytes[12..16] != b"IHDR" {
-        return None;
-    }
-    let width = i32::from_be_bytes(bytes[16..20].try_into().ok()?);
-    let height = i32::from_be_bytes(bytes[20..24].try_into().ok()?);
-    (width > 0 && height > 0).then_some((width, height))
 }
 
 /// The smallest square box exact on both axes of a square frame, or `None` when only the whole frame is.

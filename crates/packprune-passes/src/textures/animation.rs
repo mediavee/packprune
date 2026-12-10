@@ -6,7 +6,9 @@ use packprune_pack::{FileKind, LogicalPath, PhysPath};
 use packprune_pass::{Edits, Loss, Pass, PassCx, PassError, Stage};
 use rayon::prelude::*;
 
-use super::{Use, Views, no_options};
+use super::{Use, Views};
+use crate::no_options;
+use crate::overlays::json::set;
 
 const NAME: &str = "animation-frames";
 
@@ -42,11 +44,10 @@ impl Pass for AnimationFrames {
             .values()
             .any(|kind| *kind == FileKind::TextureMeta)
         {
-            let mut edits = Edits::default();
-            edits.changes.push("0 animated textures rewritten".into());
-            edits.changes.push("0 repeated frames removed".into());
-            edits.changes.push("strips 0 -> 0 B as PNG".into());
-            return Ok(edits);
+            return Ok(Edits {
+                changes: changes(0, 0, 0, 0, 0),
+                ..Edits::default()
+            });
         }
         let usage = Use::new(cx, &views);
         let mut jobs: Vec<(PhysPath, PhysPath, bool)> = Vec::new();
@@ -103,22 +104,25 @@ impl Pass for AnimationFrames {
                 }
             }
         }
-        edits
-            .changes
-            .push(format!("{textures} animated textures rewritten"));
-        if collapsed > 0 {
-            edits
-                .changes
-                .push(format!("{collapsed} static animations collapsed"));
-        }
-        edits
-            .changes
-            .push(format!("{removed} repeated frames removed"));
-        edits
-            .changes
-            .push(format!("strips {before} -> {after} B as PNG"));
+        edits.changes = changes(textures, collapsed, removed, before, after);
         Ok(edits)
     }
+}
+
+fn changes(
+    textures: usize,
+    collapsed: usize,
+    removed: usize,
+    before: usize,
+    after: usize,
+) -> Vec<String> {
+    let mut lines = vec![format!("{textures} animated textures rewritten")];
+    if collapsed > 0 {
+        lines.push(format!("{collapsed} static animations collapsed"));
+    }
+    lines.push(format!("{removed} repeated frames removed"));
+    lines.push(format!("strips {before} -> {after} B as PNG"));
+    lines
 }
 
 /// No view shows the PNG with another metadata file, or the metadata with another PNG: both are rewritten together.
@@ -423,15 +427,6 @@ fn block(image: &Image, x: u32, y: u32, width: u32, height: u32) -> Vec<u8> {
         out.extend_from_slice(&image.rgba[at..at + (width * 4) as usize]);
     }
     out
-}
-
-/// Sets member `name` of `object`: replaced where it is, or appended.
-fn set(object: &mut Node, name: &str, node: Node) {
-    let members = members(object);
-    match members.iter_mut().find(|member| &*member.name == name) {
-        Some(member) => member.node = node,
-        None => members.push(Member::new(name, node)),
-    }
 }
 
 fn members(object: &mut Node) -> &mut Vec<Member> {

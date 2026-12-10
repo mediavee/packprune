@@ -1,11 +1,11 @@
 use std::collections::BTreeSet;
 
-use packprune_pack::json::{Node, Value};
+use packprune_pack::json::{self, Node, Value};
 use packprune_pack::{FileKind, PhysPath, ResourceId};
 use packprune_pass::{Edits, Loss, Pass, PassCx, PassError, Stage};
 use rayon::prelude::*;
 
-use super::text;
+use super::{point, text};
 
 const DIRECTIONS: [&str; 6] = ["down", "up", "north", "south", "west", "east"];
 const DISPLAY_CONTEXTS: [&str; 9] = [
@@ -47,7 +47,7 @@ impl Pass for ModelDefaults {
     }
 
     fn options_schema(&self) -> schemars::Schema {
-        schemars::json_schema!({"type": "object", "additionalProperties": false})
+        crate::no_options()
     }
 
     fn run(&self, cx: &PassCx<'_>) -> Result<Edits, PassError> {
@@ -237,8 +237,8 @@ fn collect_item_defaults(node: &Node, pointer: &str, removed: &mut BTreeSet<Stri
                 .and_then(Node::as_str)
                 .is_some_and(|t| matches!(t, "model" | "minecraft:model"));
             for member in members {
-                let escaped = escape_pointer(&member.name);
-                let child_ptr = format!("{pointer}/{escaped}");
+                let mut child_ptr = format!("{pointer}/");
+                json::push_segment(&mut child_ptr, &member.name);
                 if is_model_type
                     && &*member.name == "tints"
                     && member.node.is_array()
@@ -259,31 +259,12 @@ fn collect_item_defaults(node: &Node, pointer: &str, removed: &mut BTreeSet<Stri
     }
 }
 
-fn escape_pointer(segment: &str) -> String {
-    if !segment.contains('~') && !segment.contains('/') {
-        return segment.to_owned();
-    }
-    segment.replace('~', "~0").replace('/', "~1")
-}
-
 fn is_exact_int(node: &Node, expected: i64) -> bool {
     match &node.value {
         Value::Int(v) => i64::from(*v) == expected,
         Value::Long(v) => *v == expected,
         _ => false,
     }
-}
-
-fn point(node: &Node) -> Option<[f32; 3]> {
-    let items = node.items();
-    if items.len() != 3 {
-        return None;
-    }
-    Some([
-        items[0].double_value()? as f32,
-        items[1].double_value()? as f32,
-        items[2].double_value()? as f32,
-    ])
 }
 
 fn uv4(node: &Node) -> Option<[f32; 4]> {

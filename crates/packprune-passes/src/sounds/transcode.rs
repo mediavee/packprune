@@ -6,10 +6,10 @@ use packprune_pass::{Edits, Loss, LossRecord, Pass, PassCx, PassError, Stage};
 use rayon::prelude::*;
 use schemars::JsonSchema;
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 
 use super::ogg::Ogg;
 use super::targets::Selection;
+use crate::read_options;
 
 #[derive(Clone, Copy)]
 pub(super) enum Audio {
@@ -19,9 +19,10 @@ pub(super) enum Audio {
     Convert,
 }
 
+/// The options of `sound-mono`, `ogg-transcode` and `audio-to-ogg`.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct MonoOptions {
+struct QualityOptions {
     /// Vorbis quality, from -2 to 10 (or upper bound when `min_quality` is set).
     #[serde(default = "quality")]
     quality: f32,
@@ -45,43 +46,12 @@ struct RateOptions {
     min_snr: Option<f64>,
 }
 
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct OggOptions {
-    /// Vorbis quality, from -2 to 10 (or upper bound when `min_quality` is set).
-    #[serde(default = "quality")]
-    quality: f32,
-    /// Optional lower bound for perceptual quality search when `max_lsd` or `min_snr` is set.
-    min_quality: Option<f32>,
-    max_lsd: Option<f64>,
-    min_snr: Option<f64>,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct ConvertOptions {
-    /// Vorbis quality, from -2 to 10 (or upper bound when `min_quality` is set).
-    #[serde(default = "quality")]
-    quality: f32,
-    /// Optional lower bound for perceptual quality search when `max_lsd` or `min_snr` is set.
-    min_quality: Option<f32>,
-    max_lsd: Option<f64>,
-    min_snr: Option<f64>,
-}
-
 fn quality() -> f32 {
     0.6
 }
 
 fn cap() -> u32 {
     48_000
-}
-
-fn read<T: DeserializeOwned>(options: &toml::Table) -> Result<T, String> {
-    options
-        .clone()
-        .try_into()
-        .map_err(|error: toml::de::Error| error.to_string())
 }
 
 #[derive(Clone, Copy)]
@@ -105,8 +75,8 @@ impl Audio {
 
     pub(super) fn options(self, table: &toml::Table) -> Result<Options, String> {
         let options = match self {
-            Self::Mono => {
-                let o: MonoOptions = read(table)?;
+            Self::Mono | Self::Ogg | Self::Convert => {
+                let o: QualityOptions = read_options(table)?;
                 Options {
                     quality: o.quality,
                     min_quality: o.min_quality,
@@ -116,31 +86,11 @@ impl Audio {
                 }
             }
             Self::Rate => {
-                let o: RateOptions = read(table)?;
+                let o: RateOptions = read_options(table)?;
                 Options {
                     quality: o.quality,
                     min_quality: o.min_quality,
                     cap: Some(o.cap),
-                    max_lsd: o.max_lsd,
-                    min_snr: o.min_snr,
-                }
-            }
-            Self::Ogg => {
-                let o: OggOptions = read(table)?;
-                Options {
-                    quality: o.quality,
-                    min_quality: o.min_quality,
-                    cap: None,
-                    max_lsd: o.max_lsd,
-                    min_snr: o.min_snr,
-                }
-            }
-            Self::Convert => {
-                let o: ConvertOptions = read(table)?;
-                Options {
-                    quality: o.quality,
-                    min_quality: o.min_quality,
-                    cap: None,
                     max_lsd: o.max_lsd,
                     min_snr: o.min_snr,
                 }
@@ -178,10 +128,8 @@ impl Pass for Audio {
     }
     fn options_schema(&self) -> schemars::Schema {
         match self {
-            Self::Mono => schemars::schema_for!(MonoOptions),
+            Self::Mono | Self::Ogg | Self::Convert => schemars::schema_for!(QualityOptions),
             Self::Rate => schemars::schema_for!(RateOptions),
-            Self::Ogg => schemars::schema_for!(OggOptions),
-            Self::Convert => schemars::schema_for!(ConvertOptions),
         }
     }
 

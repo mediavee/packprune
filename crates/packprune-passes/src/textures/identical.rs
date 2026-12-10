@@ -4,12 +4,13 @@ use std::collections::BTreeMap;
 use packprune_codec::png;
 use packprune_graph::{Names, Reference};
 use packprune_pack::json::{self, Node};
-use packprune_pack::{Digest, FileKind, LogicalPath, PhysPath, ResourceId, TextureSize};
+use packprune_pack::{Digest, Entry, FileKind, LogicalPath, PhysPath, ResourceId, TextureSize};
 use packprune_pass::{Edits, Loss, Pass, PassCx, PassError, Stage};
 use rayon::prelude::*;
 use sha2::{Digest as _, Sha256};
 
-use super::{Use, Views, at, file, no_options};
+use super::{Use, Views, at, file};
+use crate::no_options;
 
 const NAME: &str = "identical-sprites";
 
@@ -152,21 +153,7 @@ fn signature(cx: &PassCx<'_>, usage: &Use<'_>, texture: &str) -> Option<Signatur
         .layers(texture)
         .into_iter()
         .map(|(layer, png)| {
-            let entry = &cx.pack.files[&png];
-            let hash: [u8; 32] = if let Some(cached) = cx.cache.get("rgba-sha256", &entry.digest.0)
-                && cached.len() == 32
-            {
-                cached.try_into().expect("32 bytes")
-            } else {
-                let image = png::decode(&entry.blob).ok()?;
-                let mut hasher = Sha256::new();
-                hasher.update(image.width.to_le_bytes());
-                hasher.update(image.height.to_le_bytes());
-                hasher.update(&image.rgba);
-                let digest: [u8; 32] = hasher.finalize().into();
-                cx.cache.put("rgba-sha256", &entry.digest.0, &digest);
-                digest
-            };
+            let hash = rgba_sha256(cx, &cx.pack.files[&png])?;
             let meta = PhysPath::new(&format!("{png}.mcmeta"))
                 .ok()
                 .and_then(|meta| cx.pack.files.get(&meta))
@@ -174,6 +161,24 @@ fn signature(cx: &PassCx<'_>, usage: &Use<'_>, texture: &str) -> Option<Signatur
             Some((layer.to_owned(), hash, meta))
         })
         .collect()
+}
+
+/// SHA-256 of a PNG's `(width, height, RGBA)`, RGB under alpha 0 included, cached by blob digest; `None` when it does
+/// not decode.
+pub(crate) fn rgba_sha256(cx: &PassCx<'_>, entry: &Entry) -> Option<[u8; 32]> {
+    if let Some(cached) = cx.cache.get("rgba-sha256", &entry.digest.0)
+        && cached.len() == 32
+    {
+        return cached.try_into().ok();
+    }
+    let image = png::decode(&entry.blob).ok()?;
+    let mut hasher = Sha256::new();
+    hasher.update(image.width.to_le_bytes());
+    hasher.update(image.height.to_le_bytes());
+    hasher.update(&image.rgba);
+    let digest: [u8; 32] = hasher.finalize().into();
+    cx.cache.put("rgba-sha256", &entry.digest.0, &digest);
+    Some(digest)
 }
 
 /// True when `texture` may be replaced by an identical one: nothing names it but the pack's models and atlas sources,
