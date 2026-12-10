@@ -13,9 +13,11 @@ use crate::{
     rules::usage,
 };
 use keys::{
-    DEFAULT_FONT, DEFAULT_FONT_SETTING, EVENT, Form, GLYPH_ANIMATED, GLYPH_FONT, GLYPH_TEXTURE,
-    GLYPHS, ITEMS, PREFER_ITEM_MODELS, RECIPES, Read, SETTINGS, SOUND_EXTENSION, SOUND_FILES,
-    SOUND_ID, SOUND_REFERENCE, SOUND_TYPE, SOUNDS, SOUNDS_ENTRIES, SOUNDS_GENERATE, YAML,
+    DEFAULT_ANIMATION_SETTING, DEFAULT_FONT, DEFAULT_FONT_SETTING, EVENT, Form,
+    GENERATED_NAMESPACE, GIF_FONT_FOLDER, GLYPH_ANIMATED, GLYPH_ANIMATION, GLYPH_FONT, GLYPH_SIZE,
+    GLYPH_TEXTURE, GLYPHS, GUI_ATLAS, ITEMS, PREFER_ITEM_MODELS, RECIPES, Read, SETTINGS,
+    SOUND_EXTENSION, SOUND_FILES, SOUND_ID, SOUND_REFERENCE, SOUND_TYPE, SOUNDS, SOUNDS_ENTRIES,
+    SOUNDS_GENERATE, YAML,
 };
 
 pub fn open(path: &Utf8Path, cx: &RunCx) -> Result<Box<dyn UsageSource>, SourceError> {
@@ -187,6 +189,14 @@ fn usages(
         .flatten()
         .and_then(Node::text)
         .unwrap_or(DEFAULT_FONT);
+    // Nexo's own default when the setting is unset or invalid depends on the server version (sprite from 1.21.10),
+    // which no input gives; Nexo 1.29 runs on such servers.
+    let animation = settings
+        .map(|s| s.checked_get(SETTINGS, DEFAULT_ANIMATION_SETTING))
+        .transpose()?
+        .flatten()
+        .and_then(Animation::parse)
+        .unwrap_or(Animation::Sprite);
     let mut claims = Claims {
         cx,
         out: Vec::new(),
@@ -199,6 +209,10 @@ fn usages(
             .iter()
             .filter(|(_, n)| n.mapping())
         {
+            if let Some(gif) = glyph.checked_get(file, GLYPH_ANIMATED)? {
+                animated_glyph(file, id, glyph, gif, animation, &mut claims)?;
+                continue;
+            }
             if let Some(value) = glyph.checked_get(file, GLYPH_FONT)? {
                 claims.value(
                     UsageKind::Font,
@@ -218,14 +232,7 @@ fn usages(
                     format!("glyph {id} default font"),
                 );
             }
-            if let Some(gif) = glyph.checked_get(file, GLYPH_ANIMATED)? {
-                claims.unresolvable(
-                    UsageKind::Sprite,
-                    gif.text().unwrap_or(GLYPH_ANIMATED),
-                    format!("{file}:{}", gif.line),
-                    format!("glyph {id} is animated: Nexo converts the gif into textures at build"),
-                );
-            } else if let Some(texture) = glyph.checked_get(file, GLYPH_TEXTURE)? {
+            if let Some(texture) = glyph.checked_get(file, GLYPH_TEXTURE)? {
                 claims.value(
                     UsageKind::Sprite,
                     texture,
@@ -241,6 +248,111 @@ fn usages(
         sound_entries(sounds, &mut claims)?;
     }
     Ok(claims.out)
+}
+
+/// How Nexo shows a `gif` glyph.
+#[derive(Clone, Copy)]
+enum Animation {
+    /// The frames drawn by a font and a core shader.
+    Shader,
+    /// One animated sprite of the gui atlas, sent as an object text component.
+    Sprite,
+}
+
+impl Animation {
+    fn parse(node: &Node) -> Option<Self> {
+        let text = node.text()?.trim();
+        if text.eq_ignore_ascii_case("shader") {
+            Some(Self::Shader)
+        } else if text.eq_ignore_ascii_case("sprite") {
+            Some(Self::Sprite)
+        } else {
+            None
+        }
+    }
+}
+
+/// A glyph Nexo builds from a gif: it writes the frames to the texture `<gif>.png`. In sprite mode it adds that
+/// texture to the gui atlas as a `single` source and sends players the sprite by name; in shader mode it draws the
+/// frames in the font `nexo:gifs/<glyph>`, which names the texture itself.
+fn animated_glyph(
+    file: &str,
+    id: &str,
+    glyph: &Node,
+    gif: &Node,
+    default: Animation,
+    claims: &mut Claims<'_>,
+) -> Result<(), SourceError> {
+    let mut animation = glyph
+        .checked_get(file, GLYPH_ANIMATION)?
+        .and_then(Animation::parse);
+    if animation.is_none() {
+        for key in GLYPH_SIZE {
+            if glyph.checked_get(file, key)?.is_some() {
+                animation = Some(Animation::Shader);
+            }
+        }
+    }
+    let location = format!("{file}:{}", gif.line);
+    let written = gif.text().map(str::trim).unwrap_or("");
+    let cx = claims.cx;
+    let interner = &cx.interner;
+    let Some(texture) = ResourceId::parse(interner, written).and_then(|key| {
+        let mut key = key.display(interner).to_string();
+        if !key.ends_with(".gif") {
+            key.push_str(".gif");
+        }
+        let key = key.replace(".gif", ".png");
+        ResourceId::parse(interner, key.strip_suffix(".png").unwrap_or(&key))
+    }) else {
+        claims.unresolvable(
+            UsageKind::Sprite,
+            if written.is_empty() {
+                GLYPH_ANIMATED
+            } else {
+                written
+            },
+            location,
+            format!(
+                "glyph {id} {GLYPH_ANIMATED} is not a resource id: a placeholder or an invalid key"
+            ),
+        );
+        return Ok(());
+    };
+    let texture = texture.display(interner).to_string();
+    match animation.unwrap_or(default) {
+        Animation::Sprite => {
+            let mut u = usage(
+                UsageKind::Sprite,
+                &texture,
+                location,
+                Some(format!(
+                    "glyph {id} {GLYPH_ANIMATED}, sent to players as a gui sprite"
+                )),
+            );
+            u.atlas = ResourceId::parse(interner, GUI_ATLAS);
+            claims.add(u);
+        }
+        Animation::Shader => {
+            claims.id(
+                UsageKind::Font,
+                &format!("{GENERATED_NAMESPACE}:{GIF_FONT_FOLDER}{id}"),
+                Form::AsWritten,
+                Read::Runtime,
+                format!("{file}:{}", glyph.key_line),
+                format!("glyph {id}: the font Nexo draws the gif frames in"),
+            );
+            claims.id(
+                UsageKind::Sprite,
+                &texture,
+                Form::AsWritten,
+                Read::Build,
+                location,
+                format!("glyph {id} {GLYPH_ANIMATED} frames"),
+            );
+        }
+    }
+    Ok(())
 }
 
 fn sound_entries(sounds: &Node, claims: &mut Claims<'_>) -> Result<(), SourceError> {

@@ -71,6 +71,10 @@ Then **restart the server**: `nexo reload pack` does not reread `executable_path
   build the pack. packprune keeps these files, but may rename, pack or merge them like any file the pack names; one
   that only Nexo's configuration names keeps its name. Item definitions, fonts, equipment, camera overlays, tooltip
   styles and sound events reach players by name, so they keep theirs.
+- A `gif` glyph reaches players as a sprite of the `minecraft:gui` atlas named after its gif, so that sprite keeps
+  its name. packprune assumes this sprite mode unless the glyph's `type`, a `height` or `ascent` on it, or
+  `Glyphs.default_gif_type` selects the shader mode, where the glyph's font `nexo:gifs/<glyph>` draws the frames.
+  Nexo itself picks the sprite mode by default only from Minecraft 1.21.10.
 - Optimise the pack Nexo builds, not packprune's output. With obfuscation, the mappings no longer match the files
   packprune renamed, so Nexo usages keep their original names, and a file only Nexo's configuration names would be
   dropped.
