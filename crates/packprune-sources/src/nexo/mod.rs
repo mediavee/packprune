@@ -1,9 +1,10 @@
 mod items;
 mod keys;
+mod mappings;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use packprune_graph::{SourceError, Usage, UsageKind, UsageSource};
-use packprune_pack::{Digest, ResourceId, RunCx};
+use packprune_pack::{Digest, PackInput, ResourceId, RunCx};
 
 use crate::{
     Source, digest_files,
@@ -30,17 +31,50 @@ pub fn open(path: &Utf8Path, cx: &RunCx) -> Result<Box<dyn UsageSource>, SourceE
             "no items or glyphs folder, not a Nexo plugin folder",
         ));
     }
-    Ok(Box::new(Source {
-        inputs: [ITEMS, GLYPHS, SOUNDS, SETTINGS, RECIPES]
-            .into_iter()
-            .map(|n| path.join(n))
-            .filter(|p| p.exists())
-            .collect(),
-        root: path.into(),
-        cx: cx.clone(),
-        collect,
-        digest,
+    Ok(Box::new(Nexo {
+        base: Source {
+            inputs: [ITEMS, GLYPHS, SOUNDS, SETTINGS, RECIPES, mappings::CACHE]
+                .into_iter()
+                .map(|n| path.join(n))
+                .filter(|p| p.exists())
+                .collect(),
+            root: path.into(),
+            cx: cx.clone(),
+            collect,
+            digest,
+        },
+        mapping: None,
     }))
+}
+
+struct Nexo {
+    base: Source,
+    /// Set when the pack is one Nexo obfuscated and kept the mappings of.
+    mapping: Option<mappings::Mapping>,
+}
+
+impl UsageSource for Nexo {
+    fn inputs(&self) -> &[Utf8PathBuf] {
+        self.base.inputs()
+    }
+
+    fn input_digest(&self, input: &Utf8Path) -> Result<Digest, SourceError> {
+        self.base.input_digest(input)
+    }
+
+    fn collect(&self) -> Result<Vec<Usage>, SourceError> {
+        let usages = self.base.collect()?;
+        Ok(match &self.mapping {
+            Some(mapping) => mapping.translate(usages),
+            None => usages,
+        })
+    }
+
+    fn bind_pack(&mut self, pack: &PackInput) -> Option<String> {
+        let (mapping, warning) = mappings::select(&self.base.root.join(mappings::CACHE), pack);
+        self.mapping = mapping;
+        warning
+    }
 }
 
 fn load(root: &Utf8Path, path: &Utf8Path) -> Result<Option<Node>, SourceError> {
@@ -90,6 +124,7 @@ fn digest(path: &Utf8Path, _cx: &RunCx) -> Result<Digest, SourceError> {
     let selected = match path.file_name() {
         Some(ITEMS | GLYPHS) => selected_yaml(path)?,
         Some(RECIPES) => recipe_files(path)?,
+        _ if path.ends_with(mappings::CACHE) => mappings::files(path)?,
         _ => {
             if path.is_file() {
                 vec![path.to_owned()]
