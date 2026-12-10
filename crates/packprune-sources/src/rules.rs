@@ -20,6 +20,7 @@ pub(crate) fn usage(kind: UsageKind, id: &str, location: String, reason: Option<
         reason,
         declares: None,
         quiet: false,
+        weak: false,
     }
 }
 

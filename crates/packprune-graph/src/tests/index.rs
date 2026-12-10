@@ -454,6 +454,7 @@ fn a_kept_include_is_walked_from_each_vanilla_shader_folder() {
             reason: None,
             declares: None,
             quiet: false,
+            weak: false,
         }],
     };
     let reached = Reached::analyse(&Inputs {

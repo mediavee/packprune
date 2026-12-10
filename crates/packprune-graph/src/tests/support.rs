@@ -71,6 +71,7 @@ pub(crate) fn line_source(cx: &RunCx, id: &str, file: &Utf8Path, declaring: bool
                 reason: None,
                 declares,
                 quiet: false,
+                weak: false,
             }
         })
         .collect();

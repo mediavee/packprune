@@ -1606,3 +1606,196 @@ fn an_override_matches_the_input_path_of_metadata_that_followed_its_texture() {
     assert!(!path.starts_with("assets/ui/"), "moved: {path}");
     assert_eq!(bytes.as_slice(), METADATA.as_bytes(), "minify = false kept");
 }
+
+const GLYPH_HEART: &str = "assets/fx/textures/0b8e1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d.png";
+const GLYPH_STAR: &str = "assets/fx/textures/1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f.png";
+const GLYPH_GHOST: &str = "assets/fx/textures/2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a.png";
+const SWORD_TEXTURE: &str = "assets/fx/textures/3e4f5a6b-7c8d-4e9f-8a1b-2c3d4e5f6a7b.png";
+const SWORD_MODEL: &str = "assets/fx/models/5a6b7c8d-9e0f-4a1b-8c2d-4e5f6a7b8c9d.json";
+const OVERLAY: &str = "assets/fx/textures/4f5a6b7c-8d9e-4f0a-9b1c-3d4e5f6a7b8c.png";
+
+/// A Nexo plugin folder and the pack it built: its default font draws two glyph sheets, a third glyph sheet no font
+/// draws, an item model's texture (a `single` sprite of the items atlas), and a camera overlay only an item component
+/// names, all UUID-named. Obfuscated,
+/// the folder names them as written before obfuscation, and a mappings file gives their names in the pack.
+fn nexo_pack(fixture: &Fixture, obfuscated: bool) -> (Utf8PathBuf, Utf8PathBuf) {
+    let id = |path: &str| {
+        let path = path.trim_start_matches("assets/fx/textures/");
+        format!("fx:{}", path.trim_end_matches(".png"))
+    };
+    let written = |path: &str, original: &str| {
+        if obfuscated {
+            original.to_owned()
+        } else {
+            id(path)
+        }
+    };
+    let heart = written(GLYPH_HEART, "fx:font/heart");
+    let star = written(GLYPH_STAR, "fx:font/star");
+    let ghost = written(GLYPH_GHOST, "fx:font/ghost");
+    let sword = written(SWORD_TEXTURE, "fx:item/sword");
+    let overlay = written(OVERLAY, "fx:misc/blur");
+    let glyph = |texture: &str, char: &str| {
+        format!(
+            r#"{{"type": "bitmap", "file": "{}.png", "ascent": 7, "height": 8, "chars": ["{char}"]}}"#,
+            id(texture)
+        )
+    };
+    let font = format!(
+        r#"{{"providers": [{}, {}]}}"#,
+        glyph(GLYPH_HEART, "a"),
+        glyph(GLYPH_STAR, "b")
+    );
+    let item = format!(
+        r#"{{"model": {{"type": "minecraft:model", "model": "fx:{}"}}}}"#,
+        SWORD_MODEL
+            .trim_start_matches("assets/fx/models/")
+            .trim_end_matches(".json")
+    );
+    let atlas = format!(
+        r#"{{"sources": [{{"type": "single", "resource": "{}"}}]}}"#,
+        id(SWORD_TEXTURE)
+    );
+    let model = format!(
+        r#"{{"parent": "minecraft:item/generated", "textures": {{"layer0": "{}"}}}}"#,
+        id(SWORD_TEXTURE)
+    );
+    let input = fixture.pack(
+        "nexo-pack",
+        &[
+            ("pack.mcmeta", META),
+            ("assets/nexo/font/default.json", &font),
+            ("assets/nexo/items/sword.json", &item),
+            (SWORD_MODEL, &model),
+            ("assets/minecraft/atlases/items.json", &atlas),
+        ],
+    );
+    for (rank, texture) in [GLYPH_HEART, GLYPH_STAR, GLYPH_GHOST, SWORD_TEXTURE, OVERLAY]
+        .into_iter()
+        .enumerate()
+    {
+        let rgba = (0..64u8)
+            .flat_map(|texel| [texel, rank as u8 * 40, 255 - texel, 255])
+            .collect();
+        let png = png::encode(&png::Image {
+            width: 8,
+            height: 8,
+            rgba,
+        })
+        .unwrap();
+        std::fs::create_dir_all(input.join(texture).parent().unwrap()).unwrap();
+        std::fs::write(input.join(texture), png).unwrap();
+    }
+    let nexo = fixture.pack(
+        "Nexo",
+        &[
+            (
+                "glyphs/ui.yml",
+                &format!(
+                    "heart:\n  texture: {heart}.png\n  char: a\nstar:\n  texture: {star}.png\n  char: b\nghost:\n  texture: {ghost}.png\n  char: c\n"
+                ),
+            ),
+            (
+                "items/arms.yml",
+                &format!(
+                    "sword:\n  material: DIAMOND_SWORD\n  Pack:\n    texture: {sword}\n  Components:\n    equippable:\n      slot: HEAD\n      camera_overlay: {overlay}\n"
+                ),
+            ),
+        ],
+    );
+    if obfuscated {
+        let textures: serde_json::Map<String, serde_json::Value> = [
+            (heart, GLYPH_HEART),
+            (star, GLYPH_STAR),
+            (ghost, GLYPH_GHOST),
+            (sword, SWORD_TEXTURE),
+            (overlay, OVERLAY),
+        ]
+        .into_iter()
+        .map(|(from, path)| (format!("{from}.png"), format!("{}.png", id(path)).into()))
+        .collect();
+        let mappings = nexo.join("pack/.deobfCachedPacks/aaaa.mappings.json");
+        std::fs::create_dir_all(mappings.parent().unwrap()).unwrap();
+        std::fs::write(
+            mappings,
+            serde_json::json!({ "textures": textures }).to_string(),
+        )
+        .unwrap();
+    }
+    (input, nexo)
+}
+
+fn with_nexo(fixture: &Fixture, input: &Utf8Path, nexo: &Utf8Path, output: &str) -> Request {
+    let mut request = fixture.request(input, output);
+    request.sources.push(SourceRequest {
+        id: "nexo".into(),
+        path: nexo.to_owned(),
+    });
+    request
+}
+
+/// Nexo reads glyph and item textures only to build the pack: font-pack and short-names act on them as on any file the
+/// pack names. A glyph sheet no font draws keeps its name and survives the prune, and so does the camera overlay the
+/// server sends players by name.
+#[test]
+fn passes_rename_and_pack_what_nexo_names_only_to_build_the_pack() {
+    let fixture = Fixture::new();
+    let (input, nexo) = nexo_pack(&fixture, true);
+    let request = with_nexo(&fixture, &input, &nexo, "out.zip");
+
+    let summary = optimise(&request).unwrap();
+
+    let changed = |name: &str| {
+        summary
+            .passes
+            .iter()
+            .find(|pass| pass.pass == name)
+            .map(|pass| pass.changed.clone())
+            .unwrap_or_default()
+    };
+    assert!(!changed("font-pack").is_empty(), "{:?}", summary.passes);
+    assert!(
+        changed("short-names")
+            .iter()
+            .any(|path| path.as_str() == SWORD_TEXTURE),
+        "{:?}",
+        summary.passes
+    );
+    let written = entries(&request.output);
+    for moved in [GLYPH_HEART, GLYPH_STAR, SWORD_TEXTURE] {
+        assert!(!written.contains_key(moved), "{moved} stayed");
+    }
+    for kept in [GLYPH_GHOST, OVERLAY] {
+        assert!(written.contains_key(kept), "{kept} moved or dropped");
+    }
+    let source = summary
+        .analysis
+        .report
+        .sources
+        .iter()
+        .find(|source| source.id == "nexo")
+        .unwrap();
+    assert!(source.unmatched.is_empty(), "{source:?}");
+    assert_eq!(source.matched, source.usages);
+}
+
+/// Without obfuscation the folder names the pack's files as they are: a second run on the output changes nothing.
+#[test]
+fn optimising_the_output_of_a_nexo_pack_again_changes_nothing() {
+    let fixture = Fixture::new();
+    let (input, nexo) = nexo_pack(&fixture, false);
+    let first = with_nexo(&fixture, &input, &nexo, "first.zip");
+    optimise(&first).unwrap();
+    let second = with_nexo(&fixture, &first.output, &nexo, "second.zip");
+
+    let summary = optimise(&second).unwrap();
+
+    assert_eq!(summary.pruned.files, 0);
+    assert!(
+        summary.passes.iter().all(|pass| pass.changed.is_empty()),
+        "{:?}",
+        summary.passes
+    );
+    assert_eq!(entries(&second.output), entries(&first.output));
+    assert!(entries(&first.output).contains_key(GLYPH_GHOST));
+}

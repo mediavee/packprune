@@ -25,6 +25,7 @@ fn keep_entry(path: &Utf8Path) -> SourceUsages {
         reason: Some(why.into()),
         declares: None,
         quiet: false,
+        weak: false,
     };
     SourceUsages {
         source: "keep".into(),
@@ -302,4 +303,71 @@ fn an_unverified_view_does_not_root_uuid_named_minecraft_files() {
     );
     let kept = run.reached.kept_names(&run.layout);
     assert!(!kept.iter().any(|logical| logical.as_str() == DRAWN));
+}
+
+/// A weak usage roots its file only where nothing else reaches it: a sound `sounds.json` plays is reached and keeps
+/// no name, one nothing plays is a root kept by path, as a strong usage's file is. All three count as matched.
+#[test]
+fn a_weak_usage_roots_only_what_nothing_else_reaches() {
+    const PLAYED: &str = "assets/fx/sounds/played.ogg";
+    const SILENT: &str = "assets/fx/sounds/silent.ogg";
+    const NAMED: &str = "assets/fx/sounds/named.ogg";
+    let pack = index::pack(&[
+        (
+            "pack.mcmeta",
+            r#"{"pack": {"min_format": 88, "max_format": 88, "description": "test"}}"#,
+        ),
+        (
+            "assets/fx/sounds.json",
+            r#"{"ui.click": {"sounds": ["fx:played"]}}"#,
+        ),
+        (PLAYED, "ogg"),
+        (SILENT, "ogg"),
+        (NAMED, "ogg"),
+    ]);
+    let usage = |id: &str, weak| Usage {
+        kind: UsageKind::Path,
+        id: IdGlob(id.into()),
+        atlas: None,
+        location: format!("sounds.yml:{id}"),
+        reason: None,
+        declares: None,
+        quiet: false,
+        weak,
+    };
+    let sources = [SourceUsages {
+        source: "nexo".into(),
+        path: "Nexo".into(),
+        usages: vec![
+            usage(PLAYED, true),
+            usage(SILENT, true),
+            usage(NAMED, false),
+        ],
+    }];
+    let cx = RunCx::default();
+    let run = analyse(&cx, &pack, &fixture_vanilla(), &sources, &[]);
+    let file = |path: &str| {
+        let file = &run.reached.files[&PhysPath::new(path).unwrap()];
+        (file.status, file.root.is_some())
+    };
+    assert_eq!(file(PLAYED), (Status::Reached, false));
+    assert_eq!(file(SILENT), (Status::Reached, true));
+    assert_eq!(file(NAMED), (Status::Reached, true));
+    let kept: Vec<String> = run
+        .reached
+        .kept_names(&run.layout)
+        .iter()
+        .map(|logical| logical.to_string())
+        .filter(|logical| logical.ends_with(".ogg"))
+        .collect();
+    assert_eq!(kept, [NAMED, SILENT]);
+    let pinned: Vec<String> = run
+        .reached
+        .pinned_paths()
+        .iter()
+        .map(|path| path.to_string())
+        .collect();
+    assert_eq!(pinned, [NAMED, SILENT]);
+    let nexo = &run.reached.sources[0];
+    assert_eq!((nexo.usages, nexo.matched), (3, 3));
 }
