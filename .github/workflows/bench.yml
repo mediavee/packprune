@@ -43,6 +43,28 @@ jobs:
           nproc
           bench/run "$RUNNER_TEMP/bench" "${{ matrix.pack }}"
           bench/summary "$RUNNER_TEMP/bench/results.tsv" >> "$GITHUB_STEP_SUMMARY"
+      # The #[ignore]d tests that read real packs, on the inputs and outputs of the run above (the variables are named
+      # in each test's module docs). Skipped: png_matches_client_stb needs the client's stb decoder,
+      # optimise_in_process is a subprocess helper of ogg_is_identical_across_processes, and corpus_rename_is_proved
+      # needs a model no name keeps, which none of these packs has without a usage source.
+      - name: Corpus tests (${{ matrix.pack }})
+        env:
+          PACK: ${{ matrix.pack }}
+        run: |
+          work=$RUNNER_TEMP/bench pack=$RUNNER_TEMP/bench/packs/$PACK.zip
+          jar=$work/vanilla/client-26.2.jar index=$work/vanilla/32.json
+          export CORPUS_PACK=$pack CORPUS_JAR=$jar CORPUS_ASSET_INDEX=$index \
+            CORPUS_TSV=$work/out/corpus-optimisers.tsv CORPUS_PASSES=short-names,atlas-directory \
+            PACKPRUNE_CORPUS_PACK=$pack PACKPRUNE_CORPUS_JAR=$jar PACKPRUNE_CORPUS_ASSET_INDEX=$index \
+            PACKPRUNE_CORPUS_OUTPUTS=$work/out \
+            PACKPRUNE_ORACLE_BEFORE=$pack PACKPRUNE_ORACLE_AFTER=$work/out/$PACK.packprune-lossless.zip \
+            PACKPRUNE_ORACLE_JAR=$jar PACKPRUNE_ORACLE_ASSET_INDEX=$index \
+            PACKPRUNE_JSON_CORPUS=$pack PACKPRUNE_VANILLA_CORPUS="$jar;$index" \
+            PACKPRUNE_CODEC_CORPUS=$work/extract/$PACK
+          cargo test --release --locked --no-fail-fast --lib --tests -p packprune-codec -p packprune-pack \
+            -p packprune-graph -p packprune-oracle -p packprune-pass -p packprune-passes -p packprune-engine -- \
+            --ignored --skip png_matches_client_stb --skip optimise_in_process --skip corpus_rename_is_proved \
+            --test-threads 1
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
@@ -50,3 +72,4 @@ jobs:
           path: |
             ${{ runner.temp }}/bench/results.tsv
             ${{ runner.temp }}/bench/out/*.log
+            ${{ runner.temp }}/bench/out/corpus-optimisers.tsv
