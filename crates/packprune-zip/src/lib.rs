@@ -9,6 +9,7 @@ mod writer;
 use std::collections::BTreeMap;
 use std::io;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
 use camino::Utf8Path;
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
@@ -97,7 +98,7 @@ pub enum ZipError {
 
 /// Reads every entry through the central directory, within `limits`.
 pub fn read(path: &Utf8Path, limits: &Limits) -> Result<BTreeMap<String, Vec<u8>>, ZipError> {
-    reader::read(path, limits, &|_| true, true)
+    reader::read(path, limits, &|_| true, true, &AtomicU64::new(0))
 }
 
 /// [`read`], inflating only the entries `select` takes: every entry is still checked against `limits`.
@@ -106,7 +107,7 @@ pub fn read_selected(
     limits: &Limits,
     select: &dyn Fn(&str) -> bool,
 ) -> Result<BTreeMap<String, Vec<u8>>, ZipError> {
-    reader::read(path, limits, select, true)
+    reader::read(path, limits, select, true, &AtomicU64::new(0))
 }
 
 /// [`read_selected`] for an archive whose unselected entries were already validated: checks every central-directory
@@ -116,7 +117,7 @@ pub fn read_selected_fast(
     limits: &Limits,
     select: &dyn Fn(&str) -> bool,
 ) -> Result<BTreeMap<String, Vec<u8>>, ZipError> {
-    reader::read(path, limits, select, false)
+    reader::read(path, limits, select, false, &AtomicU64::new(0))
 }
 
 pub fn encode(bytes: &[u8], class: EntryClass, options: &CompressOptions) -> Encoded {
