@@ -7,7 +7,7 @@ use crate::cost::{AnisotropicCost, AtlasCost, Cost, FontCost, MipLimit, Unplayab
 /// A report of schema 4 with one finding in a subset of the views.
 const SAMPLE: &str = r#"{
   "schema": 4,
-  "tool": { "name": "packprune", "version": "2.1.0" },
+  "tool": { "name": "packprune", "version": "2.2.0" },
   "inputs": {
     "pack": { "name": "p.zip", "sha256": "aa" },
     "clientJar": { "name": "c.jar", "sha256": "bb" },
