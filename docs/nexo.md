@@ -68,8 +68,8 @@ Then **restart the server**: `nexo reload pack` does not reread `executable_path
 - With obfuscation, the `nexo` source reads Nexo's mappings and follows the new names
   ([details](configuration.md#nexo)). Keep `Pack.obfuscation.cache: true`: without it Nexo writes no mappings.
 - Nexo reads glyph textures, item textures and models, armor layers, custom block models and sound files only to
-  build the pack. packprune keeps these files, but may rename, pack or merge them like any file the pack names; one
-  that only Nexo's configuration names keeps its name. Item definitions, fonts, equipment, camera overlays, tooltip
+  build the pack. packprune keeps these files, but may rename, pack or merge them like any file the pack names. A
+  file that only Nexo's configuration names keeps its name. Item definitions, fonts, equipment, camera overlays, tooltip
   styles and sound events reach players by name, so they keep theirs.
 - A `gif` glyph reaches players as a sprite of the `minecraft:gui` atlas named after its gif, so that sprite keeps
   its name. packprune assumes this sprite mode unless the glyph's `type`, a `height` or `ascent` on it, or

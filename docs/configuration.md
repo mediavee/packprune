@@ -29,8 +29,8 @@ passes = "lossless"
 ```
 
 - Paths are relative to the config file. Unknown keys are refused.
-- `client_jar` is the vanilla client of the pack's Minecraft version; analysis needs it.
-- `asset_index` is the launcher's index (`assets/indexes/<id>.json`); it names vanilla sounds.
+- `client_jar` is the vanilla client jar of the pack's Minecraft version. Analysis needs it.
+- `asset_index` is the launcher's asset index (`assets/indexes/<id>.json`). It names vanilla sounds.
 - `packprune schema` prints the [JSON schema](packprune.schema.json), for editor completion and validation.
   It describes the options of each `lossy.<name>` table and of each override kind, and refuses unknown names
   and option keys as the config load does.
@@ -70,8 +70,8 @@ A file that misses its threshold stays as it was, and the report lists it.
 |---|---|---|
 | `png-quantize` | reduces PNG colours to a palette | `max_colors` (256), `quality` (100), `dithering` (1), `effort` (15) |
 | `png-alpha` | rewrites the colour of fully transparent pixels | `effort` (15) |
-| `png-single-color` | downsizes single-colour textures and exact `k×k` nearest-neighbor pixel-art upscales | `effort` (15) |
-| `atlas-budget` | simulates atlas stitching and downscales oversized sprites to drop GPU VRAM power-of-two tiers | `max_atlas_bytes` (optional), `max_factor` (4), `min_dim` (16), `min_ssim`, `max_delta` |
+| `png-single-color` | downsizes single-colour textures and exact `k×k` nearest-neighbour pixel-art upscales | `effort` (15) |
+| `atlas-budget` | simulates atlas stitching and downscales oversized sprites until each atlas drops a power-of-two GPU memory tier | `max_atlas_bytes` (optional), `max_factor` (4), `min_dim` (16), `min_ssim`, `max_delta` |
 | `font-downscale` | downscales oversized bitmap font sheets to pack multiple glyphs per 256×256 GPU page | `max_oversample` (2.0), `min_ssim`, `max_delta` |
 | `texel-downscale` | downscales textures denser than `ceiling` texels per model unit | `ceiling` (4) |
 | `uv-crop-particles` | also crops model particle sprites | none |
@@ -96,8 +96,8 @@ Quality thresholds, all optional:
 `prune-unnamed-sprites` keeps a sprite that a pack file (model, font, item, equipment, text component, atlas)
 or a usage source names, one vanilla has or its code loads by name, and the `minecraft:` textures of a view the
 client jar does not verify. It cannot see a sprite a plugin names only at runtime, such as a text component built
-in code: that sprite disappears. Complete `configs` and `nexo` sources are what protects it (and `datapacks` for a
-data-pack asset id such as a painting); otherwise name it in `keep`, or leave its textures out of the pass's
+in code: that sprite disappears. Complete `configs` and `nexo` sources protect it, and `datapacks` protects a
+data-pack asset id such as a painting. Otherwise, name the sprite in `keep`, or leave its textures out of the pass's
 `globs`.
 
 Audio `quality` is the Vorbis quality, -2 to 10. `oldest_format = <n>` on a profile is a shorthand for
@@ -137,8 +137,8 @@ Each entry has one selector and a `why`. Selectors: `path`, `namespace`, `item_m
 Reads Nexo's items, glyphs, sounds, settings and recipes. Unresolved templates are reported, never guessed.
 
 - Point it at the built pack: assets Nexo generates may be missing from its source folder.
-- Item definitions are kept by default. `prune_unused = ["nexo:items/example/**"]` keeps the selected ones
-  only when something else uses them.
+- Item definitions are kept by default. `prune_unused = ["nexo:items/example/**"]` in `[sources]` keeps the
+  selected ones only when something else uses them.
 - World and player data are not read: an item that exists only there needs a `keep` entry.
 - Exclude Nexo's own folder from `configs`, or its files count as uses.
 - Obfuscated packs (Nexo 1.29+, `Pack.obfuscation` with `cache: true`): Nexo renames textures, models and sound
