@@ -265,13 +265,11 @@ fn drop_in(fixture: &Fixture, input: &Utf8Path, output: &str, reports: &Utf8Path
     }
 }
 
-/// Runs the drop-in for `output`, a zip in the `cache` directory, reporting under `reports`.
 fn squash_into(fixture: &Fixture, input: &Utf8Path, output: &str, reports: &Utf8Path) -> Squashed {
     let request = fixture.request(input, output);
     squash(&drop_in(fixture, input, output, reports), Ok(request)).unwrap()
 }
 
-/// The warnings about the report files themselves, apart from the analysis's notes.
 fn warnings(squashed: &Squashed) -> Vec<&String> {
     let all = &squashed.summary.as_ref().unwrap().warnings;
     all.iter()

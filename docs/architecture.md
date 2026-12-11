@@ -8,7 +8,7 @@ covers what each crate owns, how a run flows, and the rules the code keeps.
 
 Every crate lives under `crates/`. Only `packprune-cli` is a binary. The libraries return typed errors and
 never print. `scripts/check` enforces the dependency edges below, whatever the dependency kind: a crate may
-depend only on the crates listed for it, and a new crate must be added to that table.
+depend only on the crates listed for it. A new crate needs a row in the edge table of `scripts/check` and one here.
 
 | Crate | Owns | May depend on |
 |---|---|---|
@@ -26,10 +26,11 @@ depend only on the crates listed for it, and a new crate must be added to that t
 | `packprune-engine` | a run: `optimise`, `check`, `report`, `diff`, `self-test`, the drop-in run and its fallbacks, the self-check | every crate above |
 | `packprune-cli` | the `packprune` binary: clap, logging, exit codes, the drop-in entry point | `engine`, `config` |
 
-The four leaves know nothing of packs and are fuzzed and tested alone. `fuzz/` holds the cargo-fuzz targets
+The four leaves know nothing of packs and are tested alone. `fuzz/` holds the cargo-fuzz targets
 (not a workspace member), `tests/fixtures/` the shared small packs and vanilla stub, `vendor/` patched
-OptiVorbis, saphyr-parser and zopfli. Version-dependent client facts are embedded data in `crates/packprune-pack/data/`
-and `crates/packprune-sources/data/`; a client version with no rules gets the newest ones and a warning.
+OptiVorbis, saphyr-parser and zopfli. Version-dependent client facts are embedded data in
+`crates/packprune-pack/data/` and `crates/packprune-sources/data/`. A client version with no rules gets the newest
+ones and a warning.
 
 ## Commands
 
@@ -74,10 +75,10 @@ step reads it, and a failed step writes nothing.
    references. `keep` (a YAML keep-list), `configs` (plugin YAML, JSON and properties files), `datapacks` and
    `nexo` turn that data into `Usage`s, which become roots. A weak usage, a name the server reads only to build pack
    files that name the target themselves, roots its file only in a view where no other root reaches it: elsewhere a
-   pass may rename the file. `prune_unused` turns declared items into roots only
-   when a source uses them. A config file no parser reads is scanned as text, every id-like word a quiet usage under
-   every rule, with one warning per file; past 50,000 distinct words it is refused. Sources never read the run's own cache or report folders. `--expect-report` refuses
-   the run when this analysis differs from a report an operator reviewed.
+   pass may rename the file. `prune_unused` turns declared items into roots only when a source uses them. A config
+   file no parser reads is scanned as text, every id-like word a quiet usage under every rule, with one warning per
+   file. Past 50,000 distinct words, the file is refused. Sources never read the run's own cache or report folders.
+   `--expect-report` refuses the run when this analysis differs from a report an operator reviewed.
 5. **Prune.** Orphans, dead block states and unused items are dropped.
 6. **Lossless passes.** These run on every path, sorted by `(stage, name)`. The framework applies each
    pass's edits in place, updates the layout and the reference index incrementally, and rewrites every
@@ -141,9 +142,9 @@ the jar's format. `run.json` holds it under `cost`, and `report.md` sums it. Eac
 Fonts stack as `FontManager` loads them: each font id of the pack and of the jar, the pack's providers before the
 jar's, and each sheet the pack's PNG else the jar's. A vanilla font whose sheet the pack replaces is counted at the
 pack's size. The asset index's `include/unifont.json` (Unifont, a `unihex` provider whose glyphs are drawn on
-demand) is not read: the model takes the jar's, which is empty. Sounds stack as `SoundManager` registers them: vanilla's events, from the asset
-index's `sounds.json` when its objects are beside it, then the pack's, where `replace` drops vanilla's sounds of an
-event. A pack `.ogg` counts when an event plays it, so one that replaces a vanilla sound counts with vanilla's
+demand) is not read: the model takes the jar's, which is empty. Sounds stack as `SoundManager` registers them:
+vanilla's events, from the asset index's `sounds.json` when its objects are beside it, then the pack's, where
+`replace` drops vanilla's sounds of an event. A pack `.ogg` counts when an event plays it, so one that replaces a vanilla sound counts with vanilla's
 `stream` flag. `sounds.unplayable` lists the pack sounds an event plays that have more than 2 channels:
 `OpenAlUtil.audioFormatToOpenAl` throws for them, so the client never plays them.
 
@@ -218,7 +219,7 @@ Lossy file optimisers:
 |---|---|
 | `png-alpha` | rewrites the RGB of fully transparent texels (shaders can read it) |
 | `png-quantize` | palette quantisation with imagequant, kept only when it beats the lossless result |
-| `png-single-color` | downsizes single-colour textures, keeping the mip levels the original size allowed |
+| `png-single-color` | downsizes single-colour textures and exact `k×k` nearest-neighbour upscales, keeping the mip levels the original size allowed |
 
 Each pass checks its options at config load with the reader it runs with; `packprune schema` lists them.
 
@@ -269,8 +270,9 @@ Each pass checks its options at config load with the reader it runs with; `packp
 for `optimise`: entries with identical method, CRC, size and payload share one local record, and local
 headers carry an empty name. The central directory stays complete and exact, which is all
 `java.util.zip.ZipFile`, the client's reader, uses. Effort 0 stores entries, 1-254 uses libdeflate level
-12, and 255 also tries Zopfli where libdeflate saves over 1 %, with fewer iterations as the entry grows. The smallest encoding
-wins. ZIP64 entry counts are written, but entry sizes and offsets must stay below 4 GiB. The writer stages `<out>.partial`, syncs it, and renames it.
+12, and 255 also tries Zopfli where libdeflate saves over 1 %, with fewer iterations as the entry grows. The
+smallest encoding wins. ZIP64 entry counts are written, but entry sizes and offsets must stay below 4 GiB. The
+writer stages `<out>.partial`, syncs it, and renames it.
 
 ## Drop-in mode
 
@@ -300,13 +302,15 @@ setup.
 
 ## Gate
 
-`scripts/check` is the gate, and CI runs the same command as `ci-ok` on every pull request:
-`cargo fmt --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`,
-`cargo test --workspace --locked`, `cargo deny` (advisories, bans, licences, sources), the crate-edge
-check, and the config schema drift check against `docs/packprune.schema.json`. Pushes to `main` also run:
+`scripts/check` is the gate. CI's `gate` job runs it on every pull request, and the required check `ci-ok`
+fails unless it passes. Its steps: `cargo fmt --check`,
+`cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`,
+`cargo deny` (advisories, bans, licences, sources), the crate-edge check, the golden outputs of
+[`tests/golden/`](../tests/golden/README.md), and the config schema drift check against
+`docs/packprune.schema.json`. Pushes to `main` also run:
 
-- `scripts/fuzz-smoke`: every target in `fuzz/` (`zip_read`, `json_tokens`, `pack_meta`, `png`, `ogg`,
-  `glsl_tokens`, `properties`, `config_toml`, `yaml_source`) for 60 seconds on a pinned nightly;
+- `scripts/fuzz-smoke`: every target that `cargo fuzz list` names in `fuzz/`, 60 seconds each, on a pinned
+  nightly;
 - `scripts/determinism`: every fixture pack optimised four times, cold and warm on its own cache with
   `--threads 1` and `--threads 8`. All four runs must succeed and the zips must be byte-identical.
   `scripts/determinism <pack> <optimise args>` runs the same proof on any pack.

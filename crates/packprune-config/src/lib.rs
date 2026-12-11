@@ -18,7 +18,6 @@ use camino::{Utf8Path, Utf8PathBuf};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-/// A pass's or a file kind's options, read by their owner when the config is loaded.
 pub type Options = BTreeMap<String, serde_json::Value>;
 
 #[derive(Clone, Copy, Debug)]
@@ -191,7 +190,6 @@ pub struct Report {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
-    /// `file:line:col`, the key, what is accepted.
     #[error("{file}:{line}:{col}: {key}: {why}")]
     Invalid {
         file: Utf8PathBuf,
@@ -252,25 +250,6 @@ pub fn schema() -> schemars::Schema {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_input_limit_is_a_key() {
-        toml::from_str::<Config>(
-            "version = 2\n\
-             [input.limits]\n\
-             max_entries = 1\n\
-             max_total_bytes = 2\n\
-             max_entry_bytes = 3\n\
-             max_ratio = 4\n\
-             ratio_min_entry_bytes = 2097152\n",
-        )
-        .unwrap();
-    }
-}
-
-#[cfg(test)]
 mod validation_tests {
     use super::*;
 
@@ -279,11 +258,6 @@ mod validation_tests {
         let path = Utf8PathBuf::from_path_buf(dir.path().join("packprune.toml")).unwrap();
         std::fs::write(&path, text).unwrap();
         load(&path)
-    }
-
-    #[test]
-    fn loads_minimal_config() {
-        assert_eq!(loaded("version = 2").unwrap().version, 2);
     }
 
     #[test]

@@ -126,7 +126,6 @@ fn java_int(text: &str) -> Option<u32> {
 }
 
 impl PackMeta {
-    /// `pack.mcmeta` at the root of `pack`.
     pub fn read(pack: &PackInput) -> Result<Self, MetaError> {
         let path = crate::PhysPath::new("pack.mcmeta").expect("a valid path");
         let entry = pack.files.get(&path).ok_or_else(|| MetaError::Missing {
@@ -172,18 +171,15 @@ impl PackMeta {
         })
     }
 
-    /// One view per distinct set of active overlays over every format the pack declares: its own range and each
-    /// overlay's, since overlays exist for the clients outside the pack's range. The set only changes at a range
-    /// bound, so sampling each bound and the formats just outside it finds every set. The formats of `jar`'s major
-    /// that share its set get the one verified view; any other format gets an unverified view, even with the same
-    /// set, since its vanilla and its client rules may differ. Without `jar`, every view is verified.
+    /// One view per distinct set of active overlays over every format the pack or an overlay declares. The formats of
+    /// `jar`'s major that share its set get the one verified view; any other format gets an unverified view, even with
+    /// the same set, since its vanilla and client rules may differ. Without `jar`, every view is verified.
     pub fn views(&self, jar: Option<Format>) -> Vec<ViewSpec> {
         let mut points = self.bounds();
         let jar_set = jar.and_then(|jar| self.overlays_at(jar));
         if let (Some(jar), Some(_)) = (jar, &jar_set) {
             points.insert(jar);
         }
-        // Insertion order matters: the first format of each key selects it.
         let mut sets: Vec<((Vec<&str>, bool), Format)> = Vec::new();
         let mut seen = HashSet::new();
         for point in points {
@@ -207,7 +203,6 @@ impl PackMeta {
         sets.iter()
             .map(|((active, at_jar), format)| {
                 let mut id = overlays_id(active);
-                // The same overlays as the verified view, at a format of their own.
                 if !at_jar && verified_set == Some(active) {
                     id = format!("{id}@{}", show_format(*format));
                 }

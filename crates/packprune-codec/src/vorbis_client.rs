@@ -15,8 +15,6 @@ pub(crate) fn same_setup(before: &[u8], after: &[u8]) -> Result<bool, CodecError
 
 /// The width of the mode number opening each audio packet: the setup header after the codebooks
 /// (Vorbis I specification, section 4.2.4) read up to the mode count.
-// JOrbis 0.0.17 CodeBook.make_decode_tree allocates entries * 2 nodes, then reads node 0.
-// Complete prefix trees, empty nonzero books and one-bit singletons fit that allocation.
 pub(crate) fn mode_bits(packet: &[u8], channels: u32) -> Result<u32, CodecError> {
     let start = setup_invariants(packet)?
         .last()
@@ -155,6 +153,8 @@ fn setup_invariants(packet: &[u8]) -> Result<Vec<Range<usize>>, CodecError> {
                 .checked_sub(u64::from(count))
                 .ok_or_else(|| invalid("Vorbis", "overpopulated codebook"))?;
         }
+        // JOrbis 0.0.17 CodeBook.make_decode_tree allocates entries * 2 nodes, then reads node 0.
+        // Complete prefix trees, empty nonzero books and one-bit singletons fit that allocation.
         if slots != 0 && used != 0 && !(used == 1 && lengths[1] == 1) {
             return Err(invalid(
                 "Vorbis",

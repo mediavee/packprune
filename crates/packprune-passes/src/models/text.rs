@@ -45,7 +45,6 @@ pub(super) fn edit(
             self.out.extend_from_slice(bytes);
         }
     }
-    /// An untouched or wholly-removed subtree skipped without allocating buffers or formatting pointers.
     struct Skipped {
         start: usize,
         drop: bool,

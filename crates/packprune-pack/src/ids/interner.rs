@@ -6,14 +6,12 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use super::Sym;
 
 const SHARDS: usize = 16;
-/// Slots live in chunks that double in size, so a slot never moves and `resolve` takes no lock: the first chunk
-/// holds `1 << FIRST_BITS` slots, and the chunks cover every `u32` index.
 const FIRST_BITS: u32 = 5;
 const CHUNKS: usize = 28;
 
 type Chunk = Box<[OnceLock<Arc<str>>]>;
 
-/// One per run, shared as `Arc<Interner>`, append-only. Texts hash into shards that only `intern` locks.
+/// One per run, shared as `Arc<Interner>`, append-only.
 #[derive(Default)]
 pub struct Interner {
     shards: [Mutex<HashMap<Arc<str>, Sym>>; SHARDS],
@@ -23,7 +21,6 @@ pub struct Interner {
 
 impl Interner {
     pub fn intern(&self, text: &str) -> Sym {
-        // A panic elsewhere cannot leave a shard half-updated: its map is written last.
         let mut shard = self.shards[shard_of(text)]
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
@@ -63,7 +60,6 @@ impl fmt::Debug for Interner {
     }
 }
 
-/// FNV-1a: only picks a shard, so it need not be keyed.
 fn shard_of(text: &str) -> usize {
     let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)

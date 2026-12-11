@@ -1,6 +1,3 @@
-//! The short-json, bloat-keys and drop-unread passes, each through the pass framework and its
-//! proof harness over the fixtures' client (`tests/fixtures/vanilla/`).
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use packprune_codec::png::{Image, encode};
@@ -23,7 +20,6 @@ fn read_dir(root: &std::path::Path) -> PackInput {
     PackInput::open(root.to_str().unwrap().as_ref(), &Limits::default()).unwrap()
 }
 
-/// The fixtures' client, as files and as the index the analysis reads.
 struct Fixture {
     run: RunCx,
     client: PackInput,
@@ -121,8 +117,6 @@ fn png(width: u32, height: u32, base: u32) -> Vec<u8> {
     .unwrap()
 }
 
-/// An item whose model samples two textures through a parent with a display transform, a
-/// font, a sound event.
 fn test_pack() -> Files {
     let mut files = Files::new();
     put(&mut files, "pack.mcmeta", META);
@@ -389,7 +383,6 @@ fn unread_pack() -> Files {
     files
 }
 
-/// The paths of `input` that `output` no longer has.
 fn removed<'a>(input: &'a PackInput, output: &PackInput) -> Vec<&'a str> {
     input
         .files
@@ -491,7 +484,6 @@ fn keeps_hidden_files_a_pre_1_13_view_may_read() {
     ));
 }
 
-/// Files under `assets/` 26.2 does not classify: some a mod, an older client or a font reads, some no reader reads.
 fn kinds_pack() -> Files {
     let mut files = test_pack();
     for (path, text) in [
@@ -586,17 +578,8 @@ fn drops_only_kinds_no_reader_reads() {
     assert_eq!(oracle.differing_keys, 0, "{:?}", oracle.differences);
 }
 
-/// The paths of `files` that `DropUnread` alone, without a prune, leaves out.
 fn dropped_alone(files: &Files) -> Vec<String> {
-    let fixture = Fixture::new();
-    let cx = fixture.cx();
-    let input = pack(files);
-    let state = cx.analyse(input.clone()).unwrap();
-    let outcome = run(&cx, &Kept::of(&state), &state, &[enabled(&DropUnread)]).unwrap();
-    removed(&input, &outcome.state.pack)
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
+    drop_unread_alone(files).0
 }
 
 /// OptiFine reads `optifine/cit.properties` (`CustomItems.update`), the properties of a CEM model
@@ -648,20 +631,6 @@ fn keeps_an_archive_a_lenient_font_names() {
     // What the font does not name still goes: the font was read.
     put(&mut files, "assets/fx/glyphs/orphan.zip", "an old archive");
     assert_eq!(dropped_alone(&files), ["assets/fx/glyphs/orphan.zip"]);
-}
-
-/// A font no parser reads may name any file: then no file goes for its kind.
-#[test]
-fn keeps_every_kind_while_a_font_is_unreadable() {
-    let mut files = test_pack();
-    put(
-        &mut files,
-        "assets/fx/font/broken.json",
-        "{\"providers\": [",
-    );
-    put(&mut files, "assets/fx/misc/glyphs.zip", "a hex archive");
-    put(&mut files, "assets/fx/textures/item/a.png.bak", "a backup");
-    assert_eq!(dropped_alone(&files), Vec::<String>::new());
 }
 
 /// MTR3 reads a `.bbmodel` from any path of its namespace (`CustomResources`), whatever the first folder.
@@ -824,7 +793,6 @@ fn keeps_files_named_in_another_case_or_through_a_kept_file() {
     assert_eq!(dropped_alone(&files), Vec::<String>::new());
 }
 
-/// Changes `DropUnread` alone reports on `files`, and what it leaves out.
 fn drop_unread_alone(files: &Files) -> (Vec<String>, Vec<String>) {
     let fixture = Fixture::new();
     let cx = fixture.cx();

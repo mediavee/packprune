@@ -5,8 +5,6 @@ use std::collections::BTreeMap;
 use libfuzzer_sys::fuzz_target;
 use packprune_pack::json::{self, TokenKind};
 
-// The tokenizer never panics; on any input it accepts, an identity rewrite gives the bytes back and setting every
-// string changes those strings' bytes only.
 fuzz_target!(|data: &[u8]| {
     let mut strings = BTreeMap::new();
     let mut spans = Vec::new();

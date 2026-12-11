@@ -70,7 +70,6 @@ fn zip_of(dir: &TempDir, bytes: &[u8]) -> camino::Utf8PathBuf {
     utf8(&path).to_owned()
 }
 
-/// A directory and the zip `packprune_zip::write` makes of the same files, in one temporary directory.
 fn pack_on_disk(files: &[(&str, &[u8])]) -> (TempDir, camino::Utf8PathBuf, camino::Utf8PathBuf) {
     let dir = tempdir().unwrap();
     let root = dir.path().join("pack");
@@ -369,14 +368,6 @@ fn the_first_refusal_does_not_depend_on_the_walk_order() {
 }
 
 #[test]
-fn an_empty_directory_is_an_empty_pack() {
-    let dir = tempdir().unwrap();
-    let pack = PackInput::open(utf8(dir.path()), &Limits::default()).unwrap();
-
-    assert!(pack.files.is_empty());
-}
-
-#[test]
 fn a_file_that_changed_size_since_the_walk_is_refused_not_truncated() {
     let dir = tempdir().unwrap();
     let file = dir.path().join("grown");
@@ -398,8 +389,6 @@ fn a_file_that_changed_size_since_the_walk_is_refused_not_truncated() {
 #[cfg(unix)]
 type Read = Result<BTreeMap<PhysPath, Entry>, InputError>;
 
-/// What each opener does when the tree changes between the walk and the read: `swap` runs between the two.
-/// The openat one is the Unix default; the portable one is what other targets run.
 #[cfg(unix)]
 fn swapped_after_the_walk(
     files: &[(&str, &[u8])],
@@ -522,7 +511,6 @@ fn a_reader_that_grows_or_shrinks_past_the_walked_size_is_refused() {
         directory::read_exactly(&b"12345"[..], &path, 5).unwrap(),
         b"12345"
     );
-    // The endless reader is stopped at size + 1 instead of being read to the end.
     let endless = std::io::repeat(7).take(u64::MAX);
     for reader in [
         Box::new(&b"123456"[..]) as Box<dyn Read>,

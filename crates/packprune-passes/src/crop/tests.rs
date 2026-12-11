@@ -1,6 +1,3 @@
-//! uv-crop, uv-repack and their `-particles` variants: each lossless run goes through the harness, whose oracle must find the result the
-//! same for the player.
-
 use packprune_pack::rules::Glob;
 use packprune_pass::{Loss, Pass, Scope};
 
@@ -28,7 +25,6 @@ const REPACK_PARTICLES: UvCrop = UvCrop {
     repack: true,
 };
 
-/// An item drawn by [`MODEL`], whose one cube has `faces` and samples `fx:item/skin` as `#skin`.
 fn crop_pack(faces: &str, width: u32, height: u32) -> Files {
     let mut files = Files::new();
     put(
@@ -349,7 +345,6 @@ fn a_texture_a_uv_locked_variant_turns_stays_whole() {
 
 #[test]
 fn a_texture_of_a_model_at_a_vanilla_block_path_stays_whole() {
-    // Vanilla's block states, which may turn it with uvlock, are not read.
     let skin = png(64, 64, |x, y| 0xFF00_0000 | x << 8 | y);
     let mut files = on_blocks(r##""up": {"uv": [0, 0, 4, 4], "texture": "#skin"}"##, skin);
     let vanilla_path = "assets/minecraft/models/block/cube_all.json";
@@ -537,8 +532,6 @@ fn a_crop_no_float_keeps_exact_is_skipped_and_reported() {
 
 #[test]
 fn uv_repack_packs_disjoint_corner_islands_into_a_smaller_canvas() {
-    // Two 4x4 islands in opposite corners of a 16x16 texture: uv-crop cannot shrink the bounding box,
-    // while uv-repack packs both disjoint islands into an 8x4 (32 texel, -87.5%) canvas and passes the oracle.
     let files = crop_pack(
         r##""north": {"uv": [0, 0, 4, 4], "texture": "#skin"}, "south": {"uv": [12, 12, 16, 16], "texture": "#skin"}"##,
         16,

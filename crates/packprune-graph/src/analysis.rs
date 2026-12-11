@@ -1,10 +1,3 @@
-//! The analysis: the roots of every view, the walk of each from them, and each file's status.
-//!
-//! Roots accumulate across views (a usage resolved through one view's atlases roots its file from then on, and a
-//! shader include rooted in an earlier view is walked for itself in a later one), so they are decided first, in view
-//! order; then the views are walked in parallel and their findings merged in view order, which gives the result of
-//! walking them one after the other.
-
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -43,8 +36,6 @@ const REGISTRY_KINDS: [FileKind; 12] = [
     FileKind::PostEffect,
 ];
 
-/// Why a file is reached without a reference. `unused_item`: an item definition only unused
-/// declarations declare, which its kind alone does not root.
 fn root_reason(
     policy: Policy,
     rules: &ClientRules,
@@ -108,7 +99,6 @@ fn root_reason(
     None
 }
 
-/// The file name up to its first `.` is a canonical lowercase UUID (8-4-4-4-12 hex digits).
 fn uuid_named(logical: &str) -> bool {
     let name = logical.rsplit('/').next().unwrap_or(logical);
     let stem = name.split('.').next().unwrap_or(name);
@@ -119,8 +109,6 @@ fn uuid_named(logical: &str) -> bool {
         })
 }
 
-/// The roots of one view, in its logical order, what only weak usages root, and what only unused declarations name,
-/// by declaration.
 #[derive(Default)]
 struct ViewRoots<'a> {
     roots: Vec<&'a str>,
@@ -205,7 +193,6 @@ pub(crate) fn analyse(inputs: &Inputs<'_>) -> Result<Reached, Refused> {
         rules,
         interner,
     };
-    // An item definition is droppable when no view would root it but for its kind.
     let mut usages = UsageRoots::new(&context, sources, selectors, |physical| {
         reason(physical, true, true).is_none() && reason(physical, false, true).is_none()
     })?;
@@ -234,7 +221,6 @@ pub(crate) fn analyse(inputs: &Inputs<'_>) -> Result<Reached, Refused> {
                     usages.unused.unused_definition(physical),
                 )
             };
-            // A file keeps the reason it was first rooted for: later views only ask whether they root it.
             let rooted = if roots.contains_key(physical) {
                 usages.roots_file(physical) || own().is_some()
             } else {
@@ -283,7 +269,6 @@ pub(crate) fn analyse(inputs: &Inputs<'_>) -> Result<Reached, Refused> {
                 walker.enqueue(logical);
             }
             walker.run();
-            // A weak usage roots its file only when the walk from the other roots does not reach it.
             let mut weak = Vec::new();
             for &logical in &view_roots[rank].weak {
                 if !walker.reached(logical) {
@@ -300,7 +285,6 @@ pub(crate) fn analyse(inputs: &Inputs<'_>) -> Result<Reached, Refused> {
         .collect();
 
     let mut reached: BTreeSet<&PhysPath> = BTreeSet::new();
-    // Every view walks mostly the same edges: they are merged by reference and copied once each.
     let mut edges: BTreeSet<(&PhysPath, &PhysPath, &str)> = BTreeSet::new();
     let mut missing: BTreeMap<(&PhysPath, &str, &str), ViewSet> = BTreeMap::new();
     let mut not_stitched: BTreeMap<NotStitchedAt<'_>, ViewSet> = BTreeMap::new();
@@ -342,7 +326,6 @@ pub(crate) fn analyse(inputs: &Inputs<'_>) -> Result<Reached, Refused> {
             }
         }
     }
-    // A file a usage names that no view shows (a shadowed or undeclared copy) is still kept.
     for (physical, why, weak) in usages.reasons() {
         if !(weak && reached.contains(&physical)) {
             roots.entry(physical).or_insert(why);
@@ -395,7 +378,6 @@ pub(crate) fn analyse(inputs: &Inputs<'_>) -> Result<Reached, Refused> {
         );
     }
 
-    // A visited atlas file that is no atlas the jar defines is still decoded, and refused if its filter is invalid.
     for path in &read {
         if let Some(atlas) = facts.get(path).and_then(|facts| facts.atlas.as_ref()) {
             atlas
@@ -490,7 +472,6 @@ fn warnings(inputs: &Inputs<'_>, usages: &UsageRoots<'_>) -> Vec<String> {
     notes
 }
 
-/// A pattern that does not compile: the run is refused with it.
 fn refuse(what: &str) -> impl Fn(PatternError) -> Refused + '_ {
     move |error| Refused(format!("{what}: {error}"))
 }

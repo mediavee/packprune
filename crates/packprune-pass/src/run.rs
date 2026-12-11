@@ -1,6 +1,3 @@
-//! Running passes in order: each pass reads what the previous one left and its edits are applied in sequence; the
-//! pack is analysed again after the last pass.
-
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
@@ -18,18 +15,15 @@ use crate::apply::assert_rebuilt;
 use crate::apply::{Current, Refusal, apply, redigest};
 use crate::{Loss, LossRecord, Pass, PassCx, PassError, PassMemo, Remap, Scope, SubCache};
 
-/// What stays the same for every pass of a run.
 pub struct Context<'a> {
     pub run: &'a RunCx,
     pub vanilla: &'a VanillaIndex,
     pub rules: &'a ClientRules,
-    /// What the usage sources named, for every analysis of the run (the prunes and what each pass reads).
     pub sources: &'a [SourceUsages],
     pub selectors: &'a [UnusedSelector],
     pub cache: &'a dyn SubCache,
 }
 
-/// A pack with its layout, its reference index and what its analysis reaches.
 #[derive(Clone, Debug)]
 pub struct Analysed {
     pub pack: PackInput,
@@ -55,7 +49,6 @@ impl Kept {
     }
 }
 
-/// A pass enabled for a run: on `scope`, with its validated options.
 pub struct Enabled<'a> {
     pub pass: &'a dyn Pass,
     pub scope: Scope,
@@ -120,7 +113,6 @@ pub enum RunError {
     Meta(#[from] MetaError),
     #[error(transparent)]
     Analysis(#[from] Refused),
-    /// A lossless pass changed what the player sees: the harness fails by the passes' names.
     #[error("{}: the oracle found {} keys that differ", passes.join(", "), comparison.differing_keys)]
     NotEquivalent {
         passes: Vec<&'static str>,
@@ -129,7 +121,6 @@ pub enum RunError {
 }
 
 impl Context<'_> {
-    /// `pack` read whole: its layout, its index built, its analysis.
     pub fn analyse(&self, pack: PackInput) -> Result<Analysed, RunError> {
         let layout = Layout::new(&pack, PackMeta::read(&pack)?, self.vanilla);
         let (index, reached) = self.index_and_reached(&pack, &layout)?;
@@ -141,7 +132,6 @@ impl Context<'_> {
         })
     }
 
-    /// The reference index of `pack` and what its analysis reaches, on `layout`, its own layout.
     pub fn index_and_reached(
         &self,
         pack: &PackInput,

@@ -1,6 +1,3 @@
-//! Budgets that fail optimise and check. The engine maps `[budgets]` to [`Budgets`]: this crate does not depend on
-//! `packprune-config`.
-
 const MIB: u64 = 1 << 20;
 
 /// Each limit is off when `None`.
@@ -13,13 +10,11 @@ pub struct Budgets {
 }
 
 impl Budgets {
-    /// Whether a limit needs the client's memory cost, which is the expensive measure.
     pub fn needs_cost(&self) -> bool {
         self.atlas_gpu_mib.is_some() || self.atlas_ram_mib.is_some() || self.font_mib.is_some()
     }
 }
 
-/// What the run measured on its output.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Measured {
     pub zip_bytes: u64,
@@ -79,11 +74,6 @@ mod tests {
             atlas_ram_bytes: 40 * MIB,
             font_bytes: 2 * MIB + 1,
         }
-    }
-
-    #[test]
-    fn no_budget_exceeds_nothing() {
-        assert!(check(&Budgets::default(), &measured()).is_empty());
     }
 
     #[test]

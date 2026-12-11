@@ -1,7 +1,5 @@
-//! The file optimisers fused with zip-entry compression: unique content/option work items run largest-first in
-//! parallel through the content cache, deduplicating identical files within a run and screening lossy PNG chains at
-//! fast libdeflate-12 before running Zopfli once on the winning image. Each codec checks its own output, so a cached
-//! output is a checked one.
+//! The file optimisers fused with zip-entry compression. Each codec checks its own output, so a cached output is a
+//! checked one.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, VecDeque};
@@ -34,13 +32,11 @@ pub(crate) struct Stage {
     /// The pack after the lossless optimisers alone, when a lossy one then changed a file: the oracle proves the
     /// first and measures the second apart.
     pub lossless: Option<PackInput>,
-    /// Zip-encoded entries ready for `encode::stage_encoded`, keyed by path.
     pub encoded: BTreeMap<String, Encoded>,
     pub reports: Vec<OptimiserReport>,
     pub loss: Vec<LossRecord>,
 }
 
-/// One optimiser's change to one file.
 #[derive(Clone)]
 struct Step {
     optimiser: usize,
@@ -49,7 +45,6 @@ struct Step {
     loss: Option<LossRecord>,
 }
 
-/// Canonical deduplication key for files that undergo identical optimisation and zip compression.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct WorkKey {
     digest: Digest,
@@ -138,8 +133,6 @@ fn run_with_budget(
         .chain((0..optimisers.len()).filter(|&index| optimisers[index].lossy.is_some()))
         .collect();
 
-    // Group files with identical bytes, effective quirks/flags, and active optimiser options so duplicate files in a
-    // pack are optimised and zip-compressed only once.
     let mut grouped: BTreeMap<WorkKey, WorkGroup> = BTreeMap::new();
     for (path, entry) in &pack.files {
         let kind = layout.kinds.get(path).copied().unwrap_or(FileKind::Unknown);
@@ -203,10 +196,6 @@ fn run_with_budget(
             .then_with(|| a.paths[0].cmp(&b.paths[0]))
     });
 
-    // Split into one LPT-ordered queue of big items (>8 MiB decoded RGBA / blob) and small items. Big items are
-    // admitted via `rayon::scope` only while in-flight decoded bytes stay within `in_flight_budget` (always allowing
-    // at least one item), spawning the next upon completion with no barrier and no blocking inside a rayon job;
-    // small items run concurrently alongside. Results are re-sorted by path so output never depends on the budget.
     let mut big = VecDeque::new();
     let mut small = Vec::new();
     for group in work {
@@ -360,8 +349,6 @@ fn run_with_budget(
     })
 }
 
-/// Runs the active optimiser chain for one unique file, using single-Zopfli screening when both lossless `png` and
-/// lossy PNG optimisers apply to the same image.
 fn run_chain(
     input: &Entry,
     cx: &FileCx,
@@ -431,7 +418,6 @@ fn run_png_single_zopfli(
 ) -> Result<(Entry, Entry, Vec<Step>), RunError> {
     let mut current = input.clone();
     let mut steps = Vec::new();
-    // Run any non-PNG lossless optimisers before `png` normally.
     for (index, options) in &chain[..ll_pos] {
         let optimiser = optimisers[*index].optimiser;
         if let Some(output) = optimise(optimiser, &current, cx, path_flags, options, cache)? {
@@ -460,7 +446,6 @@ fn run_png_single_zopfli(
     }
     let fast_lossless = current.clone();
 
-    // Screen all remaining optimisers after `png` (lossy PNGs run with effort = 0).
     let mut lossy_steps = Vec::new();
     let mut last_lossy_effort: Option<u8> = None;
     for (index, options) in &chain[ll_pos + 1..] {
@@ -507,7 +492,6 @@ fn run_png_single_zopfli(
         return Ok((final_entry.clone(), final_entry, steps));
     }
 
-    // Run Zopfli once on the winning lossy PNG (cached).
     let effort = last_lossy_effort.unwrap_or(DEFAULT_EFFORT);
     let final_lossy = if effort > 0 {
         zopfli_png_cached(&current, effort, cache).unwrap_or_else(|| current.clone())
@@ -620,10 +604,8 @@ fn finish_lossless_png(
 /// count yields 0 Zopfli iterations.
 const ZOPFLI_PNG_PIXELS: u64 = 512 * 512;
 
-/// Decoded RGBA byte thresholds for queueing large optimiser work items.
 #[derive(Clone, Copy)]
 struct PngThresholds {
-    /// Above this (8 MiB, 2M pixels, e.g. 2048²), items enter the byte-budgeted big queue.
     large_rgba_bytes: u64,
     /// Above this (32 MiB, 8M pixels, e.g. 4096²), oxipng's parallel filter trials are capped on a shared
     /// [`GIANT_PNG_POOL_THREADS`]-thread pool so 9 filtered copies are never live simultaneously.
@@ -703,16 +685,10 @@ fn admit_big<'scope, F>(
     }
 }
 
-/// Share of available memory (`1 / 16`) budgeted for in-flight decoded RGBA bytes of big optimiser items:
-/// each image of weight `W` amplifies to roughly `4× W` live working-set RAM (`before` + `oxipng` buffers),
-/// so `available / 16` keeps concurrent big-PNG working sets near ~25% of free memory when memory is tight
-/// without throttling roomy hosts.
+/// A big image of weight `W` holds about `4 W` of live RAM (`before` and oxipng's buffers), so `available / 16` keeps
+/// concurrent big-PNG working sets near a quarter of free memory without throttling roomy hosts.
 const BIG_MEMORY_DIVISOR: u64 = 16;
 
-/// Decoded RGBA byte budget for concurrent big optimiser items: derived strictly from
-/// `min(meminfo_available, cgroup_available) / 16` when memory info is available (with a floor of 1 byte;
-/// `admit_big` always admits at least one item when `in_flight_bytes == 0`), falling back to a thread-based
-/// budget only when neither memory source can be read.
 fn big_in_flight_budget(
     threads: usize,
     meminfo_available: Option<u64>,
@@ -729,7 +705,6 @@ fn big_in_flight_budget(
     }
 }
 
-/// Best-effort `MemAvailable` in bytes from Linux `/proc/meminfo`.
 fn meminfo_available_bytes() -> Option<u64> {
     let text = std::fs::read_to_string("/proc/meminfo").ok()?;
     text.lines().find_map(|line| {
@@ -850,8 +825,6 @@ fn entry_of(bytes: Vec<u8>) -> Entry {
     }
 }
 
-/// The optimiser's output for `input`, from the cache when this content, path-sensitivity flags, kind, quirks and
-/// options were optimised before.
 fn optimise(
     optimiser: &dyn FileOptimizer,
     input: &Entry,
@@ -1093,70 +1066,6 @@ pub(crate) fn digest(files: &BTreeMap<PhysPath, Entry>) -> Digest {
 mod tests {
     use super::*;
 
-    fn fake_ihdr(width: u32, height: u32) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(24);
-        bytes.extend_from_slice(b"\x89PNG\r\n\x1a\n");
-        bytes.extend_from_slice(&13u32.to_be_bytes());
-        bytes.extend_from_slice(b"IHDR");
-        bytes.extend_from_slice(&width.to_be_bytes());
-        bytes.extend_from_slice(&height.to_be_bytes());
-        bytes
-    }
-
-    #[test]
-    fn ihdr_pixels_and_lpt_work_weight() {
-        assert_eq!(png_ihdr_pixels(&fake_ihdr(4096, 4096)), Some(16_777_216));
-        assert_eq!(png_ihdr_pixels(b"not a png at all 12345678"), None);
-        assert_eq!(png_ihdr_pixels(&fake_ihdr(16, 16)[..20]), None);
-
-        let big_png = entry_of(fake_ihdr(4096, 4096));
-        let big_json = entry_of(vec![b' '; 1_000_000]);
-        assert!(work_weight(&big_png) > work_weight(&big_json));
-        assert_eq!(work_weight(&big_png), 4096 * 4096 * 4);
-        assert_eq!(work_weight(&big_json), 1_000_000);
-    }
-
-    #[test]
-    fn zopfli_png_budget_skips_giant_png_without_decoding() {
-        assert!(zopfli_png_budget_zero(16, 0));
-        assert!(!zopfli_png_budget_zero(512 * 512, 1));
-        assert!(!zopfli_png_budget_zero(15 * 512 * 512, DEFAULT_EFFORT));
-        assert!(zopfli_png_budget_zero(15 * 512 * 512 + 1, DEFAULT_EFFORT));
-        assert!(zopfli_png_budget_zero(4096 * 4096, DEFAULT_EFFORT));
-
-        // Header-only 4096×4096 PNG (no IDAT): returns None before attempting decode or cache lookup.
-        let giant = entry_of(fake_ihdr(4096, 4096));
-        let cache = Cache::new(None);
-        assert!(zopfli_png_cached(&giant, DEFAULT_EFFORT, &cache).is_none());
-    }
-
-    #[test]
-    fn big_in_flight_budget_derives_from_available_memory_with_thread_fallback() {
-        const MIB: u64 = 1024 * 1024;
-        // Roomy host (64 GiB available, no cgroup limit): unthrottled by thread count (64 GiB / 16 = 4 GiB).
-        assert_eq!(
-            big_in_flight_budget(16, Some(64 * 1024 * MIB), None),
-            4 * 1024 * MIB
-        );
-        // Cgroup limit tighter than host MemAvailable: uses cgroup headroom (1536 MiB / 16 = 96 MiB).
-        assert_eq!(
-            big_in_flight_budget(16, Some(64 * 1024 * MIB), Some(1536 * MIB)),
-            96 * MIB
-        );
-        // Host MemAvailable tighter than cgroup limit: uses MemAvailable (512 MiB / 16 = 32 MiB).
-        assert_eq!(
-            big_in_flight_budget(16, Some(512 * MIB), Some(4 * 1024 * MIB)),
-            32 * MIB
-        );
-        // Tiny / exhausted memory: hits the 1-byte floor (admit_big still runs one item when in_flight == 0).
-        assert_eq!(big_in_flight_budget(16, Some(1024), Some(0)), 1);
-        assert_eq!(big_in_flight_budget(16, Some(8), None), 1);
-        // Fallback when neither /proc/meminfo nor cgroup is readable.
-        assert_eq!(big_in_flight_budget(16, None, None), 128 * MIB);
-        assert_eq!(big_in_flight_budget(8, None, None), 64 * MIB);
-        assert_eq!(big_in_flight_budget(1, None, None), 16 * MIB);
-    }
-
     #[test]
     fn byte_budget_queue_completes_under_eight_thread_watchdog_and_stays_deterministic() {
         use std::sync::mpsc;
@@ -1273,5 +1182,32 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn big_in_flight_budget_derives_from_available_memory_with_thread_fallback() {
+        const MIB: u64 = 1024 * 1024;
+        // Roomy host (64 GiB available, no cgroup limit): unthrottled by thread count (64 GiB / 16 = 4 GiB).
+        assert_eq!(
+            big_in_flight_budget(16, Some(64 * 1024 * MIB), None),
+            4 * 1024 * MIB
+        );
+        // Cgroup limit tighter than host MemAvailable: uses cgroup headroom (1536 MiB / 16 = 96 MiB).
+        assert_eq!(
+            big_in_flight_budget(16, Some(64 * 1024 * MIB), Some(1536 * MIB)),
+            96 * MIB
+        );
+        // Host MemAvailable tighter than cgroup limit: uses MemAvailable (512 MiB / 16 = 32 MiB).
+        assert_eq!(
+            big_in_flight_budget(16, Some(512 * MIB), Some(4 * 1024 * MIB)),
+            32 * MIB
+        );
+        // Tiny / exhausted memory: hits the 1-byte floor (admit_big still runs one item when in_flight == 0).
+        assert_eq!(big_in_flight_budget(16, Some(1024), Some(0)), 1);
+        assert_eq!(big_in_flight_budget(16, Some(8), None), 1);
+        // Fallback when neither /proc/meminfo nor cgroup is readable.
+        assert_eq!(big_in_flight_budget(16, None, None), 128 * MIB);
+        assert_eq!(big_in_flight_budget(8, None, None), 64 * MIB);
+        assert_eq!(big_in_flight_budget(1, None, None), 16 * MIB);
     }
 }

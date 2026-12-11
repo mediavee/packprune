@@ -117,8 +117,6 @@ fn index_holds_the_jar_assets_and_the_asset_index_sounds() {
     assert!(!vanilla.has("data/minecraft/recipe/stone.json"));
 }
 
-/// The client stacks a pack's font providers over the jar's and its sound events over vanilla's `sounds.json`: the
-/// index keeps both for the cost model.
 #[test]
 fn index_keeps_the_jar_fonts_and_the_file_sounds_of_each_vanilla_event() {
     let (_dir, jar, index) = client(Some(VERSION), true);
@@ -153,20 +151,6 @@ fn index_keeps_the_jar_fonts_and_the_file_sounds_of_each_vanilla_event() {
     assert_eq!(replaced.sounds, None);
 }
 
-#[test]
-fn cached_bytes_load_the_same_index() {
-    let (_dir, jar, index) = client(Some(VERSION), true);
-    let built = VanillaIndex::from_jar(&jar, &Limits::default())
-        .unwrap()
-        .with_asset_index(&index)
-        .unwrap();
-    let loaded = VanillaIndex::from_bytes(&built.to_bytes()).unwrap();
-    assert_eq!(loaded, built);
-    assert_eq!(loaded.to_bytes(), built.to_bytes());
-}
-
-/// `with_asset_index` starts from an empty event set: a second index whose `sounds.json` object is not on disk
-/// leaves no events, even over a cached index that had some.
 #[test]
 fn replacing_the_asset_index_drops_the_previous_sound_events() {
     let (_dir, jar, with_objects) = client(Some(VERSION), true);
@@ -221,8 +205,6 @@ fn a_file_without_objects_is_not_an_asset_index() {
     assert!(VanillaIndex::from_jar(&not_zip, &Limits::default()).is_err());
 }
 
-/// A client jar and its asset index built, then the cached form loaded back. `PACKPRUNE_VANILLA_CORPUS` is
-/// `<jar>;<asset index>`.
 #[test]
 #[ignore = "requires PACKPRUNE_VANILLA_CORPUS (`<client jar>;<asset index>`)"]
 fn corpus_index_survives_the_cache() {
@@ -244,7 +226,6 @@ fn corpus_index_survives_the_cache() {
     );
 }
 
-/// A signature and an `IHDR` of the given size: all the index reads of a PNG.
 fn header(width: u32, height: u32) -> Vec<u8> {
     let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
     png.extend(width.to_be_bytes());

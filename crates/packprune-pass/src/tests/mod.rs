@@ -1,6 +1,3 @@
-//! The framework under three test passes (rename, remove, move), its refusals, and the harness on a planted wrong
-//! remap; `corpus` runs it on a real pack.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -23,7 +20,6 @@ fn repo() -> Utf8PathBuf {
     Utf8Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// The fixtures' client (`tests/fixtures/vanilla/`): its files as the jar would hold them.
 pub(crate) struct Client(Files);
 
 impl Client {
@@ -67,7 +63,6 @@ impl VanillaAssets for Client {
     }
 }
 
-/// One run's fixed inputs over the fixtures' client.
 pub(crate) struct Fixture {
     pub run: RunCx,
     pub client: Client,
@@ -130,7 +125,6 @@ pub(crate) fn text(state: &Analysed, path: &str) -> String {
     String::from_utf8(state.pack.files[&phys(path)].blob.to_vec()).unwrap()
 }
 
-/// Each path with its digest: what two outputs are compared on.
 pub(crate) fn entries(pack: &PackInput) -> Vec<(PhysPath, Digest)> {
     pack.files
         .iter()
@@ -138,7 +132,6 @@ pub(crate) fn entries(pack: &PackInput) -> Vec<(PhysPath, Digest)> {
         .collect()
 }
 
-/// The incremental index against one built from scratch on the same pack.
 pub(crate) fn assert_index_rebuilt(cx: &Context<'_>, state: &Analysed) {
     let built = ReferenceIndex::build(cx.run, &state.pack, &state.layout, cx.rules, &Computed);
     assert!(
@@ -147,8 +140,6 @@ pub(crate) fn assert_index_rebuilt(cx: &Context<'_>, state: &Analysed) {
     );
 }
 
-/// Renames files by logical path in every layer that holds them, with the remaps that let the framework rewrite
-/// what names them. `Models` picks every model no name keeps and gives it a `pp_` name beside it.
 pub(crate) struct Rename {
     pub name: &'static str,
     pub targets: Targets,
@@ -214,7 +205,6 @@ impl Pass for Rename {
     }
 }
 
-/// Every model no name keeps, to a free `pp_` name in its folder.
 fn models(cx: &PassCx<'_>) -> Vec<(LogicalPath, LogicalPath)> {
     let logicals: BTreeSet<LogicalPath> = cx
         .pack
@@ -240,7 +230,6 @@ fn models(cx: &PassCx<'_>) -> Vec<(LogicalPath, LogicalPath)> {
         .collect()
 }
 
-/// Removes the listed physical paths.
 pub(crate) struct Remove(pub Vec<&'static str>);
 
 impl Pass for Remove {
@@ -267,7 +256,6 @@ impl Pass for Remove {
     }
 }
 
-/// Moves files from one physical path to another, as they are.
 pub(crate) struct Move(pub Vec<(&'static str, &'static str)>);
 
 impl Pass for Move {
@@ -301,7 +289,6 @@ impl Pass for Move {
     }
 }
 
-/// A pass whose edits a closure writes, for the refusals.
 pub(crate) struct Edit {
     pub loss: Loss,
     pub edits: Box<dyn Fn(&PassCx<'_>) -> Edits + Send + Sync>,

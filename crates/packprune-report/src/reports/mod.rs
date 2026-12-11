@@ -1,7 +1,3 @@
-//! The report files: `report.json` and `graph.json` are the analysis of the input, `passes.json` the passes' gains
-//! and proofs, `run.json` the output, the dropped bytes per reason, the file optimisers, the oracle on the written
-//! zip, client memory and budgets; `report.md` renders them all as text.
-
 mod build;
 mod hash;
 mod json;
@@ -36,7 +32,6 @@ impl Report {
             || s.dead_blockstates > 0
     }
 
-    /// The summary line `report` prints.
     pub fn headline(&self) -> String {
         let s = &self.summary;
         format!(
@@ -59,7 +54,6 @@ impl Report {
     }
 }
 
-/// Everything a command writes into a report directory.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bundle {
     pub analysis: Analysis,
@@ -164,7 +158,6 @@ impl Staged {
     }
 }
 
-/// `report.md`: the analysis, then what `run.json` and `passes.json` hold.
 fn markdown_of<C: Figures>(
     report: &Report,
     run: Option<&RunReport<C>>,
@@ -208,7 +201,6 @@ fn unreadable(path: &Path, why: String) -> ReportError {
     }
 }
 
-/// The file `name` of `dir` parsed, `None` when it is absent. `report.json` must be of this schema.
 fn read<T: serde::de::DeserializeOwned>(dir: &Path, name: &str) -> Result<Option<T>, ReportError> {
     let path = dir.join(name);
     let bytes = match std::fs::read(&path) {

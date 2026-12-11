@@ -159,32 +159,6 @@ fn memoised_configs_keep_the_note_of_an_unreadable_file() {
     assert_eq!(notes.len(), 1, "{notes:?}");
 }
 
-/// The note on a file scanned as text travels apart from the usages: a caller reading only the usages sees none.
-#[test]
-fn a_text_scanned_file_note_is_no_usage() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = Utf8Path::from_path(temp.path()).unwrap();
-    fs::write(root.join("data.json"), "{\"font\": \"fx:hud\"}{}\n").unwrap();
-    let cx = RunCx::default();
-    let collected = configs::open(root, &cx).unwrap().collect().unwrap();
-    assert_eq!(collected.notes.len(), 1, "{:?}", collected.notes);
-    assert!(
-        collected.notes[0].starts_with("data.json: not a readable config ("),
-        "{}",
-        collected.notes[0]
-    );
-    let rows = format(&collected.usages, &cx);
-    assert!(
-        rows.contains("font | fx:hud |  | data.json:1 | unreadable config, read as text | quiet\n"),
-        "{rows}"
-    );
-    assert!(
-        collected.usages.iter().all(|u| u.location == "data.json:1"),
-        "{rows}"
-    );
-    assert!(!rows.contains("not a readable config"), "{rows}");
-}
-
 #[test]
 fn snakeyaml_flow_closer_indentation() {
     let cx = RunCx::default();
@@ -508,7 +482,6 @@ fn yaml_aliases_keep_anchor_provenance_and_bound_expansion() {
 
 type Entries = BTreeMap<(String, Vec<u8>), Vec<u8>>;
 
-/// A memo kept across the runs of one test, counting what it answers.
 #[derive(Default)]
 struct Memo {
     entries: Mutex<Entries>,
@@ -537,8 +510,6 @@ impl SubCache for Memo {
     }
 }
 
-/// One run of the configs source over `root` with `memo`, each with its own interner as runs have: its usages equal
-/// a run without memo. Returns how many files the memo answered.
 fn memoised_run(root: &Utf8Path, memo: &Memo) -> usize {
     let before = memo.hits.load(Ordering::Relaxed);
     let cx = RunCx::default();
@@ -583,7 +554,6 @@ fn memoised_configs_read_an_edited_file_again() {
 fn memoised_configs_read_an_added_file_even_with_the_bytes_of_another() {
     let (temp, memo) = two_configs();
     let root = Utf8Path::from_path(temp.path()).unwrap();
-    // Its usages say where they are: a copy of a known file under a new name is a new entry.
     fs::write(root.join("copy.yml"), "font: fx:shop\n").unwrap();
     assert_eq!(memoised_run(root, &memo), 2);
 }
@@ -609,8 +579,6 @@ fn memoised_configs_read_every_file_again_after_a_profile_edit() {
     assert_eq!(memoised_run(root, &memo), 0);
 }
 
-/// A profile saved while a run reads it: what the run memoises is keyed on the rules it applied, so a later run on
-/// the saved profile equals a run without memo.
 #[cfg(unix)]
 #[test]
 fn a_profile_saved_during_a_run_leaves_no_stale_entry() {
@@ -668,8 +636,6 @@ fn a_profile_saved_during_a_run_leaves_no_stale_entry() {
     memoised_run(root, &memo);
 }
 
-/// packprune's own reports and cache under a configs root are never read: the usages, the input digest and the memo
-/// keys are those of the same root without them, a report too large to parse as a config included.
 #[test]
 fn packprune_folders_under_a_configs_root_change_nothing() {
     let (with, without) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -708,8 +674,6 @@ fn packprune_folders_under_a_configs_root_change_nothing() {
     );
 }
 
-/// A Nexo folder whose items, glyphs and sounds name `fx:item/ruby_sword`, `fx:font/heart` and `fx:ui/click`, and
-/// an obfuscated pack, in the folder `name`, holding them under the names `mappings` gives them.
 fn obfuscated_nexo(root: &Utf8Path, name: &str) -> packprune_pack::PackInput {
     fs::create_dir_all(root.join("Nexo/items")).unwrap();
     fs::create_dir_all(root.join("Nexo/glyphs")).unwrap();
@@ -756,7 +720,6 @@ fn write_mappings(root: &Utf8Path, hash: &str, model: &str) {
     .unwrap();
 }
 
-/// The usages that name a file the pack lacks: what the report lists as matching nothing.
 fn unmatched(usages: &[Usage], pack: &packprune_pack::PackInput) -> Vec<String> {
     usages
         .iter()
@@ -928,4 +891,29 @@ fn nexo_usages_keep_their_names_without_exactly_one_matching_mappings_file() {
     bound(Some(
         "2 Nexo mappings files in pack/.deobfCachedPacks match the input pack (aaaa.mappings.json, dddd.mappings.json)",
     ));
+}
+
+#[test]
+fn a_text_scanned_file_note_is_no_usage() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = Utf8Path::from_path(temp.path()).unwrap();
+    fs::write(root.join("data.json"), "{\"font\": \"fx:hud\"}{}\n").unwrap();
+    let cx = RunCx::default();
+    let collected = configs::open(root, &cx).unwrap().collect().unwrap();
+    assert_eq!(collected.notes.len(), 1, "{:?}", collected.notes);
+    assert!(
+        collected.notes[0].starts_with("data.json: not a readable config ("),
+        "{}",
+        collected.notes[0]
+    );
+    let rows = format(&collected.usages, &cx);
+    assert!(
+        rows.contains("font | fx:hud |  | data.json:1 | unreadable config, read as text | quiet\n"),
+        "{rows}"
+    );
+    assert!(
+        collected.usages.iter().all(|u| u.location == "data.json:1"),
+        "{rows}"
+    );
+    assert!(!rows.contains("not a readable config"), "{rows}");
 }

@@ -1,5 +1,3 @@
-//! Zip layouts: what each mode changes in the records it writes.
-
 use crate::ZipMode;
 
 impl ZipMode {
@@ -11,7 +9,6 @@ impl ZipMode {
         }
     }
 
-    /// Identical (method, CRC, size, payload) entries point at one local record.
     pub(crate) fn shares_data(self) -> bool {
         self == Self::Lean
     }

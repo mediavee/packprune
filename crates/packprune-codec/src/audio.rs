@@ -21,7 +21,6 @@ use vorbis_rs::{VorbisBitrateManagementStrategy, VorbisEncoderBuilder};
 
 use crate::{CodecError, MAX_DECODED_BYTES, invalid, vorbis_client};
 
-// A fixed serial keeps the output a function of the input alone; any value is valid for a single-stream file.
 const OGG_STREAM_SERIAL: u32 = 1;
 
 /// The extensions that the Symphonia readers enabled in `Cargo.toml` claim for audio-only files, Ogg aside: ADTS AAC,
@@ -166,7 +165,6 @@ struct Jorbis {
     long_block: usize,
     /// The first audio packet's previous-window flag, read only when it is a long block.
     first_after_long: bool,
-    /// Per audio packet, the granule of the page it ends last in.
     granules: Vec<Option<u64>>,
     end: u64,
     next: usize,
@@ -174,7 +172,6 @@ struct Jorbis {
 }
 
 impl Jorbis {
-    /// The frames of the packet's rendered output that JOrbis returns.
     fn returned(&mut self, frames: usize) -> Result<Range<usize>, CodecError> {
         let index = self.next;
         let page = *self
@@ -296,7 +293,6 @@ pub fn encode(pcm: &Pcm, quality: f32) -> Result<Vec<u8>, CodecError> {
         .bitrate_management_strategy(VorbisBitrateManagementStrategy::QualityVbr {
             target_quality: quality,
         })
-        // The largest pages: less Ogg framing per byte of audio.
         .minimum_page_data_size(Some(u16::MAX));
     let mut encoder = builder.build().map_err(|e| invalid("Vorbis", e))?;
     for start in (0..pcm.frames()).step_by(4096) {
@@ -355,7 +351,6 @@ fn optimise_empty_decoded(bytes: &[u8], pcm: &Pcm) -> Result<Vec<u8>, CodecError
     if pcm.channels.iter().flatten().any(|&s| s != 0.0) {
         return Ok(bytes.to_vec());
     }
-    // Preserve the sample count and rate: silence has a duration too.
     let candidate = optimise(&encode(pcm, -0.2)?)?;
     if candidate.len() < bytes.len() && decode(&candidate)? == *pcm {
         Ok(candidate)
@@ -364,8 +359,6 @@ fn optimise_empty_decoded(bytes: &[u8], pcm: &Pcm) -> Result<Vec<u8>, CodecError
     }
 }
 
-/// Decodes `bytes` once, running silent-stream replacement when `empty_audio` is set and OptiVorbis remuxing
-/// when `optimize_ogg` is set.
 pub fn optimise_with_options(
     bytes: &[u8],
     empty_audio: bool,
@@ -516,7 +509,6 @@ mod tests {
         while let Some(packet) = packets.read_packet().unwrap() {
             pages.insert(packet.absgp_page());
         }
-        // The headers' pages carry granule 0; the single audio page carries the last sample.
         assert_eq!(pages.into_iter().collect::<Vec<_>>(), [0, 48000]);
     }
 
@@ -576,14 +568,6 @@ mod tests {
     }
 
     #[test]
-    fn client_packet_check_includes_comment_framing() {
-        // JOrbis rejects the zero framing bit; Symphonia's metadata reader ignores it.
-        let valid = include_bytes!("fixtures/vorbis-client.ogg");
-        let invalid = include_bytes!("fixtures/vorbis-comment-framing.ogg");
-        assert!(!ogg::compatible_headers(valid, invalid).unwrap());
-    }
-
-    #[test]
     fn pages_merge_only_when_the_client_plays_them_alike() {
         let pages = |d: &[u8]| d.windows(4).filter(|w| w == b"OggS").count();
         let low = include_bytes!("fixtures/vorbis-granule-low.ogg");
@@ -607,6 +591,7 @@ mod tests {
     #[test]
     fn client_rewrite_rejects_unproven_headers() {
         let input = include_bytes!("fixtures/vorbis-client.ogg");
+        // JOrbis rejects the zero framing bit; Symphonia's metadata reader ignores it.
         let malformed = include_bytes!("fixtures/vorbis-comment-framing.ogg");
         assert_eq!(optimise(malformed).unwrap(), malformed);
         assert!(
@@ -621,7 +606,7 @@ mod tests {
         let setup = packets.read_packet().unwrap().unwrap().data;
         let mut changed = setup.clone();
         let tail = changed.len() - 2;
-        changed[tail] ^= 1; // Floor, residue, mapping and mode bits must remain identical.
+        changed[tail] ^= 1;
         assert!(!vorbis_client::same_setup(&setup, &changed).unwrap_or(false));
     }
 

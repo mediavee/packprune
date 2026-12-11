@@ -20,17 +20,6 @@ const DISPLAY_CONTEXTS: [&str; 9] = [
     "on_shelf",
 ];
 
-/// Removes provably redundant default values and Blockbench editor metadata from models and item definitions:
-/// - In model `elements[]`: editor-only `"name"` and `"color"` keys, default `"shade": true`, `"light_emission": 0`.
-/// - In model `elements[].faces.*`: default `"rotation": 0`, `"tintindex": -1`, and `"uv"` when bit-identical in `f32`
-///   to `FaceBakery.defaultFaceUV(dir, from, to)`.
-/// - In model `display.*`: default `"rotation": [0,0,0]`, `"translation": [0,0,0]`, `"scale": [1,1,1]`, and when the
-///   model has no `parent`, `*_lefthand` transforms identical to their `*_righthand` counterpart (`ItemTransforms`
-///   copies `righthand` automatically when `lefthand` is absent).
-/// - In `items/*.json`: empty `"tints": []` on `type: "model"` (`CuboidItemModelWrapper$Unbaked` defaults to empty).
-///
-/// Runs in `Stage::Models` before `shared-display` and `shared-elements` so stripping defaults also exposes more
-/// identical `display` and `elements` blocks to share.
 pub struct ModelDefaults;
 
 impl Pass for ModelDefaults {
@@ -51,9 +40,6 @@ impl Pass for ModelDefaults {
     }
 
     fn run(&self, cx: &PassCx<'_>) -> Result<Edits, PassError> {
-        // Collect every model logical path referenced as a `parent` by any model in the pack.
-        // We never drop `*_lefthand == *_righthand` on a parent model (nor a vanilla model), because a child could
-        // override `*_righthand` and still rely on inheriting the parent's explicit `*_lefthand`.
         let referenced_as_parent: BTreeSet<String> = cx
             .pack
             .files
@@ -303,10 +289,9 @@ fn default_uvs(dir: &str, from: [f32; 3], to: [f32; 3]) -> [f32; 4] {
 
 fn same_f32_slice(a: &[f32], b: &[f32]) -> bool {
     a.len() == b.len()
-        && a.iter().zip(b).all(|(&x, &y)| {
-            // Canonicalize -0.0 and +0.0 as equal, exact bits otherwise.
-            (x == 0.0 && y == 0.0) || x.to_bits() == y.to_bits()
-        })
+        && a.iter()
+            .zip(b)
+            .all(|(&x, &y)| (x == 0.0 && y == 0.0) || x.to_bits() == y.to_bits())
 }
 
 fn is_vec3_value(node: &Node, target: f32) -> bool {

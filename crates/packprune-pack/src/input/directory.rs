@@ -31,7 +31,6 @@ pub(super) fn walk(root: &Path, limits: &Limits) -> Result<BTreeMap<PhysPath, u6
     Ok(walk.found)
 }
 
-/// Reads the walked files in parallel, each opened through `root` and refused if it is no longer what the walk saw.
 pub(super) fn read_files(
     root: &impl Opener,
     found: BTreeMap<PhysPath, u64>,

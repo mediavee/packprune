@@ -3,8 +3,6 @@ use std::path::Path;
 
 use super::*;
 
-/// One case's dump, in the line format of `cases/expected.txt`: the range, the overlays, then the views without a jar and with the
-/// 26.2 jar's format.
 fn dump(name: &str, bytes: &[u8]) -> String {
     let mut out = format!("case\t{name}\n");
     let meta = match PackMeta::parse(bytes) {
@@ -48,8 +46,6 @@ fn dump(name: &str, bytes: &[u8]) -> String {
     out
 }
 
-/// Every case of `cases/` against the golden `cases/expected.txt`. Among them, 130 overlays of distinct ranges give
-/// 130 views.
 #[test]
 fn parse_and_views_match_the_golden_cases() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/meta/cases");
@@ -87,7 +83,6 @@ fn one_hundred_thirty_overlays_give_one_hundred_thirty_views() {
     assert_eq!(views[87].overlays, ["o88"]);
 }
 
-/// No client has a negative format and a `Format` is unsigned, so one is refused.
 #[test]
 fn negative_format_is_refused() {
     assert!(PackMeta::parse(br#"{"pack":{"pack_format":-1}}"#).is_err());

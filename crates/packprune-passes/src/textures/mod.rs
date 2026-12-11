@@ -1,6 +1,3 @@
-//! identical-sprites and animation-frames. [`Views`] and [`Use`] are what these passes and `crop` read of the pack's
-//! views and atlases.
-
 mod animation;
 mod identical;
 mod usage;

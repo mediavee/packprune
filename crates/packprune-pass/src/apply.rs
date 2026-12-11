@@ -17,7 +17,6 @@ use packprune_pack::{
 use crate::run::{Context, Kept, RunError};
 use crate::{Edits, PassError, Remap, Scope};
 
-/// Why the framework refuses a pass's edits.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Refusal {
     #[error("{verb} {path}, which the pack does not have")]
@@ -89,22 +88,17 @@ pub enum Refusal {
     OutsideScope { path: PhysPath },
 }
 
-/// The pack the passes work on, with its layout and index; a pass's edits are applied to it in place.
 pub(crate) struct Current {
     pub pack: PackInput,
     pub layout: Layout,
     pub index: ReferenceIndex,
 }
 
-/// What one pass's edits did: the paths whose bytes differ, and the edits as one remap step: the pass's declared
-/// moves and renames, and the moves the framework made for them.
 pub(crate) struct Applied {
     pub changed: Vec<PhysPath>,
     pub remap: Remap,
 }
 
-/// The digest each path had before the edits, recorded at its first change: what was there is what the changed
-/// paths and the layout compare against.
 #[derive(Default)]
 struct Before(BTreeMap<PhysPath, Option<Digest>>);
 
@@ -126,8 +120,7 @@ impl Before {
         }
     }
 
-    /// The paths present on one side only.
-    fn presence(&self, files: &BTreeMap<PhysPath, Entry>) -> Vec<PhysPath> {
+    fn added_or_removed(&self, files: &BTreeMap<PhysPath, Entry>) -> Vec<PhysPath> {
         self.0
             .iter()
             .filter(|(path, digest)| files.contains_key(*path) != digest.is_some())
@@ -135,7 +128,6 @@ impl Before {
             .collect()
     }
 
-    /// Every path whose bytes differ, present on one side only included.
     fn changed(&self, files: &BTreeMap<PhysPath, Entry>) -> Vec<PhysPath> {
         self.0
             .iter()
@@ -213,7 +205,7 @@ pub(crate) fn apply(
         .map_err(refuse)?;
     }
 
-    let presence = before.presence(files);
+    let added_or_removed = before.added_or_removed(files);
     update(
         cx,
         state,
@@ -222,7 +214,7 @@ pub(crate) fn apply(
             moved: edits.moves.clone(),
             layout_changed: false,
         },
-        &presence,
+        &added_or_removed,
     )?;
 
     if remaps {
@@ -266,8 +258,6 @@ pub(crate) fn apply(
     })
 }
 
-/// The file edits alone: each path edited once, removed and replaced paths present, added ones absent, every move
-/// declared both ways, and no pinned path removed.
 fn check_edits(state: &Current, kept: &Kept, edits: &Edits) -> Result<(), Refusal> {
     let files = &state.pack.files;
     let two = |path: &PhysPath, first, second| Refusal::TwoEdits {
@@ -358,8 +348,6 @@ fn check_edits(state: &Current, kept: &Kept, edits: &Edits) -> Result<(), Refusa
     Ok(())
 }
 
-/// A name the client or the server can know stays, so a remap from one is refused; a remap that is
-/// itself remapped is refused too.
 fn check_remaps(
     cx: &Context<'_>,
     state: &Current,
@@ -543,7 +531,6 @@ enum Rewrite {
     Splice(PhysPath, String),
 }
 
-/// The new bytes of every file a reference the remaps name is written in.
 fn rewrite_references(
     cx: &Context<'_>,
     pack: &PackInput,
@@ -709,7 +696,6 @@ fn file_value(logical: &LogicalPath, folder: &str, suffix: &str) -> Option<Strin
     })
 }
 
-/// The texture file of `sprite`: `assets/<ns>/textures/<path>.png`.
 fn texture_of(interner: &Interner, sprite: ResourceId) -> Option<LogicalPath> {
     LogicalPath::new(&format!(
         "assets/{}/textures/{}.png",
@@ -733,7 +719,6 @@ fn kind_at(cx: &Context<'_>, layout: &Layout, path: &PhysPath) -> FileKind {
     }
 }
 
-/// The path after its overlay folder.
 fn logical_part(path: &PhysPath) -> &str {
     let text = path.as_str();
     if text.starts_with("assets/") {
@@ -753,20 +738,20 @@ fn digest(blob: &Blob) -> Digest {
     Digest(*blake3::hash(blob).as_bytes())
 }
 
-/// The layout and index of the pack after `change`: the layout is rebuilt when `pack.mcmeta` changed, else updated
-/// for the paths present on one side only (`presence`); the index is updated.
 fn update(
     cx: &Context<'_>,
     state: &mut Current,
     mut change: Change,
-    presence: &[PhysPath],
+    added_or_removed: &[PhysPath],
 ) -> Result<(), RunError> {
     let meta_path = PhysPath::new("pack.mcmeta").expect("a valid path");
     change.layout_changed = change.touched.contains(&meta_path);
     if change.layout_changed {
         state.layout = Layout::new(&state.pack, PackMeta::read(&state.pack)?, cx.vanilla);
-    } else if !presence.is_empty() {
-        state.layout.update(&state.pack, presence, cx.vanilla);
+    } else if !added_or_removed.is_empty() {
+        state
+            .layout
+            .update(&state.pack, added_or_removed, cx.vanilla);
     }
     redigest(&mut state.pack);
     state.index.update(

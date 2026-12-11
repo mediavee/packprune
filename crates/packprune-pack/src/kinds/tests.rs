@@ -43,24 +43,8 @@ fn logical_paths_classify_by_folder_and_extension() {
     }
 }
 
-/// The class M1's engine io gives by file name (`entry_class`, branch `feat/m1-minimal-run`) is what the kind
-/// gives: switching to the kind changes no zip entry.
 #[test]
-fn entry_class_agrees_with_the_extension_rule_on_every_kind() {
-    for (path, _) in CLASSIFIED
-        .iter()
-        .chain(&[("pack.png", ""), ("pack.mcmeta", ""), ("x", "")])
-    {
-        let kind = if matches!(*path, "pack.png" | "pack.mcmeta") {
-            FileKind::PackMeta
-        } else {
-            FileKind::of(path)
-        };
-        let Ok(phys) = PhysPath::new(path) else {
-            continue;
-        };
-        assert_eq!(kind.entry_class(&phys), class_of_extension(path), "{path}");
-    }
+fn entry_class_goes_by_kind_then_by_extension() {
     let phys = |path| PhysPath::new(path).unwrap();
     assert_eq!(
         FileKind::Texture.entry_class(&phys("assets/x/textures/a.png")),

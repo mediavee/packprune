@@ -1,8 +1,6 @@
-//! Runs on a real pack, named by environment variables (`cargo test -p packprune-graph --release -- --ignored corpus`).
-//!
-//! - `PACKPRUNE_CORPUS_PACK`, `_JAR`, `_ASSET_INDEX`: the pack, the client jar, the launcher asset index.
-//! - `PACKPRUNE_CORPUS_OUTPUTS`: a directory of edited copies of the pack (zips, such as pass outputs) for the
-//!   `update` run.
+//! `cargo test -p packprune-graph --release -- --ignored corpus` with `PACKPRUNE_CORPUS_PACK`, `_JAR`, `_ASSET_INDEX`
+//! (the pack, the client jar, the launcher asset index) and `PACKPRUNE_CORPUS_OUTPUTS`, a directory of edited copies
+//! of the pack (zips, such as pass outputs) for the `update` run.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
@@ -28,8 +26,6 @@ fn vanilla() -> VanillaIndex {
         .unwrap()
 }
 
-/// What changed from `before` to `after` as a pass reports it: a path gone and one added with the same bytes is a
-/// move, and every other difference is touched.
 fn change(before: &PackInput, after: &PackInput) -> Change {
     let mut touched = BTreeSet::new();
     let mut gone: BTreeMap<&[u8], Vec<&PhysPath>> = BTreeMap::new();
@@ -65,7 +61,6 @@ fn change(before: &PackInput, after: &PackInput) -> Change {
     }
 }
 
-/// After each edited copy, `update` of the input's index equals `build` on the copy.
 #[test]
 #[ignore = "needs a real pack: see the module docs"]
 fn corpus_update_matches_build() {
@@ -123,7 +118,6 @@ fn corpus_update_matches_build() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// Wall time of each step on the pack; nothing else is read, so the process's peak RSS is the analysis's.
 #[test]
 #[ignore = "needs a real pack: see the module docs"]
 fn corpus_measure() {

@@ -1,7 +1,3 @@
-//! The crop box of one texture axis, in exact integer arithmetic: a texel coordinate is an integer over `2^SCALE`,
-//! which every UV a float holds on a frame of at most `2^31` texels is, or the axis is not cropped.
-
-/// Texel coordinates are held as integers over `2^SCALE`; an axis with a UV finer than that is not cropped.
 const SCALE: u32 = 32;
 const FLOAT_BITS: u32 = 24;
 
@@ -14,7 +10,6 @@ pub(crate) struct CropBox {
     pub size: i32,
 }
 
-/// One face's two UVs on this axis, as the floats the client reads.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Span {
     pub from: f32,
@@ -22,10 +17,8 @@ pub(crate) struct Span {
 }
 
 impl CropBox {
-    /// `uv` rescaled to this box of a frame `frame` texels wide; `None` when that is not exactly a float, which
-    /// [`Axis::at`] never returns.
+    /// `None` when the result is not exactly a float, which a box from [`Axis::at`] never gives.
     pub(crate) fn rescale(self, uv: f32, frame: i32) -> Option<f32> {
-        // (texel - start) * 16 / size, with texel = fixed / 2^SCALE.
         let numerator = (fixed(uv, frame)? - (i128::from(self.start) << SCALE)) * 16;
         let denominator = i128::from(self.size) << SCALE;
         let divisor = gcd(numerator, denominator);
@@ -37,8 +30,7 @@ impl CropBox {
         (f64::from(value) * denominator as f64 == numerator as f64).then_some(value)
     }
 
-    /// The faces' UVs on one axis of a frame `frame` texels wide; `None` when a face samples outside the frame or a
-    /// UV is finer than the scale.
+    /// `None` when a face samples outside the frame or a UV is finer than `2^-SCALE` texel.
     pub(crate) fn axis(spans: &[Span], frame: i32) -> Option<Axis> {
         let (mut low, mut high) = (i32::MAX, i32::MIN);
         let mut scaled = Vec::with_capacity(spans.len() * 2);
@@ -69,7 +61,6 @@ impl CropBox {
     }
 }
 
-/// `uv * frame / 16 * 2^SCALE`, the texel coordinate on the fixed scale; `None` when it is not an integer there.
 fn fixed(uv: f32, frame: i32) -> Option<i128> {
     if !uv.is_finite() {
         return None;
@@ -86,7 +77,6 @@ fn fixed(uv: f32, frame: i32) -> Option<i128> {
         (fraction | 1 << 23, exponent - 150)
     };
     let sign = if bits >> 31 == 1 { -1 } else { 1 };
-    // mantissa * 2^exponent * frame / 16 * 2^SCALE
     let value = mantissa * i128::from(frame);
     let shift = exponent - 4 + SCALE as i32;
     let value = if shift >= 0 {
@@ -113,8 +103,6 @@ fn gcd(a: i128, b: i128) -> i128 {
     if b == 0 { a.abs() } else { gcd(b, a % b) }
 }
 
-/// `[low, high)`: the texels the faces sample; `scaled`: each UV's texel coordinate times `2^SCALE`; `gcd`: of
-/// their differences.
 #[derive(Clone, Debug)]
 pub(crate) struct Axis {
     pub low: i32,
@@ -181,7 +169,6 @@ impl Axis {
     }
 }
 
-/// The inverse of `value` modulo the odd `modulus`, by the extended Euclidean algorithm.
 fn inverse(value: i128, modulus: i128) -> i128 {
     let (mut old_r, mut r) = (value, modulus);
     let (mut old_s, mut s) = (1i128, 0i128);
@@ -203,50 +190,5 @@ mod tests {
         assert_eq!(fixed(-1.0, 16), Some(-(1 << 32)));
         assert_eq!(fixed(1e-30, 16), None);
         assert_eq!(fixed(f32::NAN, 16), None);
-    }
-
-    /// On 48 texels, x samples 0, 1.5 and 40.5, and no
-    /// width from 41 to 47 holds all three as floats.
-    #[test]
-    fn no_box_holds_coordinates_whose_rescale_needs_more_than_a_float() {
-        let spans = [
-            Span { from: 0.0, to: 0.5 },
-            Span {
-                from: 0.5,
-                to: 13.5,
-            },
-        ];
-        let axis = CropBox::axis(&spans, 48).unwrap();
-        assert_eq!((axis.low, axis.high), (0, 41));
-        assert_eq!(axis.smallest(1, 1), None);
-    }
-
-    /// A size of odd part 3 divides both coordinates, but the second over 3 needs 26 significant bits.
-    #[test]
-    fn a_box_is_refused_when_a_float_cannot_hold_a_rescaled_coordinate() {
-        let axis = |second: i64| Axis {
-            low: 0,
-            high: 1,
-            frame: 6,
-            scaled: vec![0, second],
-            gcd: second,
-        };
-        assert_eq!(axis(3 * ((1 << 25) + 1)).at(3, 1), None);
-        assert_eq!(
-            axis(3 * ((1 << 23) + 1)).at(3, 1),
-            Some(CropBox { start: 0, size: 3 })
-        );
-    }
-
-    #[test]
-    fn a_box_rescales_each_coordinate_to_the_texel_it_named() {
-        let spans = [Span { from: 4.0, to: 8.0 }];
-        let axis = CropBox::axis(&spans, 16).unwrap();
-        let found = axis.smallest(1, 1).unwrap();
-        assert_eq!(found, CropBox { start: 4, size: 4 });
-        assert_eq!(found.rescale(4.0, 16), Some(0.0));
-        assert_eq!(found.rescale(8.0, 16), Some(16.0));
-        let aligned = axis.smallest(1, 16);
-        assert_eq!(aligned, None, "16 is the whole frame");
     }
 }

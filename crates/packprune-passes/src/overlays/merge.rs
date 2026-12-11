@@ -154,7 +154,6 @@ impl<'a> Merger<'a> {
     }
 
     fn merge_one(&mut self, path: &str) -> bool {
-        // Groups are tried in the order of their first entry in `self.order`: the first that merges wins.
         let mut groups: Vec<(Blob, bool, Vec<Entry>)> = Vec::new();
         for entry in &self.order {
             let Some(bytes) = self.held[&entry.directory].get(path) else {

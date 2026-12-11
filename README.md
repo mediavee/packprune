@@ -26,9 +26,9 @@
 - **Prunes what nothing uses.** It follows every reference the client resolves, and reads your server's plugins
   (Nexo, plugin configs, data packs) for the resources only the server names. Up to **28 % smaller** than
   PackSquash on real server packs.
-- **Proves every lossless change.** Each file is decoded the way the client decodes it and compared; one
+- **Proves every lossless change.** Each file is decoded the way the client decodes it and compared. One
   difference stops the run.
-- **Fast.** Up to **3× faster** than PackSquash on a first run; a lossless rerun on an unchanged pack takes 1 to 9 s.
+- **Fast.** Up to **3× faster** than PackSquash on a first run. A lossless rerun on an unchanged pack takes 1 to 9 s.
 - **Lossy only where you ask**, with quality thresholds: PNG quantisation, downscaling, Vorbis transcoding.
 - **Reproducible.** Same input, same zip, byte for byte, whatever the thread count.
 - **Drop-in for PackSquash** in Nexo.
@@ -50,9 +50,9 @@ packprune check ./pack --client-jar client-26.2.jar         # missing references
 packprune diff ./pack pack.zip --client-jar client-26.2.jar # what changes for the player
 ```
 
-The pack is a folder or a zip; `--client-jar` is the vanilla client jar of its Minecraft version. Lossy passes,
-server sources and budgets go in a [`packprune.toml`](docs/configuration.md). Running Nexo? Swap PackSquash out
-in [three steps](docs/nexo.md).
+The pack is a folder or a zip. `--client-jar` is the vanilla client jar of its Minecraft version. Lossy passes,
+server sources and budgets go in a [`packprune.toml`](docs/configuration.md). On a Nexo server,
+[replace PackSquash in three steps](docs/nexo.md).
 
 ## Results
 
@@ -69,13 +69,14 @@ tool's smallest zip layout with loss.
 | CTM Overhaul | 40.81 MB | **0.487 MB** | 0.488 MB | 0.45 MB | **0.38 MB** |
 | Enhanced Audio | 18.98 MB | **17.21 MB** | 17.22 MB | **8.76 MB** | 9.83 MB |
 
-Server packs are Nexo packs pruned with their server's plugin folder; the others are public packs, where nothing
+Server packs are Nexo packs pruned with their server's plugin folder. The others are public packs, where nothing
 outside the pack names a resource. Times, method and reproduction: [benchmarks](docs/benchmarks.md).
 
 ## For scripts and agents
 
 - `packprune <command> --help` documents every flag; `packprune schema` prints the JSON schema of `packprune.toml`.
-- Exit codes: `0` success, `1` findings or a budget exceeded, `2` input or config refused, `3` processing failure.
+- Exit codes: `0` success, `1` findings, a budget exceeded or a `diff` difference, `2` input or config refused,
+  `3` processing failure.
 - `optimise` writes `<output>.report/`: `report.json` (orphans, missing references, warnings), `passes.json`
   (what each pass changed, measured loss) and `run.json` (output, removals by reason, costs). Read them rather
   than the logs.
@@ -91,7 +92,8 @@ outside the pack names a resource. Times, method and reproduction: [benchmarks](
 
 ## Contributing
 
-`scripts/check` runs the same gate as CI; it needs `cargo-deny`, `unzip` and Perl. See [AGENTS.md](AGENTS.md).
+`scripts/check` is the gate CI runs on every pull request. It needs `cargo-deny`, `unzip` and Perl.
+[Gate](docs/architecture.md#gate) lists its steps.
 
 ## License
 

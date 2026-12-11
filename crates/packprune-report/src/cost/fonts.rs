@@ -58,7 +58,6 @@ struct Provider {
     kind: Kind,
     type_name: String,
     enabled: bool,
-    /// `file > path` of the declaration, for a report.
     origin: String,
     texture: String,
     sheet: (i64, i64),
@@ -97,7 +96,6 @@ struct Loader<'a, 'e> {
 }
 
 impl Loader<'_, '_> {
-    /// Providers declared by the stacked files of `font`, disabled ones included.
     fn declared(&mut self, font: &Key) -> Res<Vec<usize>> {
         if let Some(found) = self.declared.get(font) {
             return Ok(found.clone());
@@ -123,7 +121,6 @@ impl Loader<'_, '_> {
         Ok(indices)
     }
 
-    /// The providers of one font file.
     fn layer(&mut self, font: &Key, file: &str, path: &str, bytes: &[u8]) -> Res<Vec<Provider>> {
         // The client reads fonts with a lenient Gson.
         let root =
@@ -136,7 +133,6 @@ impl Loader<'_, '_> {
         Ok(providers)
     }
 
-    /// Active providers with references spliced in place; an external reference stays as it is.
     fn resolve(&mut self, font: &Key, chain: &mut Vec<Key>) -> Res<Vec<usize>> {
         chain.push(font.clone());
         let mut resolved = Vec::new();
@@ -165,7 +161,6 @@ impl Loader<'_, '_> {
         Ok(resolved)
     }
 
-    /// `None` for a bitmap provider whose sheet the pack lacks or cannot decode: it is listed, not modelled.
     fn provider(
         &mut self,
         font: &Key,
@@ -314,8 +309,6 @@ impl Loader<'_, '_> {
         Ok(Some(provider))
     }
 
-    /// The size of a sheet: the pack's, decoded to certify it, else the jar's; `None` and a listed exclusion when it
-    /// cannot be.
     fn sheet(&mut self, texture: &str, origin: &str) -> Option<(i64, i64)> {
         if let Some(found) = self.sheets.get(texture) {
             return *found;
@@ -351,15 +344,12 @@ fn font_path(font: &Key) -> String {
     format!("assets/{}/font/{}.json", font.namespace, font.value)
 }
 
-/// What one font accumulates: the sheets decoded, the providers a glyph was uploaded from, the glyph pages.
 struct Account {
     atlas: GlyphAtlas,
     drawn: BTreeSet<usize>,
 }
 
-/// Every font of the pack and the jar, each bitmap glyph reachable drawn once in provider declaration then `chars` row
-/// order: a simulation of the client's allocation, not a measurement. `staging_copy` is whether the client keeps a
-/// staging copy of an uploaded sheet (26.2 and later).
+/// `staging_copy`: whether the client keeps a staging copy of an uploaded sheet (26.2 and later).
 pub(super) fn audit(
     stack: &Stack<'_>,
     staging_copy: bool,

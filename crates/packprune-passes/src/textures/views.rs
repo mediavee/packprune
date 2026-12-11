@@ -8,8 +8,6 @@ use packprune_pass::{PassCx, PassError};
 
 struct CachedAtlases(Vec<ViewAtlases>);
 
-/// The pack's views as a pass reads them: the files each shows, the vanilla client below the
-/// pack, and each view's atlases.
 pub(crate) struct Views<'a> {
     pub list: &'a [View],
     layer: VanillaLayer<'a>,
@@ -52,7 +50,6 @@ impl<'a> Views<'a> {
         })
     }
 
-    /// The vanilla client has `logical` below the pack, the same layer in every view.
     pub(crate) fn vanilla(&self, logical: &str) -> bool {
         self.layer.has(logical)
     }
@@ -61,7 +58,6 @@ impl<'a> Views<'a> {
         &self.atlases.0[view]
     }
 
-    /// Every sprite of `atlas` in `view` with its id, by id text.
     pub(crate) fn sprites(
         &self,
         view: usize,
@@ -83,7 +79,6 @@ impl<'a> Views<'a> {
     }
 }
 
-/// The file of `id` under `folder`: `assets/<ns>/<folder>/<path><suffix>`.
 pub(crate) fn file(interner: &Interner, id: ResourceId, folder: &str, suffix: &str) -> String {
     format!(
         "assets/{}/{folder}/{}{suffix}",
@@ -92,7 +87,6 @@ pub(crate) fn file(interner: &Interner, id: ResourceId, folder: &str, suffix: &s
     )
 }
 
-/// The node an RFC 6901 pointer names, or the missing node.
 pub(crate) fn at<'n>(node: &'n Node, pointer: &str) -> &'n Node {
     static MISSING: Node = Node {
         value: Value::Missing,

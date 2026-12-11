@@ -1,6 +1,3 @@
-//! uv-crop, uv-repack, and their `-particles` variants: textures cropped or UV-island-repacked to the texels their
-//! model faces sample.
-
 mod crop_box;
 mod repack;
 mod uv_crop;

@@ -7,12 +7,8 @@ use rayon::prelude::*;
 
 use super::{Model, models, point, text};
 
-/// Removes Blockbench/modern zero-angle element `rotation` objects (both single-axis `angle == 0` and 26.2 Euler
-/// `x == 0 && y == 0 && z == 0`, no `rescale`) when exact f32 emulation of `FaceBakery.bakeVertex` confirms
-/// `(v/16 - o/16) + o/16 == v/16` on every corner and no blockstate applies a model rotation to the model (so
-/// `recalculateWinding` is invariant). Also strips redundant `"rescale": false` and redundant zero axes (`"x": 0`,
-/// `"y": 0`, `"z": 0`) inside non-zero Euler rotations (where `CuboidModelElement$Deserializer` defaults missing axes
-/// to `0.0f` as long as at least one of `x`, `y`, `z` remains).
+/// `FaceBakery.bakeVertex` computes `(v/16 - o/16) + o/16` in `f32`, and a blockstate rotation reruns
+/// `recalculateWinding`; `CuboidModelElement$Deserializer` defaults a missing Euler axis to `0.0f` while one remains.
 pub struct IdentityRotations;
 
 impl Pass for IdentityRotations {
@@ -39,8 +35,6 @@ impl Pass for IdentityRotations {
             .par_iter()
             .filter_map(|model| {
                 let logical = model.logical.as_str();
-                // Vanilla blockstates are not all read here, so skip vanilla block model paths conservatively
-                // for whole-rotation removal (individual default fields are always safe).
                 let blockstate_protected = rotated_by_blockstate.contains(logical)
                     || (cx.vanilla.has(logical)
                         && logical.starts_with("assets/minecraft/models/block/"));
@@ -63,12 +57,11 @@ impl Pass for IdentityRotations {
                         whole_dropped += 1;
                         continue;
                     }
-                    // Strip redundant `"rescale": false` (default in every Minecraft version).
+                    // `rescale` defaults to false in every client version.
                     if rotation.get("rescale").is_some_and(|n| !n.as_bool(true)) {
                         removed.insert(format!("/elements/{i}/rotation/rescale"));
                         fields_dropped += 1;
                     }
-                    // Strip zero Euler axes when at least one non-zero Euler axis remains.
                     let single_axis = rotation.has("axis") || rotation.has("angle");
                     if !single_axis {
                         let mut zero_axes = Vec::new();
@@ -176,8 +169,6 @@ fn is_exact_identity(rotation: &Node, from: &[f32; 3], to: &[f32; 3]) -> bool {
     true
 }
 
-/// Every model logical path referenced by any blockstate with a non-zero `x` or `y` rotation, plus every model in its
-/// parent chain (conservatively collected across all pack blockstates).
 fn blockstate_rotated_models(cx: &PassCx<'_>, all_models: &[Model<'_>]) -> BTreeSet<String> {
     let mut rotated = BTreeSet::new();
     let interner = &cx.run.interner;
@@ -199,7 +190,6 @@ fn blockstate_rotated_models(cx: &PassCx<'_>, all_models: &[Model<'_>]) -> BTree
             .or_default()
             .push(model);
     }
-    // Propagate up parent chains so a rotated child protects any parent defining its elements.
     let mut parents: BTreeSet<String> = rotated.clone();
     let mut frontier: Vec<String> = rotated.into_iter().collect();
     while let Some(logical) = frontier.pop() {

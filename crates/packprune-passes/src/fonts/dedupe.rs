@@ -1,7 +1,3 @@
-//! font-dedupe: merges bitmap font PNG sheets that have bit-identical RGBA pixels (including RGB under alpha = 0)
-//! across every layer of the pack, remapping referencing `font/*.json` files cleanly. Safe even when custom
-//! `rendertype_text*` core shaders are present, because every pixel byte of every glyph cell is preserved verbatim.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use packprune_graph::Names;
@@ -46,7 +42,6 @@ impl Pass for FontDedupe {
         }
         let usage = Use::new(cx, &views);
 
-        // Identify all logical PNG paths referenced exclusively by FileKind::Font via Names::File.
         let mut font_referenced: BTreeSet<LogicalPath> = BTreeSet::new();
         let mut blocked: BTreeSet<LogicalPath> = BTreeSet::new();
         for (source, references) in cx.index.all() {
@@ -68,7 +63,6 @@ impl Pass for FontDedupe {
             }
         }
 
-        // Collect all physical layers of candidate font PNGs, excluding any stitched by an atlas or carrying `.mcmeta`.
         let mut by_logical: BTreeMap<LogicalPath, BTreeMap<Layer, PhysPath>> = BTreeMap::new();
         let mut has_meta: BTreeSet<String> = BTreeSet::new();
         for path in cx.pack.files.keys() {
@@ -92,8 +86,6 @@ impl Pass for FontDedupe {
         }
         by_logical.retain(|logical, _| !has_meta.contains(logical.as_str()));
 
-        // Fast IHDR bucketing: only PNGs in the same namespace with identical layer sets and (width, height)
-        // can merge (keeping per-namespace lossy/PackSquash globs such as `assets/mcore/**` independent).
         let mut buckets: BTreeMap<HeaderBucket, Vec<LogicalPath>> = BTreeMap::new();
         for (logical, layers) in &by_logical {
             let Some(ns) = logical.as_str().split('/').nth(1) else {
@@ -130,7 +122,6 @@ impl Pass for FontDedupe {
             });
         }
 
-        // Decode candidate PNGs in parallel (cached by blob digest) and hash full RGBA (including RGB under alpha = 0).
         let signatures: Vec<(LogicalPath, Option<PixelSignature>)> = candidates
             .into_par_iter()
             .map(|logical| {

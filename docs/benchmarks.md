@@ -7,7 +7,7 @@ settings, on five public packs and two server packs.
 
 [`bench` workflow](../.github/workflows/bench.yml) run
 [41917093762](https://github.com/mediavee/packprune/actions/runs/41917093762), on a 4-vCPU GitHub-hosted
-runner. One run at a time; the time is the wall clock of the whole command, zip written. Hosted runners vary in
+runner. One run at a time. The time is the wall clock of the whole command, zip written. Hosted runners vary in
 speed from one run to the next, so compare times within a run, not across runs.
 
 ### Lossless
@@ -65,8 +65,8 @@ Same settings as the public packs, with each pack's own PackSquash options.
   keeps the high byte of 16-bit samples: packprune drops the chunks and the low bytes, and optimises a PNG whose
   CRC is wrong.
 - **Lossy audio.** PackSquash's defaults transcode at quality 0.25 (stereo) or 0.0 (mono) and resample to
-  40.05 or 32 kHz; packprune's `ogg-transcode` keeps the rate at quality 0.6. Its Enhanced Audio is larger, at a
-  higher quality. Transcoding runs outside the cache, so a cached lossy run on an audio pack still
+  40.05 or 32 kHz. packprune's `ogg-transcode` keeps the rate at quality 0.6, so its Enhanced Audio zip is larger,
+  at a higher quality. Transcoding runs outside the cache, so a cached lossy run on an audio pack still
   transcodes every sound.
 
 ## Reproduce

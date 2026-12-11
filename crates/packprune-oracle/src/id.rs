@@ -1,5 +1,3 @@
-//! A `ResourceId` of the run's interner with its text, which the resolver turns into file paths.
-
 use packprune_pack::ids::type_name;
 use packprune_pack::json::Node;
 use packprune_pack::{Interner, ResourceId};
@@ -23,7 +21,6 @@ impl<'i> Id<'i> {
         })
     }
 
-    /// `assets/<namespace>/<dir>/<path><suffix>`, no folder segment when `dir` is empty.
     pub(crate) fn file(&self, dir: &str, suffix: &str) -> String {
         let dir = if dir.is_empty() {
             String::new()
@@ -38,7 +35,6 @@ impl<'i> Id<'i> {
     }
 }
 
-/// A `type` field, its path alone when it is in the default namespace.
 pub(crate) fn source_type(node: &Node) -> String {
     node.get("type")
         .and_then(Node::as_str)

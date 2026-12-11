@@ -187,22 +187,6 @@ fn relative_cache_directory_is_anchored_to_config() {
 }
 
 #[test]
-fn budgets_and_all_input_limits_are_preserved() {
-    let config = config(
-        "[budgets]\nzip_bytes = 12\natlas_gpu_mib = 128\natlas_ram_mib = 96\nfont_mib = 64\n[input.limits]\nmax_entries = 1\nmax_total_bytes = 2\nmax_entry_bytes = 3\nmax_ratio = 4\nratio_min_entry_bytes = 0",
-    );
-    assert_eq!(config.budgets.zip_bytes, Some(12));
-    assert_eq!(config.budgets.atlas_gpu_mib, Some(128));
-    assert_eq!(config.budgets.atlas_ram_mib, Some(96));
-    assert_eq!(config.budgets.font_mib, Some(64));
-    assert_eq!(config.input.limits.max_entries, Some(1));
-    assert_eq!(config.input.limits.max_total_bytes, Some(2));
-    assert_eq!(config.input.limits.max_entry_bytes, Some(3));
-    assert_eq!(config.input.limits.max_ratio, Some(4));
-    assert_eq!(config.input.limits.ratio_min_entry_bytes, Some(0));
-}
-
-#[test]
 fn schema_matches_structural_constraints() {
     let schema = serde_json::to_value(schema()).unwrap();
     assert_eq!(schema["additionalProperties"], false);

@@ -13,7 +13,6 @@ pub struct PhysPath(Arc<str>);
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LogicalPath(Arc<str>);
 
-/// The root of the pack or one overlay directory.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Layer {
     Root,
@@ -26,7 +25,6 @@ pub enum Layer {
 pub struct PathError;
 
 fn check(path: &str) -> Result<(), PathError> {
-    // `validate_path` takes a trailing `/` for a zip's directory markers; a file path has none.
     if path.ends_with('/') || packprune_zip::validate_path(path).is_err() {
         return Err(PathError);
     }

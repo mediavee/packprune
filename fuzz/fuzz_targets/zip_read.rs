@@ -42,8 +42,6 @@ fn read_bytes(data: &[u8]) {
 fuzz_target!(|data: &[u8]| {
     read_bytes(data);
 
-    // `data` split on `|` gives the contents; every other piece is stored twice so `lean` shares data. Each mode's
-    // output must read back exactly, and a copy with `data`-chosen bytes flipped must be read or refused, never panic.
     let mut files = BTreeMap::new();
     for (i, piece) in data.split(|&byte| byte == b'|').take(16).enumerate() {
         files.insert(format!("d{}/f{i}", i % 3), piece.to_vec());

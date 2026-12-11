@@ -1,6 +1,3 @@
-//! identical-sprites and animation-frames: each run goes through the harness, whose oracle must find the result the
-//! same for the player.
-
 pub(crate) mod support;
 
 mod corpus;
@@ -52,8 +49,6 @@ fn animated(meta: &str, strip: Vec<u8>) -> Files {
     put(&mut files, &format!("{}.mcmeta", texture("a")), meta);
     files
 }
-
-// identical-sprites
 
 #[test]
 fn identical_textures_keep_one_file_and_the_model_names_it() {
@@ -207,8 +202,6 @@ fn a_texture_an_equipment_layer_or_a_particle_names_is_never_merged_away() {
     assert!(ran.out.contains_key(&texture("worn")));
     assert_eq!(ran.out[particle], files[particle]);
 }
-
-// animation-frames
 
 #[test]
 fn repeated_frames_are_stored_once_and_the_list_keeps_the_order_and_the_times() {

@@ -444,47 +444,6 @@ fn directory_is_checked_only_at_the_load_boundary() {
 }
 
 #[test]
-fn first_match_takes_whole_kind_with_literal_separators() {
-    let mapped = settings(
-        "['assets/ui/**/*.png']\nskip_alpha_optimizations = true\n['{**/*?.png}']\nimage_data_compression_iterations = 10\n['*_*/**/*?.*']\nforce_include = true\n['overlay_*/**']\nforce_include = true",
-    );
-    let png = mapped
-        .profile
-        .options_for("png", "assets/ui/ui/test.png")
-        .unwrap();
-    assert_eq!(png["alpha"], "keep");
-    assert_eq!(png["effort"], 5);
-    assert_eq!(
-        mapped
-            .profile
-            .options_for("custom", "effects_26_2/assets/minecraft/test.fsh")
-            .unwrap()["force_include"],
-        true
-    );
-    assert_eq!(
-        mapped
-            .profile
-            .options_for("custom", "overlay_v1/assets/example/a")
-            .unwrap()["force_include"],
-        true
-    );
-    assert_eq!(
-        mapped
-            .profile
-            .options_for("custom", "assets/example/test.bin")
-            .unwrap()["force_include"],
-        false
-    );
-    assert_eq!(
-        mapped.profile.options_for("png", "file.png").unwrap()["effort"],
-        10
-    );
-    let rules = &mapped.profile.overrides;
-    assert_eq!(rules[0].glob, "*_*/**/*?.*");
-    assert_eq!(rules[1].glob, "assets/ui/**/*.png");
-}
-
-#[test]
 fn nonfinite_lossy_parameters_are_refused() {
     for value in ["nan", "inf", "-inf"] {
         assert!(

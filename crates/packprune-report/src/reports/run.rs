@@ -1,12 +1,10 @@
-//! What a run measured beyond the analysis: `passes.json` and `run.json`. Wall times are in the log only: these files
-//! are a pure function of the inputs.
+//! Wall times are in the log only: `passes.json` and `run.json` are a pure function of the inputs.
 
 use serde::{Deserialize, Serialize};
 
 use crate::budgets::Exceeded;
 use crate::cost::{AnisotropicCost, Cost, MipLimit, Unplayable, anisotropic_total, findings};
 
-/// `passes.json`: each pass's gain and changes, the oracle's verdict and the lossy passes' loss.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Passes {
@@ -23,7 +21,6 @@ pub struct Passes {
 }
 
 impl Passes {
-    /// Whether the file says nothing: no pass ran and no verdict was reached.
     pub fn is_empty(&self) -> bool {
         self.passes.is_empty() && self.oracle.is_none() && self.loss.is_none()
     }
@@ -51,7 +48,6 @@ pub struct Measure {
     pub value: f64,
 }
 
-/// One oracle comparison.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Verdict {
@@ -61,7 +57,6 @@ pub struct Verdict {
     pub differences: Vec<String>,
 }
 
-/// `run.json`: the output, what was dropped, the file optimisers, the oracle on the zip, client memory and budgets.
 /// `C` is the memory model of a view: [`Cost`] when a run writes it, [`CostLine`] when `report.md` is rendered again
 /// from the file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -165,7 +160,6 @@ struct SoundLine {
     unplayable: Vec<Unplayable>,
 }
 
-/// The figures of a view's memory that `report.md` shows.
 pub trait Figures {
     fn atlas_gpu_bytes(&self) -> u64;
     /// With anisotropic filtering at `level`x: `Some(None)` when an atlas cannot be stitched at it, `None` when the
@@ -180,7 +174,6 @@ pub trait Figures {
     fn sound_pcm_bytes(&self) -> u64;
     /// What the model leaves out; empty when it is complete.
     fn exclusions(&self) -> &[String];
-    /// [`Cost::findings`].
     fn findings(&self) -> Vec<(&'static str, String)>;
 }
 

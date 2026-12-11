@@ -1,7 +1,6 @@
-//! Nexo's pack obfuscation (1.29+): the pack it hands the optimiser renames textures, models and sounds, and
-//! `pack/.deobfCachedPacks/<hash>.mappings.json` records each original name and its new one. The hash names the
-//! pack before obfuscation, and Nexo hands the optimiser a folder of the same name: the file of the input's name is
-//! its mappings. Another input matches a file when every name the file gives exists in it.
+//! Nexo 1.29+ obfuscation renames textures, models and sounds and records each rename in
+//! `pack/.deobfCachedPacks/<hash>.mappings.json`. The hash names the pack before obfuscation, and Nexo hands the
+//! optimiser a folder of the same name.
 
 use std::collections::BTreeMap;
 
@@ -13,11 +12,10 @@ use serde_json::Value;
 pub(super) const CACHE: &str = "pack/.deobfCachedPacks";
 const SUFFIX: &str = ".mappings.json";
 
-/// The sections the translation reads, by the asset folder their names live in and the extension a name leaves
-/// out. `equipment` renames the layer textures of equipment assets whose own ids stay, which no Nexo usage names.
+/// Nexo's `equipment` section renames the layer textures of equipment assets whose own ids stay, which no Nexo
+/// usage names.
 const SECTIONS: [(&str, &str); 3] = [("textures", ""), ("models", ".json"), ("sounds", ".ogg")];
 
-/// One mappings file: per section, original id to obfuscated id, both `namespace:path`.
 pub(super) struct Mapping {
     file: String,
     sections: [BTreeMap<String, String>; 3],
@@ -50,7 +48,6 @@ impl Mapping {
         })
     }
 
-    /// Every obfuscated name is a file of the input; a file that names nothing matches nothing.
     fn matches(&self, pack: &PackInput) -> bool {
         let mut any = false;
         for ((folder, extension), section) in SECTIONS.iter().zip(&self.sections) {
@@ -115,13 +112,11 @@ impl Mapping {
     }
 }
 
-/// `assets/<namespace>/<folder>/<path><extension>` of a `namespace:path` id.
 fn asset(folder: &str, id: &str, extension: &str) -> Option<String> {
     let (ns, path) = id.split_once(':')?;
     Some(format!("assets/{ns}/{folder}/{path}{extension}"))
 }
 
-/// The mappings files under `dir`, sorted.
 pub(super) fn files(dir: &Utf8Path) -> Result<Vec<Utf8PathBuf>, SourceError> {
     if !dir.is_dir() {
         return Ok(Vec::new());
@@ -132,8 +127,6 @@ pub(super) fn files(dir: &Utf8Path) -> Result<Vec<Utf8PathBuf>, SourceError> {
         .collect())
 }
 
-/// The mappings file of `pack`'s name, else the one under `dir` that matches `pack`, and a warning when there are
-/// some and none is chosen.
 pub(super) fn select(dir: &Utf8Path, pack: &PackInput) -> (Option<Mapping>, Option<String>) {
     let names: Vec<String> = match files(dir) {
         Ok(files) => files

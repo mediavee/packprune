@@ -1,8 +1,3 @@
-//! The walk of one view: from the roots, follows what each file's [`Facts`] name, resolving targets in the
-//! view, the vanilla layer and the view's atlases, and records what it reaches and what it finds broken. The shader
-//! import walk also builds the index's shader references ([`shader_notes`]), since what an import names depends on
-//! the root shader it is compiled for.
-
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
@@ -18,12 +13,9 @@ use crate::Names;
 use crate::atlases::{OTHER_PALETTE, OTHER_PALETTE_KEY, ViewAtlases};
 use crate::facts::{Act, Facts, Import, Note};
 
-/// The vanilla client below the pack, minus what the pack's `filter.block` hides.
 pub struct VanillaLayer<'a> {
     pub index: &'a VanillaIndex,
-    /// Namespace and path patterns of each `filter.block` entry; `None` matches everything.
     filters: Vec<(Option<JavaPattern>, Option<JavaPattern>)>,
-    /// The folders of vanilla's shaders, `(namespace, path/)`, sorted by their `namespace:path` id.
     pub shader_folders: Vec<(Box<str>, Box<str>)>,
 }
 
@@ -79,7 +71,6 @@ impl<'a> VanillaLayer<'a> {
     }
 }
 
-/// What every view's walk shares.
 pub(crate) struct Shared<'a> {
     pub interner: &'a Interner,
     pub rules: &'a ClientRules,
@@ -88,7 +79,6 @@ pub(crate) struct Shared<'a> {
     pub vanilla: &'a VanillaLayer<'a>,
 }
 
-/// A view's files by logical path, with the key the view stores.
 pub(crate) type Files<'a> = HashMap<&'a str, (&'a str, &'a PhysPath)>;
 
 pub(crate) fn files(view: &View) -> Files<'_> {
@@ -98,22 +88,17 @@ pub(crate) fn files(view: &View) -> Files<'_> {
         .collect()
 }
 
-/// A sprite not stitched: its source, the sprite, the atlases looked in, and the file of its name.
 pub(crate) type NotStitchedAt<'a> = (&'a PhysPath, Box<str>, Box<str>, Box<str>);
 
-/// A shader reference with the logical path whose visit wrote it and its rank there.
 pub(crate) type ShaderNote<'a> = (&'a PhysPath, Note, &'a str, u32);
 
-/// What one view's walk found. Findings carry their source and are tagged with the view when merged.
 #[derive(Default)]
 pub(crate) struct Found<'a> {
     pub reached: Vec<&'a PhysPath>,
     pub edges: Vec<(&'a PhysPath, &'a PhysPath, Box<str>)>,
     pub missing: Vec<(&'a PhysPath, Box<str>, Box<str>)>,
     pub not_stitched: Vec<NotStitchedAt<'a>>,
-    /// Files reached from an unused declaration, with that declaration.
     pub unused: Vec<(&'a PhysPath, &'a str)>,
-    /// Files whose JSON the walk asked for: an unreadable one among them is listed invalid.
     pub read: Vec<&'a PhysPath>,
 }
 
@@ -166,7 +151,6 @@ impl<'a, 'r> Walker<'a, 'r> {
         }
     }
 
-    /// Whether a run so far reached `logical`.
     pub(crate) fn reached(&self, logical: &str) -> bool {
         self.seen.contains(logical)
     }
@@ -177,8 +161,6 @@ impl<'a, 'r> Walker<'a, 'r> {
         }
     }
 
-    /// After [`Self::run`]: walks from what only the unused declaration `owner` names, through files no root reached,
-    /// so every file comes out tagged with each unused declaration that reaches it.
     pub(crate) fn run_unused(&mut self, owner: &'a str, roots: &[&'a str]) {
         self.unused_owner = Some(owner);
         self.unused_seen.clear();
@@ -232,8 +214,6 @@ impl<'a, 'r> Walker<'a, 'r> {
                 let atlases = self.atlases;
                 let other = atlases.is_other(physical);
                 for input in atlases.named(physical) {
-                    // Another version's place of a palette or atlas: a lookup, missing only where the jar's client
-                    // reads it.
                     if other || matches!(input.reason, OTHER_PALETTE_KEY | OTHER_PALETTE) {
                         self.link(physical, &input.logical, input.reason);
                     } else {
@@ -433,7 +413,6 @@ impl<'a, 'r> Walker<'a, 'r> {
         }
     }
 
-    /// True when the target exists in this view or in vanilla; only pack files are followed.
     fn link(&mut self, source: &'a PhysPath, logical: &str, reason: &str) -> bool {
         match self.files.get(logical) {
             Some(&(key, physical)) => {
@@ -452,14 +431,10 @@ impl<'a, 'r> Walker<'a, 'r> {
     }
 }
 
-/// Whether a view's client reads `import`: the jar's directive in a verified view, any in an unverified one, whose
-/// client may be of another version.
 fn reads(rules: &ClientRules, verified: bool, import: &Import) -> bool {
     !verified || import.directive == rules.shader_import
 }
 
-/// The import path as the chain writes it, and the logical path it names (`None`: it climbs above the root, or the
-/// include id names no include).
 fn resolve_import(
     rules: &ClientRules,
     ns: &str,
@@ -483,9 +458,6 @@ fn resolve_import(
     (import_path, target)
 }
 
-/// The shader references of one view: every shader of the view, in logical order,
-/// compiled with its imports. Each note comes with the logical path whose visit wrote it and its rank there, and the
-/// walk returns every logical path it looked up, so `update` knows when to walk again.
 pub(crate) fn shader_notes<'a>(
     rules: &'a ClientRules,
     kinds: &'a BTreeMap<PhysPath, FileKind>,
@@ -580,7 +552,6 @@ impl<'a> IndexWalk<'_, 'a> {
     }
 }
 
-/// The namespace of a logical path and the folder part of its path in it, slash included.
 pub(crate) fn folder_of(logical: &str) -> Option<(Box<str>, String)> {
     let path = ResourcePath::of(logical)?;
     let id_path = if path.folder.is_empty() {

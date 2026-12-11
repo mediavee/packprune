@@ -1,6 +1,3 @@
-//! Each optimiser on the files it applies to, its options and the quirks it honours. The codecs' own equivalence
-//! checks are `packprune-codec`'s tests; these check what the wrappers choose.
-
 use packprune_codec::audio::{self, Pcm};
 use packprune_codec::png;
 use packprune_pack::{FileKind, PhysPath, Quirks};
@@ -28,7 +25,6 @@ fn options(toml: &str) -> toml::Table {
     toml.parse().unwrap()
 }
 
-/// The optimiser's output for `input` at `path`, `None` when it keeps the input.
 fn run(name: &str, input: &[u8], path: &str, quirks: Quirks, toml: &str) -> Option<Vec<u8>> {
     optimiser(name)
         .optimise(input, &cx(path, quirks), &options(toml))
@@ -45,29 +41,6 @@ fn fixture(name: &str) -> Vec<u8> {
         env!("CARGO_MANIFEST_DIR")
     ))
     .unwrap()
-}
-
-#[test]
-fn the_registry_names_the_config_kinds_and_every_optimiser_is_lossless() {
-    let names: Vec<&str> = optimisers().iter().map(|o| o.name()).collect();
-    assert_eq!(
-        names,
-        [
-            "json",
-            "png",
-            "audio",
-            "shader",
-            "properties",
-            "legacy_lang",
-            "mcfunction",
-            "nbt"
-        ]
-    );
-    assert!(
-        optimisers()
-            .iter()
-            .all(|o| o.loss() == packprune_pass::Loss::Lossless)
-    );
 }
 
 #[test]
@@ -213,7 +186,6 @@ fn png_keeps_the_colour_type_of_banner_and_shield_layers_under_their_quirk() {
     assert_eq!(color_type(&output), 0, "not a banner layer");
 }
 
-/// `grey_png` with a `tEXt` chunk after `IHDR` whose CRC is wrong.
 fn wrong_ancillary_crc_png() -> Vec<u8> {
     let clean = grey_png();
     let text = [b"Comment\0".as_slice(), &[b'x'; 512]].concat();

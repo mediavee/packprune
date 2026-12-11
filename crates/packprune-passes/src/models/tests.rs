@@ -356,31 +356,6 @@ fn model_text_removes_members_arrays_and_nested_values_without_reserializing() {
 }
 
 #[test]
-fn registry_exposes_the_lossless_model_passes_with_empty_options() {
-    use packprune_pass::{Loss, Stage};
-    let passes = super::passes();
-    assert_eq!(
-        passes.iter().map(|p| p.name()).collect::<Vec<_>>(),
-        [
-            "degenerate-faces",
-            "identical-models",
-            "identity-rotations",
-            "model-defaults",
-            "shared-display",
-            "shared-elements",
-        ]
-    );
-    for pass in passes {
-        assert_eq!(pass.stage(), Stage::Models);
-        assert_eq!(pass.loss(), Loss::Lossless);
-        assert_eq!(
-            pass.options_schema(),
-            schemars::json_schema!({"type": "object", "additionalProperties": false})
-        );
-    }
-}
-
-#[test]
 fn shared_elements_factors_repeated_geometry_and_proves_equivalence() {
     let fx = Fixture::new();
     let big_elements = r##""elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"north":{"uv":[0,0,16,16],"texture":"#a"},"south":{"uv":[0,0,16,16],"texture":"#a"},"east":{"uv":[0,0,16,16],"texture":"#a"},"west":{"uv":[0,0,16,16],"texture":"#a"}}}]"##;

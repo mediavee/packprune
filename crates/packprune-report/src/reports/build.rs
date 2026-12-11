@@ -1,5 +1,3 @@
-//! `report.json` and `graph.json` from one analysis.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use packprune_graph::{Reached, Status, UsageRef as GraphUsage};
@@ -12,7 +10,6 @@ use super::model::{
     SourceRoot, Summary, Tool, UnusedFolder, UnusedItem, UnusedSelection, UsageRef, ViewInfo,
 };
 
-/// The `report.json` and `graph.json` of one analysis.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Analysis {
     pub report: Report,
@@ -65,7 +62,6 @@ pub fn analysis(facts: &Facts<'_>) -> Analysis {
             .filter_map(|id| layout.views.get(id.0 as usize))
             .any(|view| view.verified)
     };
-    // Findings in a verified view set the exit code; those only views for other formats have are listed apart.
     let (missing, other_missing): (Vec<_>, Vec<_>) = reached
         .missing
         .iter()
@@ -338,7 +334,6 @@ fn sources(facts: &Facts<'_>) -> Vec<SourceInfo> {
         .collect()
 }
 
-/// A file counts as reached when it is `Reached` or `Unknown` (kept and listed).
 fn by_kind(reached: &Reached) -> Vec<KindSummary> {
     let mut counts: BTreeMap<FileKind, [u64; 4]> = BTreeMap::new();
     for file in reached.files.values() {
@@ -366,8 +361,6 @@ fn by_kind(reached: &Reached) -> Vec<KindSummary> {
         .collect()
 }
 
-/// The graph's notes, with one more when no source reads server data, inserted after the sound-index notes and before
-/// those on views, then the sources' own notes.
 fn warnings(facts: &Facts<'_>) -> Vec<String> {
     let mut notes = facts.reached.warnings.clone();
     if !facts

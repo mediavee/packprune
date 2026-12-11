@@ -1,6 +1,3 @@
-//! Every command maps a refused request to exit 2 with the same message. A panic takes the same path
-//! (`commands::guarded`), covered by its unit test.
-
 use std::process::{Command, Output};
 
 fn packprune(dir: &tempfile::TempDir, args: &[&str]) -> Output {

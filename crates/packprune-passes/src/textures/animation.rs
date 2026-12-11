@@ -12,11 +12,6 @@ use crate::overlays::json::set;
 
 const NAME: &str = "animation-frames";
 
-/// An animated strip whose frames repeat is rewritten with each distinct frame once, and
-/// a `frames` list that gives the original order and times, so the client keeps one CPU copy and one GPU texture per
-/// distinct frame. When only one distinct frame exists (and `interpolate` is false), the animation section is removed
-/// completely (dropping the `.mcmeta` when empty) so the client uploads no dynamic frame texture and ticks nothing.
-/// Consecutive identical frames in non-interpolated animations are merged by summing their `time`.
 pub(crate) struct AnimationFrames;
 
 impl Pass for AnimationFrames {
@@ -125,7 +120,6 @@ fn changes(
     lines
 }
 
-/// No view shows the PNG with another metadata file, or the metadata with another PNG: both are rewritten together.
 fn paired_alone(views: &Views<'_>, texture: &str, png: &PhysPath, meta: &PhysPath) -> bool {
     let shows = |view: &packprune_pack::View, logical: &str, physical: &PhysPath| {
         LogicalPath::new(logical)
@@ -150,13 +144,11 @@ pub(crate) struct Strip {
     pub removed: usize,
 }
 
-/// One frame of the original sequence: its cell and the entry that named it.
 struct Step<'n> {
     index: usize,
     entry: Option<&'n Node>,
 }
 
-/// `None` when the animation has no frame to drop, or is not one the client reads the way this pass models it.
 #[cfg(test)]
 pub(crate) fn dedupe(png_bytes: &[u8], meta_bytes: &[u8]) -> Option<Strip> {
     dedupe_with_policy(png_bytes, meta_bytes, true)
@@ -210,8 +202,6 @@ pub(crate) fn dedupe_with_policy(
         mapped.push(known);
     }
 
-    // Static animation: every played frame has identical pixels and no interpolation blends anything.
-    // Collapse to a single-frame static texture and remove the `animation` section (and empty `.mcmeta`).
     if distinct.len() == 1 && !interpolate {
         let pixels = cell(0);
         let png = png::encode(&Image {
@@ -233,7 +223,6 @@ pub(crate) fn dedupe_with_policy(
         });
     }
 
-    // Merge consecutive identical frames when `!interpolate` (never across the loop boundary).
     let mut merged_frames: Vec<(usize, i32)> = Vec::with_capacity(sequence.len());
     for (step, &index) in sequence.iter().zip(&mapped) {
         let time = step
@@ -367,7 +356,6 @@ fn frame_size(animation: &Node, image: &Image) -> Option<(u32, u32)> {
     Some((side, side))
 }
 
-/// -1 when absent, 0 when present but not a positive integer.
 fn positive(node: Option<&Node>) -> i32 {
     match node {
         None => -1,
@@ -375,7 +363,6 @@ fn positive(node: Option<&Node>) -> i32 {
     }
 }
 
-/// The frames in the order the client plays them; `None` when the list is one the client would not read as written.
 fn sequence(animation: &Node, cells: usize) -> Option<Vec<Step<'_>>> {
     if let Some(time) = animation.get("frametime")
         && positive(Some(time)) <= 0
@@ -419,7 +406,6 @@ fn sequence(animation: &Node, cells: usize) -> Option<Vec<Step<'_>>> {
         .collect()
 }
 
-/// The `width` by `height` block of `image` at `x, y`, as RGBA rows.
 fn block(image: &Image, x: u32, y: u32, width: u32, height: u32) -> Vec<u8> {
     let mut out = Vec::with_capacity((width * height * 4) as usize);
     for row in y..y + height {
