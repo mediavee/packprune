@@ -183,7 +183,6 @@ impl FileOptimizer for Png {
         if cx.quirks.additive_eyes && layers.eyes || layers.effect || codec.keep_color_type {
             return Ok(None);
         }
-        // An input the codec refuses (a corrupt chunk, say) stays as it is, as the lossless optimiser leaves it.
         let Ok(mut before) = png::decode(input) else {
             return Ok(None);
         };
@@ -191,8 +190,6 @@ impl FileOptimizer for Png {
             let Some(max_hidden) = clear_transparent_in_place(&mut before) else {
                 return Ok(None);
             };
-            // Only RGB under alpha = 0 changed, so premultiplied SSIM is 1.0 and premultiplied max_delta is 0
-            // by construction; unpremultiplied max_delta is `max_hidden` because `codec.optimize_alpha` is false.
             let accepted = options.min_ssim.is_none_or(|limit| 1.0 >= limit)
                 && options.max_delta.is_none_or(|limit| max_hidden <= limit);
             if !accepted {
@@ -223,7 +220,6 @@ impl FileOptimizer for Png {
         }
         let pixels;
         let mut decoded_after = None;
-        // The lossless optimisers ran first, so the input is what a candidate must beat.
         let fast = match self {
             Self::Alpha => unreachable!("handled above"),
             Self::Quantize => {
@@ -234,15 +230,12 @@ impl FileOptimizer for Png {
                 };
                 pixels = before.width as usize * before.height as usize;
                 let (fast, after) = png::optimise_fast(&candidate, &codec).map_err(failed)?;
-                // When effort == 0 no Zopfli pass runs, so `fast` is final and already verified equal to `after`.
                 if options.effort == 0 {
                     decoded_after = Some(after);
                 }
                 fast
             }
             Self::SingleColor => {
-                // B1 guard: colormaps (256-wide LUTs), font sheets (cell size sets glyph advance & height), and
-                // palette textures (pixel count must match palette_key) must never be resized.
                 if is_dimension_sensitive_texture(&cx.path) {
                     return Ok(None);
                 }
@@ -269,8 +262,6 @@ impl FileOptimizer for Png {
                 png::optimise_raw_fast(&resized, &codec).map_err(failed)?
             }
         };
-        // Fast reject: if libdeflate-12 isn't even within 5% of the input, Zopfli (which typically saves ~0.5-1.5%
-        // over libdeflate-12) cannot beat the input either, so skip the expensive Zopfli pass.
         if options.effort > 0 && fast.len() * 95 >= input.len() * 100 {
             return Ok(None);
         }
@@ -317,8 +308,6 @@ impl FileOptimizer for Png {
     }
 }
 
-/// Zeroes RGB of fully transparent pixels in place and returns the largest cleared channel value,
-/// or `None` when every transparent pixel already has RGB = (0, 0, 0).
 fn clear_transparent_in_place(image: &mut png::Image) -> Option<u8> {
     let mut max_hidden = 0u8;
     for pixel in image.rgba.as_chunks_mut::<4>().0 {
@@ -351,9 +340,6 @@ fn is_dimension_sensitive_texture(path: &PhysPath) -> bool {
         || rest.starts_with("textures/trims/color_palettes/")
 }
 
-/// Detects if `image` is an exact `k x k` nearest-neighbor integer upscale (every `k x k` block is bit-for-bit
-/// identical) and returns the largest mip-safe downscale (`new_w.isolate_lowest_one() >= min_align` and
-/// `new_h.isolate_lowest_one() >= min_align`). Gives 4x-64x GPU VRAM savings with SSIM = 1.0 and max_delta = 0.
 fn exact_block_downscale(image: &png::Image, min_align: u32) -> Option<png::Image> {
     let min_side = image.width.min(image.height);
     if min_side < min_align.saturating_mul(2) {

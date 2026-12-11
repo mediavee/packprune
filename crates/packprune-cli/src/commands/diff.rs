@@ -1,6 +1,3 @@
-//! `packprune diff`: what changes for the player between two packs, view by view; exit 1 with the
-//! located differences.
-
 use packprune_engine::run::{self, DiffRequest};
 
 use super::guarded;

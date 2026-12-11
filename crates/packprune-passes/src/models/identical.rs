@@ -45,7 +45,6 @@ impl Pass for IdenticalModels {
                 .or_default()
                 .push(model);
         }
-        // Order groups by first canonical path rather than digest so iteration stays hash-independent.
         let mut groups: Vec<Vec<Model<'_>>> = by_digest
             .into_values()
             .filter(|group| group.len() >= 2)

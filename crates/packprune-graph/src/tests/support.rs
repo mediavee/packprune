@@ -1,6 +1,3 @@
-//! Running the analysis as `report` does, and the parts of its `report.json` the graph decides, so a result compares
-//! with a fixture's golden report.
-
 use std::collections::BTreeSet;
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -19,7 +16,6 @@ pub(crate) fn repo() -> Utf8PathBuf {
     Utf8Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// The fixtures' client, read from the `tests/fixtures/vanilla/` tree as it would be from a jar.
 pub(crate) fn fixture_vanilla() -> VanillaIndex {
     let root = repo().join("tests/fixtures/vanilla");
     let version: Value =
@@ -154,8 +150,6 @@ fn usage(reference: &UsageRef) -> Value {
         "kind": reference.kind, "id": reference.id, "atlas": reference.atlas})
 }
 
-/// The sections of `report.json` the graph decides; `invalid` and `sources` without what other layers add
-/// (Jackson's messages, the inputs' hashes).
 pub(crate) fn report(run: &Run) -> Value {
     let (layout, reached) = (&run.layout, &run.reached);
     let files = |status: Status, atlases: bool| -> Value {
@@ -225,7 +219,6 @@ pub(crate) fn report(run: &Run) -> Value {
     })
 }
 
-/// A golden `report.json`, cut to [`report`]'s sections.
 pub(crate) fn golden_report(report: &Value) -> Value {
     let mut cut = json!({});
     for key in [
@@ -261,7 +254,6 @@ pub(crate) fn golden_report(report: &Value) -> Value {
     cut
 }
 
-/// The first differences between two JSON values, by path, at most `limit`.
 pub(crate) fn differences(
     at: &str,
     ours: &Value,

@@ -1,7 +1,3 @@
-//! The lossless file optimisers: each wraps a codec of `packprune-codec`, which checks its own output (pixels, PCM,
-//! JSON value, GLSL tokens, properties entries, NBT payload). Named after the config's file kinds, whose options they
-//! read.
-
 #[cfg(test)]
 mod corpus;
 #[cfg(test)]
@@ -31,7 +27,6 @@ pub fn optimisers() -> Vec<Box<dyn FileOptimizer>> {
     ]
 }
 
-/// Token-level JSON minification: whitespace out, every token's bytes kept.
 struct Json;
 
 impl FileOptimizer for Json {
@@ -68,7 +63,6 @@ impl FileOptimizer for Json {
     }
 }
 
-/// oxipng, its output decoded as the client decodes and compared to the input's pixels.
 struct Png;
 
 impl FileOptimizer for Png {
@@ -85,7 +79,6 @@ impl FileOptimizer for Png {
     }
 
     fn options_schema(&self) -> schemars::Schema {
-        // `alpha = "rewrite"` and quantisation are lossy: the lossy PNG optimisers take them.
         json_schema!({
             "type": "object",
             "properties": {
@@ -121,7 +114,6 @@ impl FileOptimizer for Png {
     }
 }
 
-/// OptiVorbis remuxing, and silence replaced by the smallest stream of the same length; decoded PCM compared.
 struct Audio;
 
 impl FileOptimizer for Audio {
@@ -138,7 +130,6 @@ impl FileOptimizer for Audio {
     }
 
     fn options_schema(&self) -> schemars::Schema {
-        // `transcode = true` is lossy: the Ogg transcode pass takes it.
         json_schema!({
             "type": "object",
             "properties": {
@@ -168,7 +159,6 @@ impl FileOptimizer for Audio {
     }
 }
 
-/// Comments and whitespace out of GLSL, preprocessor lines kept byte for byte, the token sequence checked.
 struct Shader;
 
 impl FileOptimizer for Shader {
@@ -205,7 +195,6 @@ impl FileOptimizer for Shader {
     }
 }
 
-/// `key=value` lines only, every key and value byte kept, the entries checked.
 struct Properties;
 
 impl FileOptimizer for Properties {
@@ -242,7 +231,6 @@ impl FileOptimizer for Properties {
     }
 }
 
-/// Comment and blank lines out of a legacy `.lang`, and its UTF-8 BOM.
 struct LegacyLang;
 
 impl FileOptimizer for LegacyLang {
@@ -284,7 +272,6 @@ impl FileOptimizer for LegacyLang {
     }
 }
 
-/// Comment and blank lines out of a function, continued commands kept whole.
 struct Mcfunction;
 
 impl FileOptimizer for Mcfunction {
@@ -321,7 +308,6 @@ impl FileOptimizer for Mcfunction {
     }
 }
 
-/// A gzip NBT member recompressed with Zopfli, its payload compared.
 struct Nbt;
 
 impl FileOptimizer for Nbt {
@@ -360,8 +346,6 @@ impl FileOptimizer for Nbt {
     }
 }
 
-/// The codec's output when it is smaller. A codec error keeps the input: either the file is not one the codec reads
-/// whole, or the codec's own check refused its output.
 fn smaller(input: &[u8], output: Result<Vec<u8>, CodecError>) -> Option<Optimised> {
     output
         .ok()
@@ -373,7 +357,6 @@ fn has_extension(path: &PhysPath, extensions: &[&str]) -> bool {
     extensions.iter().any(|ext| path.as_str().ends_with(ext))
 }
 
-/// The vanilla textures that some client reads other than as a plain image.
 pub(crate) struct PngLayers {
     /// 1.12.2's `BannerTextures` composes a `LayeredColorMaskTexture` from a base and the patterns of a folder.
     pub banner: bool,
@@ -406,7 +389,6 @@ pub(crate) fn png_layers(path: &PhysPath) -> PngLayers {
     }
 }
 
-/// The path from `assets/` on, in the root or an overlay directory.
 pub(crate) fn logical(path: &PhysPath) -> Option<&str> {
     let text = path.as_str();
     if text.starts_with("assets/") {
@@ -424,7 +406,6 @@ fn flags(names: &[&str]) -> schemars::Schema {
     json_schema!({"type": "object", "properties": properties, "additionalProperties": false})
 }
 
-/// `options` read as `T`: what the config is checked with when it is loaded, and what the optimiser runs with.
 fn read<T: DeserializeOwned>(options: &toml::Table) -> Result<T, String> {
     options
         .clone()
@@ -470,7 +451,6 @@ impl Default for LangOptions {
     }
 }
 
-/// `alpha = "rewrite"` and quantisation are lossy: only their accepted lossless values are read here.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, default)]
 struct PngOptions {
@@ -522,7 +502,6 @@ impl Default for AudioOptions {
     }
 }
 
-/// `transcode = true` is lossy: the Ogg transcode pass takes it.
 #[derive(Deserialize)]
 #[serde(try_from = "bool")]
 struct NoTranscode;

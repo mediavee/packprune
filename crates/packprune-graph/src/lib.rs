@@ -1,5 +1,3 @@
-//! Reference tokens and attachment, the graph per view, the usage model and roots, the prune plan.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::Range;
@@ -27,7 +25,6 @@ mod walk;
 #[cfg(test)]
 mod tests;
 
-/// What a reference-bearing token is to the client.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Role {
     ModelParent,
@@ -36,12 +33,10 @@ pub enum Role {
     SoundName,
     ShaderImportQuoted,
     ShaderImportAngled,
-    /// The name an `#include` directive gives.
     ShaderInclude,
     Other,
 }
 
-/// A token as the file's bytes say it, unresolved.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RawRef {
     pub pointer: Pointer,
@@ -50,30 +45,22 @@ pub struct RawRef {
     pub role: Role,
 }
 
-/// A file the tokenizer cannot read, listed invalid and kept as it is.
 #[derive(Debug, thiserror::Error)]
 #[error("invalid file: {0}")]
 pub struct Invalid(pub String);
 
-/// A pure function of the bytes and the kind, so content-keyed and cacheable.
-///
-/// The tokens are every string the walk reads, in its order, with their JSON pointer and byte span. Besides
-/// references, [`Role::Other`] tokens carry what the attachment needs to tell what a reference names: the `type` of a
-/// typed object, the events a `sounds.json` defines, and a marker for a container that is an object where the index
-/// only reads arrays. `#moj_import` directives are read from any file that has one, since a shader may import any file;
-/// `#include` directives from shaders and shader includes, the only files shaderc compiles.
+/// A pure function of the bytes and the kind, so content-keyed and cacheable. `#moj_import` is read from any file,
+/// since a shader may import any file; `#include` only from shaders and shader includes, the only files shaderc
+/// compiles.
 pub fn tokenize(bytes: &[u8], kind: FileKind) -> Result<Vec<RawRef>, Invalid> {
     tokens::tokenize(bytes, kind)
 }
 
-/// The tokens of one file, or why it is invalid.
 pub type Tokens = Arc<Result<Vec<RawRef>, Box<str>>>;
-/// Where tokens come from: computed, or read back from the cache.
 pub trait TokenSource: Send + Sync {
     fn tokens(&self, entry: &Entry, kind: FileKind) -> Tokens;
 }
 
-/// Tokens computed from the bytes, with no cache.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Computed;
 
@@ -85,7 +72,6 @@ impl TokenSource for Computed {
 
 pub use token_memo::TokenMemo;
 
-/// What a reference names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Names {
     File {
@@ -128,8 +114,8 @@ pub struct Reference {
     pub views: ViewSet,
 }
 
-/// What a pass's edits changed, for [`ReferenceIndex::update`]. `touched`: every path written, added or removed;
-/// `moved`: each file moved, old path to new (a moved file whose bytes changed is also touched at its new path).
+/// `touched`: every path written, added or removed; `moved`: each file moved, old path to new (a moved file whose
+/// bytes changed is also touched at its new path).
 #[derive(Clone, Debug, Default)]
 pub struct Change {
     pub touched: BTreeSet<PhysPath>,
@@ -150,7 +136,6 @@ impl ReferenceIndex {
         self.by_file.get(file).map_or(&[], Vec::as_slice)
     }
 
-    /// Every file that has references, with them.
     pub fn all(&self) -> &BTreeMap<PhysPath, Vec<Reference>> {
         &self.by_file
     }
@@ -191,7 +176,7 @@ impl ReferenceIndex {
     }
 }
 
-/// What the analysis needs. `index` is the [`ReferenceIndex`] of `pack` under `layout`, built with `cx`.
+/// `index` is the [`ReferenceIndex`] of `pack` under `layout`, built with `cx`.
 pub struct Inputs<'a> {
     pub cx: &'a RunCx,
     pub pack: &'a PackInput,
@@ -205,10 +190,8 @@ pub struct Inputs<'a> {
     pub policy: Policy,
 }
 
-/// Which files are reached without a reference.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Policy {
-    /// What the game loads by path or the server can name at any time.
     Pack,
     /// The self-test: the client's own assets, rooted at its registries and the files its code loads by name.
     Vanilla,
@@ -222,7 +205,6 @@ pub struct Reached {
     pub edges: BTreeSet<Edge>,
     pub missing: Vec<Missing>,
     pub not_stitched: Vec<NotStitched>,
-    /// Files whose JSON the walk read and the tokenizer could not, with why.
     pub invalid: BTreeMap<PhysPath, String>,
     pub sources: Vec<SourceInfo>,
     pub source_roots: Vec<SourceRoot>,
@@ -273,7 +255,6 @@ impl Reached {
     }
 }
 
-/// `removable`: the client never loads the file, so a pruned copy leaves it out and the report flags it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Status {
     #[default]
@@ -284,7 +265,6 @@ pub enum Status {
     AtlasLoadedOrphan,
     /// Reached only from item declarations an unused-item selector picks and no source uses.
     Unused,
-    /// A blockstate for a block the client does not have.
     DeadBlockstate,
     /// Not a vanilla file kind: kept and listed.
     Unknown,
@@ -298,7 +278,6 @@ impl Status {
         )
     }
 
-    /// The status in snake case.
     pub fn id(self) -> &'static str {
         match self {
             Status::Reached => "reached",
@@ -370,15 +349,12 @@ pub struct SourceInfo {
     pub unmatched: Vec<UsageRef>,
 }
 
-/// A file a source's usage roots, with every usage that names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceRoot {
     pub path: PhysPath,
     pub usages: Vec<UsageRef>,
 }
 
-/// One unused-item selector: the sources searched for uses, each unused and kept declaration, and the files several
-/// unused declarations share.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnusedSelection {
     pub selector: String,
@@ -425,7 +401,7 @@ pub struct SharedFile {
 #[error("{0}")]
 pub struct Refused(pub String);
 
-/// What one source instance read: its id, the path it was opened on (absolute, normalised) and the usages it named.
+/// `path` is the path the source was opened on, absolute and normalised.
 #[derive(Clone, Debug)]
 pub struct SourceUsages {
     pub source: String,
@@ -461,7 +437,6 @@ impl UnusedSelector {
                 || self.location.matches(Self::file(declaration)))
     }
 
-    /// The file a location such as `items/tools.yml:12 Pack.model` is in: the text before its first colon.
     fn file(location: &str) -> &str {
         location.split_once(':').map_or(location, |(file, _)| file)
     }
@@ -486,7 +461,6 @@ pub enum UsageKind {
     Namespace,
 }
 
-/// A resource id or a glob over ids.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct IdGlob(pub Box<str>);
 
@@ -556,13 +530,11 @@ pub trait UsageSource: Send + Sync {
 pub trait SubCache: Send + Sync {
     fn get(&self, step: &str, inputs: &[u8]) -> Option<Vec<u8>>;
     fn put(&self, step: &str, inputs: &[u8], value: &[u8]);
-    /// Where the reference index takes each file's tokens from.
     fn tokens(&self) -> &dyn TokenSource {
         &Computed
     }
 }
 
-/// No memo: every sub-step is computed.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NoCache;
 

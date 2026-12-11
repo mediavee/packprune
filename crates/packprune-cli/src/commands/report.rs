@@ -1,6 +1,3 @@
-//! `packprune report`: the `report.json`, `report.md` and `graph.json` of a pack, and its client memory. Given a
-//! report directory instead of a pack, it renders that report's `report.md` again.
-
 use std::io;
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -58,7 +55,6 @@ fn is_report_dir(path: &Utf8Path) -> bool {
     path.join("report.json").is_file() && !path.join("pack.mcmeta").exists()
 }
 
-/// `report.md` of `dir`'s `report.json`, written to `out`.
 fn render(dir: &Utf8Path, out: &Utf8Path) -> ExitClass {
     let result = reports::render(dir.as_std_path()).map_err(|error| error.to_string());
     let markdown = match result {

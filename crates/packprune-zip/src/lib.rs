@@ -1,5 +1,3 @@
-//! Zip reader with limits, deterministic writer, compression backends.
-
 pub mod modes;
 
 mod compression;
@@ -81,7 +79,6 @@ pub struct WriteOptions {
     pub comment: Option<String>,
 }
 
-/// What the writer reports of the zip it wrote.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Written {
     pub sha1: [u8; 20],

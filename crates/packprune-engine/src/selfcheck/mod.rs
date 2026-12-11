@@ -1,5 +1,3 @@
-//! The self-check of the written pack: read back and analysed again, it shows nothing the input did not.
-
 use std::collections::BTreeSet;
 
 use packprune_graph::Reached;
@@ -7,9 +5,8 @@ use packprune_oracle::Remap;
 use packprune_pack::{LogicalPath, PhysPath, ResourceId, RunCx};
 
 /// What `after` shows that `before` did not: files still removable, references or sprites newly broken, files newly
-/// unreadable. A reference the input could not resolve stays the same finding when it changes kind (a sprite no atlas
-/// stitched becomes a missing one once its file is dropped: the client draws the same missing texture). The input's
-/// findings are named as `remap` renamed their files and sprites.
+/// unreadable. An input finding that only changes kind stays the same finding (the client draws the same missing
+/// texture), and the input's findings are named through `remap`.
 pub fn differences(cx: &RunCx, before: &Reached, after: &Reached, remap: &Remap) -> Vec<String> {
     let mut differences = Vec::new();
     for (path, file) in &after.files {

@@ -13,7 +13,6 @@ mod tests;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ViewId(pub u32);
 
-/// Inline up to 128 views, heap beyond; no limit on the view count.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ViewSet {
     words: SmallVec<[u64; 2]>,
@@ -34,13 +33,11 @@ pub struct View {
     pub verified: bool,
 }
 
-/// The files under `assets/` by layer: the root's by logical path, each overlay directory's as listed.
 struct Split {
     root: BTreeMap<LogicalPath, PhysPath>,
     overlays: BTreeMap<Box<str>, Vec<(LogicalPath, PhysPath)>>,
 }
 
-/// The pack's views and the kind of each of its files.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
     pub meta: PackMeta,
@@ -119,7 +116,6 @@ impl ViewSet {
         }
     }
 
-    /// Trailing zero words dropped, so equal sets compare and hash equal.
     fn trim(&mut self) {
         while self.words.last() == Some(&0) {
             self.words.pop();
@@ -223,7 +219,6 @@ impl Layout {
         self.views_at(&[format]).remove(0)
     }
 
-    /// [`Self::view_at`] of each format.
     pub fn views_at(&self, formats: &[Format]) -> Vec<View> {
         let split = self.split_all();
         formats
@@ -241,7 +236,6 @@ impl Layout {
             .collect()
     }
 
-    /// The name of [`Self::view_at`], without building the view.
     pub fn view_name_at(&self, format: Format) -> String {
         overlays_id(&self.meta.active(format))
     }
@@ -286,7 +280,6 @@ impl Layout {
         }
     }
 
-    /// Every file under `assets/` split once into its layer and logical path, for the views built from it.
     fn split_all(&self) -> Split {
         let mut root = Vec::new();
         let mut overlays: BTreeMap<Box<str>, Vec<(LogicalPath, PhysPath)>> = BTreeMap::new();
@@ -308,7 +301,6 @@ impl Layout {
 
     /// Overlays listed later take precedence, and every overlay over the pack root.
     fn view(&self, id: ViewId, spec: &ViewSpec, split: &Split) -> View {
-        // A directory listed twice ranks at its last place.
         let mut rank: HashMap<&str, usize> = HashMap::new();
         for (index, overlay) in spec.overlays.iter().enumerate() {
             rank.insert(overlay, index + 1);

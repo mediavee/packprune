@@ -1,8 +1,3 @@
-//! The usage level: the item declarations the selectors pick, which of them nothing uses, and
-//! the item definitions only those declare. A declaration is named `<source>:<location>`, as a selector would match
-//! it. What keeps a picked declaration is a usage that names one of its item definitions and roots: a use, or the
-//! usage of any declaration that is not itself unused.
-
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
@@ -17,7 +12,6 @@ pub(crate) const LIVE_DATA: &str = "No world, player or database data is read: a
 unused, and once dropped it shows the missing model until the next build, its data untouched. Keep it with a \
 keep-list entry or a source that names it.";
 
-/// A usage as resolved against the pack, without atlases: item definitions never go through one.
 pub(crate) struct Resolved<'a> {
     pub source: &'a str,
     pub usage: &'a Usage,
@@ -39,11 +33,8 @@ pub(crate) struct UnusedItems {
     selectors: Vec<UnusedSelector>,
     searched: Vec<String>,
     warnings: Vec<String>,
-    /// Every picked declaration with the first selector that picks it, by index.
     picked: BTreeMap<String, usize>,
-    /// The item definitions a picked declaration declares that only a use would root.
     definitions: BTreeMap<String, BTreeSet<PhysPath>>,
-    /// What keeps each picked declaration; empty for an unused one.
     used_by: BTreeMap<String, Vec<UsageRef>>,
     unused_definitions: BTreeSet<PhysPath>,
 }
@@ -119,8 +110,6 @@ impl UnusedItems {
         Ok(items)
     }
 
-    /// Starts with every candidate unused, then keeps those a rooting usage names, until none changes: keeping one
-    /// makes its own usages root, which can keep another.
     fn kept_by_what_roots(&mut self, usages: &[Resolved<'_>]) {
         for owner in self.definitions.keys() {
             self.used_by.insert(owner.clone(), Vec::new());
@@ -174,7 +163,6 @@ impl UnusedItems {
         }
     }
 
-    /// A use read inside a generator's own folder is that generator's declaration seen again: it keeps everything.
     fn warn_uses_inside_declaring_inputs(&mut self, sources: &[SourceUsages]) {
         let declaring: Vec<usize> = (0..sources.len())
             .filter(|&index| {
@@ -219,7 +207,6 @@ impl UnusedItems {
         }
     }
 
-    /// The declaration of `usage` when it is picked and unused: its usages root nothing.
     pub(crate) fn unused_owner(&self, source: &str, usage: &Usage) -> Option<String> {
         let owner = owner(source, usage.declares.as_ref()?);
         self.used_by
@@ -228,7 +215,6 @@ impl UnusedItems {
             .then_some(owner)
     }
 
-    /// An item definition only unused declarations declare.
     pub(crate) fn unused_definition(&self, physical: &PhysPath) -> bool {
         self.unused_definitions.contains(physical)
     }
@@ -241,7 +227,6 @@ impl UnusedItems {
         all
     }
 
-    /// One section per selector. `owners`: for each file reached only from unused declarations, those declarations.
     pub(crate) fn selections(
         &self,
         files: &BTreeMap<PhysPath, FileEntry>,
@@ -348,7 +333,6 @@ fn refuse_without_uses(
     )))
 }
 
-/// The folder of a declaration's file, with its source: `nexo:items/example/`.
 fn folder(owner: &str) -> String {
     let colon = owner.find(':').map_or(0, |colon| colon + 1);
     let file = UnusedSelector::file(&owner[colon..]);

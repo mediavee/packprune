@@ -17,7 +17,6 @@ fn collect(path: &Utf8Path, _cx: &RunCx) -> Result<Vec<Usage>, SourceError> {
     collect_bytes(path, &std::fs::read(path)?)
 }
 
-/// Collects keep-list usages from an in-memory document for parser fuzzing.
 pub fn yaml_usages(bytes: &[u8], _cx: &RunCx) -> Result<Vec<Usage>, SourceError> {
     collect_bytes(Utf8Path::new("input.yml"), bytes)
 }

@@ -1,12 +1,6 @@
-//! Gson 2.14's `JsonReader` in `LENIENT` strictness, which is how `FontManager.GSON.fromJson` reads a font (and
-//! `Language.loadFromJson` a lang file): the grammar differs from Jackson's strict one in more than comments.
-//!
-//! Accepted beyond JSON: `//`, `#` and `/* */` comments; single-quoted strings and names; unquoted names and string
-//! values (`{type: bitmap}`); `=` and `=>` for `:`; `;` for `,`; an omitted array element reads as `null` (`[1,]` is
-//! `[1, null]`); `true`, `false` and `null` in any case; a leading `)]}'` line; a UTF-8 BOM. A number that is not
-//! followed by the end of a literal is an unquoted string (`01`, `1.`). Raw control characters are fine inside a
-//! string. Still refused: a comma before the `}` of an object, several root values, anything but whitespace after the
-//! root value (the trailing check runs after Gson has restored its strictness), nesting beyond 255.
+//! Gson 2.14's `JsonReader` in `LENIENT` strictness, as `FontManager.GSON` reads a font and `Language.loadFromJson` a
+//! lang file. Beyond JSON: `//`, `#`, `/* */` comments, single-quoted and unquoted strings and names, `=`/`=>` for `:`,
+//! `;` for `,`, `[1,]` as `[1, null]`, any-case keywords, a `)]}'` line, a BOM. Refused: `,}`, several roots, depth > 255.
 
 use std::borrow::Cow;
 
@@ -46,8 +40,6 @@ pub(super) fn visit<'a>(
     Ok(())
 }
 
-/// A byte that continues an unquoted literal: everything but the structural characters, whitespace, and the ones
-/// that start a comment, an escape or a separator.
 fn is_literal(byte: u8) -> bool {
     !matches!(
         byte,
@@ -100,7 +92,6 @@ impl<'a> Reader<'a> {
                         Some(end) => self.pos += end + 4,
                         None => return Err(self.error("unterminated comment")),
                     },
-                    // A lone slash is not a literal character either: the caller refuses it.
                     _ => return Ok(Some(c)),
                 },
                 _ => return Ok(Some(c)),
@@ -109,7 +100,6 @@ impl<'a> Reader<'a> {
         Ok(None)
     }
 
-    /// [`Self::peek`] where the input must go on.
     fn need(&mut self) -> Result<u8, JsonError> {
         self.peek()?
             .ok_or_else(|| self.error("unexpected end of input"))
@@ -315,7 +305,6 @@ impl<'a> Reader<'a> {
         Some((kind, end))
     }
 
-    /// Literal characters from the cursor on.
     fn unquoted(&mut self) -> Cow<'a, str> {
         let bytes = self.bytes;
         let start = self.pos;
@@ -325,7 +314,6 @@ impl<'a> Reader<'a> {
         String::from_utf8_lossy(&bytes[start..self.pos])
     }
 
-    /// A string or name from its opening `quote`: the decoded text, the cursor after the closing quote.
     fn quoted(&mut self, quote: u8) -> Result<Cow<'a, str>, JsonError> {
         let bytes = self.bytes;
         let mut units: Vec<u16> = Vec::new();

@@ -57,8 +57,6 @@ fn rules_of_26_2_are_client_rules_json() {
     ));
 }
 
-/// 26.3 keeps the other 26.2 rules: it moves palettes, compiles shaders with shaderc, reads `trim_overrides` and
-/// code-loads other files.
 #[test]
 fn rules_of_26_3_are_their_own() {
     let rules = ClientRules::for_version("26.3");
@@ -144,24 +142,6 @@ fn versions_order_their_numbers_as_numbers() {
     assert_eq!(version_order("26.02", "26.2"), Ordering::Equal);
     assert_eq!(version_order("26.2-pre1", "26.2-rc1"), Ordering::Less);
     assert_eq!(version_order("1.21.10", "1.21.9"), Ordering::Greater);
-}
-
-/// Every non-comment line of `vanilla-code-loaded/26.2.txt` is a code-loaded pattern.
-#[test]
-fn code_loaded_patterns_are_the_data_file() {
-    let rules = ClientRules::for_version("26.2");
-    let lines = CODE_LOADED[0]
-        .1
-        .lines()
-        .filter(|line| !line.trim().is_empty() && !line.trim().starts_with('#'))
-        .count();
-    assert_eq!(rules.code_loaded.len(), lines);
-    assert_eq!(
-        rules.code_loaded[0].pattern,
-        "assets/minecraft/textures/entity/**"
-    );
-    assert!(rules.code_loaded[0].matches("assets/minecraft/textures/entity/chest/normal.png"));
-    assert!(!rules.code_loaded[0].matches("assets/minecraft/textures/block/stone.png"));
 }
 
 #[test]

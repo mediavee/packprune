@@ -1,9 +1,3 @@
-//! One view of one pack, resolved as the 26.2 client bakes it, or the 26.3 one where the view's client may read
-//! differently: each key (an item definition, block state, equipment asset, font glyph, sound event, atlas sprite, or a
-//! file read whole) to a canonical descriptor. A model resolves to its parent chain's geometry with each drawn face's
-//! texels, texture slots, display transforms, ambient occlusion and GUI light; a face to the texel block it samples in
-//! every animation frame, its UVs relative to that block, tint and cull. What the descriptors do not hold the client does not draw.
-
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
@@ -69,7 +63,6 @@ impl Atlas {
     }
 }
 
-/// What a comparison shares between its views and sides.
 pub(crate) struct Ctx<'a> {
     cx: &'a RunCx,
     pub(crate) vanilla: &'a VanillaIndex,
@@ -77,7 +70,6 @@ pub(crate) struct Ctx<'a> {
     rules: ClientRules,
     pub(crate) shared: Shared,
     vanilla_bytes: Memo<String, Option<(Blob, Digest)>>,
-    /// The `named` predicate, evaluated up front for every path a resolution can ask about: it is not `Sync`.
     named: HashSet<String>,
 }
 
@@ -98,8 +90,6 @@ impl<'a> Ctx<'a> {
             named,
         }
     }
-    /// Every logical path a texture, sprite input or font sheet lookup can test against `named`, beyond the
-    /// pack files: the textures the jar's atlas files and the packs' atlas files name.
     pub(crate) fn named_candidates(
         interner: &Interner,
         vanilla: &VanillaIndex,
@@ -162,28 +152,21 @@ impl<'a> Ctx<'a> {
     }
 }
 
-/// One pack of a comparison: its files, layout, the vanilla client under its `filter.block`, and the views of the
-/// compared formats.
 pub(crate) struct Side<'a> {
     pub(crate) pack: &'a PackInput,
     pub(crate) layout: &'a Layout,
-    /// The vanilla client under the pack's `filter.block`; `None` when a pattern does not compile, which the analysis
-    /// refuses before any comparison: nothing is hidden then, and no sprite resolves.
     layer: Option<VanillaLayer<'a>>,
     vanilla_atlases: Option<VanillaAtlases>,
     atlas_files: BTreeMap<PhysPath, AtlasFile>,
-    /// Each logical path of the pack by its text, so a lookup does not check the path rules again.
     logicals: HashMap<Box<str>, LogicalPath>,
     pub(crate) views: Vec<ViewState>,
 }
 
 pub(crate) struct ViewState {
     pub(crate) format: Format,
-    /// The view's client is the jar's, the same on both sides (`formats`). Another may be any version.
     pub(crate) jar_client: bool,
     pub(crate) view: View,
     atlases: OnceLock<ViewAtlases>,
-    /// `view.files` hashed: memo checks look up every file a memoised resolution asked for.
     files: OnceLock<HashMap<LogicalPath, PhysPath>>,
 }
 
@@ -226,7 +209,6 @@ impl<'a> Side<'a> {
                 .iter()
                 .zip(layout.views_at(&at))
                 .map(|(&(format, jar_client), mut view)| {
-                    // `ViewAtlases` reads palettes as every client version does in a view it is told is unverified.
                     view.verified = jar_client;
                     ViewState {
                         format,
@@ -294,8 +276,6 @@ struct Material {
     force_translucent: bool,
 }
 
-/// One provider of a font, in priority order: a bitmap or space provider with its glyphs, or one whose glyphs are not
-/// decoded here (TrueType, unihex, vanilla's own fonts), compared whole; `filter` the options it needs.
 #[derive(Clone)]
 struct FontEntry {
     glyphs: Rc<HashMap<i32, Desc>>,
@@ -323,7 +303,6 @@ fn filter_is_empty(filter: &Desc) -> bool {
     }
 }
 
-/// A texture's `.mcmeta`: absent, refused by the client's grammar, or its tree with its bytes.
 enum Metadata {
     Absent,
     Unparsable(Digest),
@@ -333,8 +312,6 @@ enum Metadata {
 /// What `SpriteResourceLoader.loadSprite` makes of one texture.
 enum Loaded {
     Texture(Texture),
-    /// Rejected, so the atlas has no such sprite; or metadata whose outcome the oracle does not model, described by
-    /// all of it and every pixel.
     Whole(Desc),
 }
 
@@ -344,8 +321,6 @@ fn rejected() -> Desc {
     out
 }
 
-/// Why a metadata section has no modelled value: the client's codec certainly fails on it, or the oracle does not
-/// know what the codec makes of it.
 enum Verdict {
     Rejected,
     Unknown,
@@ -429,7 +404,6 @@ fn unique_names(node: &Node) -> bool {
     members.iter().all(|member| names.insert(&*member.name))
 }
 
-/// A decoded texture with its animation: frames as `(index, time)` over a grid of frame-sized cells.
 struct Texture {
     digest: Digest,
     image: Arc<Image>,
@@ -441,8 +415,6 @@ struct Texture {
 }
 
 impl Texture {
-    /// The digest of each frame in animation order with its time; consecutive equal frames merge when not
-    /// interpolated, and a texture whose frames are all equal is one digest.
     fn frames(&self, digest: &dyn Fn(i32, i32) -> Arc<str>) -> Desc {
         let columns = (self.image.width / self.frame_width).max(1);
         let mut digests: Vec<Arc<str>> = Vec::new();
@@ -481,7 +453,6 @@ impl Texture {
     }
 }
 
-/// What a model reference was resolved from, to resolve it again where its key differs.
 type From = (String, Atlas, Lock);
 
 type Models = HashMap<(ResourceId, Atlas, Lock), (Desc, Option<Trace>)>;
@@ -492,12 +463,9 @@ pub(crate) struct Resolver<'r> {
     side: &'r Side<'r>,
     state: &'r ViewState,
     models_stitch_their_textures: bool,
-    /// Each model with what resolving it asked, when recording.
     models: RefCell<Models>,
     resolved_from: RefCell<HashMap<String, From>>,
-    /// Each font with what resolving it asked; `None` while it resolves, or when not recording.
     fonts: RefCell<Fonts>,
-    /// Where every query this resolver makes of its view is written down, for the cross-run memo.
     recorder: Option<&'r Recorder>,
     listing: OnceLock<Answer>,
     sprites: OnceLock<Answer>,
@@ -520,7 +488,6 @@ impl<'r> Resolver<'r> {
         }
     }
 
-    /// A resolver that writes every query it makes, with its answer, to `recorder`.
     pub(crate) fn recording(
         ctx: &'r Ctx<'r>,
         side: &'r Side<'r>,
@@ -539,7 +506,6 @@ impl<'r> Resolver<'r> {
         }
     }
 
-    /// The answer `query` has in this view now: what the memo checks a recorded answer against.
     pub(crate) fn answer(&self, query: &Query) -> Answer {
         match query {
             Query::File(logical) => self.file_answer(self.lookup_physical(logical)),
@@ -559,7 +525,6 @@ impl<'r> Resolver<'r> {
         }
     }
 
-    /// `answer(query) == *answer`, without building the answer of a file lookup, which most facts are.
     pub(crate) fn holds(&self, query: &Query, answer: &Answer) -> bool {
         let Query::File(logical) = query else {
             return self.answer(query) == *answer;
@@ -582,8 +547,6 @@ impl<'r> Resolver<'r> {
         }
     }
 
-    /// The content digest of the pack's file at `physical`, whatever the view resolves: what a memo keyed on the
-    /// files a resolution read checks.
     #[cfg(test)]
     pub(crate) fn content(&self, physical: &str) -> Option<Digest> {
         let path = PhysPath::new(physical).ok()?;
@@ -601,7 +564,6 @@ impl<'r> Resolver<'r> {
         }
     }
 
-    /// Every file of the view with its layer and kind: what key enumeration walks.
     fn listing(&self) -> Answer {
         self.listing
             .get_or_init(|| {
@@ -624,7 +586,6 @@ impl<'r> Resolver<'r> {
             .clone()
     }
 
-    /// Every sprite of every atlas of the view: what key enumeration walks.
     fn all_sprites(&self) -> Answer {
         self.sprites
             .get_or_init(|| {
@@ -667,7 +628,6 @@ impl<'r> Resolver<'r> {
         &self.state.view
     }
 
-    /// The model a reference [`Self::resolve`] returned stands for, resolved again.
     pub(crate) fn model_of(&self, digest: &str) -> Desc {
         let from = self.resolved_from.borrow().get(digest).cloned();
         match from {
@@ -676,7 +636,6 @@ impl<'r> Resolver<'r> {
         }
     }
 
-    /// The keys the pack contributes in this view: what it defines or overrides.
     pub(crate) fn keys(&self) -> BTreeSet<String> {
         let mut keys = BTreeSet::new();
         self.note(|| Query::Listing, || self.listing());
@@ -782,7 +741,6 @@ impl<'r> Resolver<'r> {
         keys
     }
 
-    /// The descriptor of `key` in this view, pack over vanilla; `None` when the view has nothing for it.
     pub(crate) fn resolve(&self, key: &str) -> Option<Desc> {
         let mut parts = key.splitn(3, ' ');
         let kind = parts.next()?;
@@ -831,8 +789,6 @@ impl<'r> Resolver<'r> {
         }
     }
 
-    // ---- item definitions, block states, equipment
-
     fn item(&self, node: &Node) -> Desc {
         match &node.value {
             Value::Object(members) => {
@@ -871,8 +827,6 @@ impl<'r> Resolver<'r> {
         let Some(texture) = special.path("texture").as_str() else {
             return out;
         };
-        // Looked up by the type without its namespace while client-rules.json keys carry it: a `minecraft:` type
-        // finds no rule and its texture compares as written.
         let Some(rule) = Id::parse(self.interner(), texture).and_then(|id| {
             self.ctx
                 .rules
@@ -963,7 +917,6 @@ impl<'r> Resolver<'r> {
                         .as_str()
                         .and_then(|value| Id::parse(self.interner(), value))
                 };
-                // By folder, so the readings of several clients merge where they agree.
                 if let Some(id) = id("texture") {
                     let mut by_folder = Desc::object();
                     for (textures, _, untrimmed) in &readings {
@@ -993,7 +946,6 @@ impl<'r> Resolver<'r> {
         out
     }
 
-    /// Where the view's clients read `trim_overrides` textures and palettes, and the layers they draw no trim on.
     fn trim_override_rules(&self) -> Vec<(&FileRule, &FileRule, &[String])> {
         self.clients(|rules| {
             Some((
@@ -1004,18 +956,14 @@ impl<'r> Resolver<'r> {
         })
     }
 
-    /// Where the view's clients read the palette a texture's `.mcmeta` names.
     fn texture_meta_palettes(&self) -> Vec<&FileRule> {
         self.clients(|rules| rules.texture_meta_palettes.then_some(&rules.palettes))
     }
 
-    /// The model element keys the view's clients shade faces by.
     fn element_shade_keys(&self) -> Vec<&str> {
         self.clients(|rules| Some(rules.element_shade.as_str()))
     }
 
-    /// What `read` finds in the rules of the view's client: the jar's; for a view whose client may be any version,
-    /// every distinct answer of every version's.
     fn clients<T: PartialEq + 'r>(&self, read: impl Fn(&'r ClientRules) -> Option<T>) -> Vec<T> {
         if self.state.jar_client {
             return read(&self.ctx.rules).into_iter().collect();
@@ -1031,9 +979,6 @@ impl<'r> Resolver<'r> {
         found
     }
 
-    // ---- models
-
-    /// A resolved model, kept by digest so items sharing it compare it once.
     fn model_ref(&self, value: &str, atlas: Atlas, lock: Lock) -> Desc {
         let Some(id) = Id::parse(self.interner(), value) else {
             return Desc::str(format!("invalid model id {value}"));
@@ -1304,8 +1249,6 @@ impl<'r> Resolver<'r> {
         out
     }
 
-    // ---- sprites and texels
-
     fn lookup(&self, sprite: &Id<'_>, atlases: &[&str]) -> Option<Sprite> {
         atlases
             .iter()
@@ -1332,7 +1275,6 @@ impl<'r> Resolver<'r> {
         })
     }
 
-    /// A whole sprite, as an item model generated from it reads it.
     fn material(&self, material: &Material, atlas: Atlas) -> Desc {
         let mut out = Desc::object();
         let sprite = self
@@ -1397,7 +1339,6 @@ impl<'r> Resolver<'r> {
         let max = |values: &[f64; 4]| values[0].max(values[1]).max(values[2].max(values[3]));
         let x0 = quantize(min(&xs)).floor() as i32;
         let y0 = quantize(min(&ys)).floor() as i32;
-        // Wrapping `i32` arithmetic: a UV far outside the texture must not overflow.
         let x1 = x0.wrapping_add(1).max(quantize(max(&xs)).ceil() as i32);
         let y1 = y0.wrapping_add(1).max(quantize(max(&ys)).ceil() as i32);
         let corners = (0..4)
@@ -1438,7 +1379,6 @@ impl<'r> Resolver<'r> {
         out
     }
 
-    /// A sprite's whole texture: its frames' pixels in animation order, and its metadata.
     fn whole_sprite(&self, sprite: &Sprite) -> Desc {
         let mut out = Desc::object();
         if let Some(loaded) = self.sprite_texture(sprite) {
@@ -1535,7 +1475,6 @@ impl<'r> Resolver<'r> {
         }
     }
 
-    /// A texture's decoded pixels, without its metadata.
     fn decoded(&self, logical: &str) -> Option<(Digest, Arc<Image>)> {
         let (bytes, digest) = self.bytes(logical)?;
         Some((digest, self.ctx.shared.image(digest, &bytes)?))
@@ -1559,7 +1498,6 @@ impl<'r> Resolver<'r> {
                 return Some(Loaded::Whole(out));
             }
         };
-        // The sections beside `animation` stay in the key as canonical JSON, whose doubles must not merge numbers.
         let rest_exact = meta
             .children_at()
             .into_iter()
@@ -1636,15 +1574,12 @@ impl<'r> Resolver<'r> {
         }))
     }
 
-    // ---- fonts
-
     /// `FontManager`: the pack's providers first, then vanilla's for the same id; references inlined.
     fn font_entries(&self, font: &str) -> Rc<[FontEntry]> {
         if let Some((cached, trace)) = self.fonts.borrow().get(font) {
             if let Some(recorder) = self.recorder {
                 match trace {
                     Some(trace) => recorder.reuse(trace),
-                    // A reference cycle: what this font resolves to depends on which font of the cycle came first.
                     None => recorder.poison(),
                 }
             }
@@ -1716,7 +1651,6 @@ impl<'r> Resolver<'r> {
                 }
             }
         }
-        // Vanilla's providers name only vanilla paths, each of which the pack's copy makes a key of its own.
         if logical
             .as_deref()
             .is_some_and(|logical| self.vanilla(logical))
@@ -1804,8 +1738,6 @@ impl<'r> Resolver<'r> {
         glyphs
     }
 
-    /// True if this view replaces any `rendertype_text*` core shader, in which case font sheets are compared strictly
-    /// by raw cell dimensions and pixels.
     fn has_custom_text_shader(&self) -> bool {
         let has = self.view_has_text_shader();
         self.note(|| Query::TextShader, || Answer::of(has));
@@ -1859,8 +1791,6 @@ impl<'r> Resolver<'r> {
         }
         any.then_some(Desc::Array(out))
     }
-
-    // ---- sounds and whole files
 
     fn sound(&self, event: &Id<'_>) -> Option<Desc> {
         let json = self.json(&format!("assets/{}/sounds.json", event.ns))?;
@@ -1947,8 +1877,6 @@ impl<'r> Resolver<'r> {
         Some(Desc::Object(loaded))
     }
 
-    /// A sound file as the client plays it, streamed or loaded whole: its rate, channels and decoded samples; the
-    /// bytes' digest when the client's decoder cannot read it.
     fn heard(&self, bytes: &[u8], digest: Digest) -> Desc {
         let mut out = Desc::object();
         match self.ctx.shared.sound(digest, bytes) {
@@ -1965,7 +1893,6 @@ impl<'r> Resolver<'r> {
         out
     }
 
-    /// The decoded size and texels, as the client's decoder reads them; the bytes' digest when it cannot.
     fn pixels(&self, bytes: &[u8], digest: Digest) -> Desc {
         let mut out = Desc::object();
         match self.ctx.shared.image(digest, bytes) {
@@ -1988,7 +1915,6 @@ impl<'r> Resolver<'r> {
         out
     }
 
-    /// A file at the pack's root, outside every view.
     fn root(&self, path: &str) -> Option<&Blob> {
         let entry = self.root_entry(path);
         self.note(|| Query::Root(path.into()), || root_answer(entry));
@@ -2041,7 +1967,6 @@ impl<'r> Resolver<'r> {
         }
     }
 
-    /// A post effect as written, with the pixels of each texture its passes sample (`inputs[].location`).
     fn post_effect(&self, json: &Node) -> Desc {
         let mut out = Desc::object();
         out.set(
@@ -2062,8 +1987,6 @@ impl<'r> Resolver<'r> {
         out.set("textures", textures);
         out
     }
-
-    // ---- reading
 
     fn physical(&self, logical: &str) -> Option<&'r PhysPath> {
         let physical = self.lookup_physical(logical);
@@ -2110,7 +2033,6 @@ impl<'r> Resolver<'r> {
             || self.vanilla(logical) && self.vanilla_file(logical).is_some()
     }
 
-    /// A file's bytes and content digest: the pack's under this view, else vanilla's unless the pack hides it.
     fn bytes(&self, logical: &str) -> Option<(Blob, Digest)> {
         if let Some(physical) = self.physical(logical) {
             let entry = self.side.pack.files.get(physical)?;
@@ -2160,8 +2082,6 @@ fn root_answer(entry: Option<&packprune_pack::Entry>) -> Answer {
     Answer::digest(entry.map(|entry| ((), digest_of(entry))))
 }
 
-/// A shader as the client's loader and the GLSL compiler read it (`glsl::canonical`: its tokens, every line break and
-/// whether it ends with one), the shader minifier's own check; the bytes' digest when more of the file can be read.
 fn glsl_tokens(bytes: &[u8], digest: Digest) -> Desc {
     let mut out = Desc::object();
     match glsl::canonical(bytes) {
@@ -2174,8 +2094,6 @@ fn glsl_tokens(bytes: &[u8], digest: Digest) -> Desc {
     out
 }
 
-/// A JSON file a JSON reader loads: its bytes without the whitespace between tokens (the JSON minifier's own
-/// check); the bytes' digest when it does not parse.
 fn json_tokens(bytes: &[u8], digest: Digest) -> Desc {
     let mut out = Desc::object();
     match minify::json(bytes) {
@@ -2265,7 +2183,6 @@ pub(crate) fn glyph_key(font: &str, codepoint: i32) -> String {
     format!("glyph {font} U+{codepoint:04X}")
 }
 
-/// The name of a compared view: its format and the overlays each side applies there.
 pub(crate) fn label(format: Format, before: &str, after: &str) -> String {
     let ids = if before == after {
         before.to_owned()
@@ -2284,7 +2201,6 @@ fn sorted(members: &[Member]) -> Vec<(&str, &Node)> {
     sorted
 }
 
-/// An id written with or without its default namespace is the same id.
 fn normalized_id(interner: &Interner, value: &str) -> String {
     match value.strip_prefix("minecraft:") {
         Some(path) if Id::parse(interner, value).is_some_and(|id| id.text() == value) => {
@@ -2425,13 +2341,8 @@ fn float_array(values: &[f32]) -> Desc {
     )
 }
 
-/// True when an element's `rotation` object has angle 0, no `rescale`, a valid axis and 3-component origin, no
-/// blockstate rotation (`lock == Lock::default()`), and exact f32 `(v/16 - o/16) + o/16 == v/16` roundtrip on every
-/// corner of `(from, to)` (matching `FaceBakery.bakeVertex`).
-/// Canonicalizes an element `rotation` object per 26.2 `CuboidModelElement$Deserializer.getRotation`:
-/// - `rescale` defaults to `false`.
-/// - For Euler rotations (`!has("axis") && !has("angle")` and at least one of `x`, `y`, `z`), omitted axes default
-///   to `0.0f` (`GsonHelper.getAsFloat(obj, axis, 0.0f)`).
+/// 26.2 `CuboidModelElement$Deserializer.getRotation`: `rescale` defaults to `false`; an Euler rotation (no `axis`,
+/// no `angle`, some of `x`, `y`, `z`) defaults omitted axes to `0.0f` (`GsonHelper.getAsFloat(obj, axis, 0.0f)`).
 fn canonical_rotation(rotation: &Node) -> Desc {
     let mut desc = canonical_with(rotation, &str::to_lowercase);
     if !rotation.is_object() {
@@ -2453,7 +2364,6 @@ fn canonical_rotation(rotation: &Node) -> Desc {
                 }
             }
         }
-        // Keep a marker if all Euler axes were 0.0 (meaning vertex rounding prevented dropping the whole rotation).
         if !non_zero {
             desc.set("x", Desc::Double(0.0));
         }
@@ -2461,6 +2371,7 @@ fn canonical_rotation(rotation: &Node) -> Desc {
     desc
 }
 
+/// The f32 `(v/16 - o/16) + o/16 == v/16` roundtrip `FaceBakery.bakeVertex` computes on every corner.
 fn is_exact_identity_rotation(rotation: &Node, from: &[f32], to: &[f32], lock: Lock) -> bool {
     if lock != Lock::default() || !rotation.is_object() {
         return false;
@@ -2519,10 +2430,6 @@ fn is_exact_identity_rotation(rotation: &Node, from: &[f32], to: &[f32], lock: L
     true
 }
 
-/// Geometry-based canonical digest of a bitmap font glyph cell: hashes every non-zero RGBA pixel along with its
-/// exact f32 GUI screen-space rectangle `(x0, y0, x1, y1)`. Completely transparent all-zero `[0,0,0,0]` margins are
-/// omitted so lossless top/bottom/right trimming (with exact-scale `height`/`ascent` adjustment) proves equivalent,
-/// while transparent pixels with non-zero RGB still affect the digest.
 fn glyph_geometry_digest(
     image: &Image,
     x0: i32,

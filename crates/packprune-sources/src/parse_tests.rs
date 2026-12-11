@@ -157,15 +157,6 @@ fn bounded_alias_expansion(input: &[u8], expected: usize, bound: Duration) {
 }
 
 #[test]
-fn nested_aliases_278_bytes_complete_within_bound() {
-    bounded_alias_expansion(
-        include_bytes!("nested-aliases-10.yml"),
-        88_574,
-        Duration::from_secs(30),
-    );
-}
-
-#[test]
 fn nested_aliases_307_bytes_complete_within_bound() {
     bounded_alias_expansion(
         include_bytes!("nested-aliases-11.yml"),

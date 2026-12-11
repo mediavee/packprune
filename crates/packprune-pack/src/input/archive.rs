@@ -17,7 +17,6 @@ pub(super) fn read(
         })?
         .into_iter()
         .collect();
-    // Hashing dominates, so it runs in parallel; the collected order is the sorted one, so the first error is stable.
     let entries: Vec<_> = inflated
         .into_par_iter()
         .map(|(name, bytes)| {

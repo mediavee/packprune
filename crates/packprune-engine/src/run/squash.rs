@@ -1,8 +1,6 @@
-//! The drop-in's failure matrix: whatever fails after the settings and the input were accepted, a pack goes out,
-//! never one built from input packprune could not prove. The optimised run first; when its passes, their proof, the
-//! file optimisers or its self-check fail, the same run with no pass (the pruned pack, self-checked); when the
-//! analysis fails, or the pruned run too, the validated input as it is. A write error fails the drop-in: the
-//! fallback would hit the same disk.
+//! The drop-in's failure matrix: once the settings and the input are accepted, a pack always ships, never one packprune
+//! could not prove: the optimised run, else the same run with no pass, else the validated input as it is. A write
+//! error fails the drop-in: a fallback would hit the same disk.
 
 use std::any::Any;
 use std::io;
@@ -161,7 +159,6 @@ pub(crate) fn squash_with(
     }
 }
 
-/// One run with a panic caught as its failure, and the step it stopped at.
 fn attempt(request: &Request, seams: &Seams<'_>) -> Result<Summary, (Step, RunError)> {
     let progress = Progress::default();
     match catch_unwind(AssertUnwindSafe(|| {

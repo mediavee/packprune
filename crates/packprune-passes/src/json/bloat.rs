@@ -8,14 +8,12 @@ use rayon::prelude::*;
 use super::kind;
 use crate::no_options;
 
-/// Root keys of a model no client reads: `CuboidModel$Deserializer` (26.2) asks the root object only for `parent`,
-/// `elements`, `textures`, `ambientocclusion`, `display` and `gui_light`, older clients also for `overrides`. Of
-/// what Blockbench's Java model export writes, `credit` and `groups` are its own; `__comment` is the comment key of
-/// the vanilla models. Other unread keys may be a mod's (`render_type`) and stay.
+/// `CuboidModel$Deserializer` (26.2) reads only `parent`, `elements`, `textures`, `ambientocclusion`, `display` and
+/// `gui_light` at the root, older clients also `overrides`. `credit` and `groups` are Blockbench's, `__comment` the
+/// vanilla models'; other unread keys may be a mod's (`render_type`) and stay.
 const KEYS: [&str; 3] = ["credit", "groups", "__comment"];
 
-/// Removes bloat keys from models, at their root only: deeper, a key is a texture slot or a
-/// face direction to the client, so removing it is not provably invisible.
+/// Root only: deeper, a key is a texture slot or a face direction to the client.
 pub(crate) struct BloatKeys;
 
 impl Pass for BloatKeys {
@@ -63,8 +61,6 @@ impl Pass for BloatKeys {
     }
 }
 
-/// `json` without its root's bloat keys, every other byte kept, and how many it removed; `None` when it has none or
-/// is not one strict JSON object whose members can be cut out.
 #[cfg(test)]
 pub(crate) fn debloat(json: &[u8]) -> Option<(Vec<u8>, usize)> {
     let root = json::parse(json).ok()?;
@@ -82,7 +78,6 @@ fn debloat_node(json: &[u8], root: &Node) -> Option<(Vec<u8>, usize)> {
         .iter()
         .map(|member| member.name_span.start as usize..member.node.span.end as usize)
         .collect();
-    // A repeated name is one member spanning its first name to its last value: between them is more than a colon.
     let whole = members.iter().all(|member| {
         json[member.name_span.end as usize..member.node.span.start as usize]
             .trim_ascii()
@@ -97,8 +92,6 @@ fn debloat_node(json: &[u8], root: &Node) -> Option<(Vec<u8>, usize)> {
         return None;
     }
     let mut splices = Vec::new();
-    // Up to the next member's name for a member followed by a kept one; from the end of the last kept member for the
-    // trailing run, so its comma goes with it.
     let last_kept = bloat.iter().rposition(|&bloat| !bloat);
     for (index, span) in spans.iter().enumerate() {
         if !bloat[index] {

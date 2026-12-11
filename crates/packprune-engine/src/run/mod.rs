@@ -1,8 +1,3 @@
-//! The `optimise` run: read, analyse with the usage sources, prune; the lossless passes, a re-prune and the strict
-//! oracle; the lossy passes, a re-prune and the oracle as measured loss; the file optimisers through
-//! the content cache; the zip written beside the output, read back, self-checked and compared by the oracle with what
-//! the file optimisers were given, then published. A failed step writes nothing.
-
 mod cache;
 mod encode;
 mod expect;
@@ -60,10 +55,8 @@ pub use tools::{Diff, DiffRequest, SelfTest, diff, self_test};
 /// The located differences an error or a verdict lists.
 const LISTED: usize = 20;
 
-/// One `optimise` run.
 #[derive(Clone, Debug)]
 pub struct Request {
-    /// Pack directory or zip.
     pub input: Utf8PathBuf,
     /// The zip to write; replaced only once the run passed.
     pub output: Utf8PathBuf,
@@ -81,7 +74,6 @@ pub struct Request {
     pub expect: Option<Expected>,
 }
 
-/// Where the content cache lives and the size eviction brings it down to.
 #[derive(Clone, Debug)]
 pub struct CacheAt {
     pub dir: Utf8PathBuf,
@@ -175,7 +167,6 @@ fn bullets(lines: &[String]) -> String {
     shown.join("\n")
 }
 
-/// One oracle comparison: its counts, its located differences, and its wall time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Verdict {
     pub views: u32,
@@ -185,18 +176,15 @@ pub struct Verdict {
     pub millis: u128,
 }
 
-/// Files and their bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Count {
     pub files: usize,
     pub bytes: u64,
 }
 
-/// What a run did, for the command to print.
 #[derive(Clone, Debug)]
 pub struct Summary {
     pub output: Utf8PathBuf,
-    /// The written pack.
     pub kept: Count,
     pub written: Written,
     /// What the first prune left out.
@@ -211,7 +199,6 @@ pub struct Summary {
     /// The oracle after the lossy passes, their measured loss; `None` when they changed nothing.
     pub loss: Option<Verdict>,
     pub optimisers: Vec<OptimiserReport>,
-    /// What lossy file optimisers measured.
     pub optimiser_loss: Vec<LossRecord>,
     /// The strict oracle between the pack the file optimisers were given and what the lossless ones made of it, the
     /// zip as written when no lossy optimiser changed a file; `None` when they changed no byte.
@@ -253,7 +240,6 @@ pub fn optimise(request: &Request) -> Result<Summary, RunError> {
     execute_staged(request, &seams, &Progress::default())
 }
 
-/// A run with no report files.
 #[cfg(test)]
 fn execute(request: &Request, registry: &Registry, reprune: Reprune) -> Result<Summary, RunError> {
     let seams = Seams {
@@ -734,11 +720,9 @@ fn prove_zip(
     })
 }
 
-/// What [`prove_zip`] found.
 struct ZipProofs {
     on_zip: Option<Verdict>,
     zip_loss: Option<Verdict>,
-    /// The oracle memo's bytes.
     memo: Option<Vec<u8>>,
 }
 
@@ -752,7 +736,6 @@ fn own_dirs(request: &Request, reports: Option<&ReportsAt>) -> Vec<Utf8PathBuf> 
         .collect()
 }
 
-/// What `custom = { force_include = true }` asks of a run.
 struct ForceIncluded {
     /// A usage source naming each file of no known kind by path: like a keep-list entry, each is a root of every
     /// analysis of the run, with what it references, and a pass may not move it.
@@ -850,7 +833,6 @@ fn ignored_notes(
         .collect()
 }
 
-/// `state` re-pruned, what it dropped added to `repruned` with its size.
 fn reprune_with(
     cx: &Context<'_>,
     reprune: Reprune,
@@ -931,7 +913,6 @@ fn lossless_changers(
         .collect()
 }
 
-/// `pack` holds exactly these paths with these contents.
 fn same_digests(digests: &BTreeMap<PhysPath, Digest>, pack: &PackInput) -> bool {
     digests.len() == pack.files.len()
         && digests
@@ -990,7 +971,6 @@ fn guard_output(input: &Utf8Path, output: &Utf8Path) -> Result<(), RunError> {
     guard(input, output, "output")
 }
 
-/// `path` (a `what`) is none of: the input, inside it, around it.
 pub fn guard(input: &Utf8Path, path: &Utf8Path, what: &str) -> Result<(), RunError> {
     let input = input
         .canonicalize_utf8()

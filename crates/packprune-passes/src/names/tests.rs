@@ -492,7 +492,6 @@ fn short_names_mode_all_renames_long_custom_paths_and_preserves_item_prefix() {
     .unwrap();
     assert!(!result.state.pack.files.contains_key(&phys(long_tex)));
     assert!(!result.state.pack.files.contains_key(&phys(long_model)));
-    // Must preserve the `item/` prefix on the renamed item sprite so solidify semantics stay intact.
     assert!(
         result
             .state

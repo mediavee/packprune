@@ -1,5 +1,3 @@
-//! The published schema against the registry and against what the config load accepts.
-
 use camino::{Utf8Path, Utf8PathBuf};
 use packprune_pass::Loss;
 use serde_json::Value;
@@ -14,7 +12,6 @@ fn validator() -> jsonschema::Validator {
     jsonschema::validator_for(&schema()).expect("the published schema compiles")
 }
 
-/// The schema's verdict on a config, with its errors when it refuses.
 fn schema_verdict(validator: &jsonschema::Validator, text: &str) -> Result<(), String> {
     let table: toml::Table = toml::from_str(text).expect("valid TOML");
     let instance = serde_json::to_value(table).expect("TOML is JSON");
@@ -87,7 +84,6 @@ fn accepts_every_bench_and_fixture_config() {
     assert!(checked >= 12, "only {checked} configs found");
 }
 
-/// Each table is judged the same by the schema and by the config load, which reads it with the code that runs it.
 #[test]
 fn agrees_with_the_config_load() {
     const HEAD: &str = "version = 2\n";

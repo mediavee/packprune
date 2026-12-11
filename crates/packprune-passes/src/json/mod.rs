@@ -1,5 +1,3 @@
-//! The JSON stage: shortest numbers, bloat keys out of models, and the files no client reads.
-
 mod bloat;
 mod short;
 mod unread;

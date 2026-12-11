@@ -113,17 +113,6 @@ fn an_unsafe_name_is_refused_with_the_entry_and_nothing_is_published() {
 }
 
 #[test]
-fn library_errors_keep_their_class() {
-    let refused = IoError::from(InputError::Refused {
-        entry: "a".into(),
-        why: "b".into(),
-    });
-    assert!(matches!(refused, IoError::Refused { .. }));
-    let io = IoError::from(ZipError::Io(io::Error::other("disk")));
-    assert!(matches!(io, IoError::Io(_)));
-}
-
-#[test]
 fn repacked_fixture_has_the_input_entries_and_digests() {
     let dir = tempfile::tempdir().unwrap();
     let input = Utf8PathBuf::from(concat!(

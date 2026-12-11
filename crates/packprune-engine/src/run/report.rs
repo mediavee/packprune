@@ -1,6 +1,3 @@
-//! What a run hands to the report files and the budgets: the analysis of the input, the client's memory for the input
-//! and the output, and the check of `[budgets]`.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
@@ -22,7 +19,6 @@ use super::{
     limits, own_dirs, timed,
 };
 
-/// A file's name and SHA-256, as `report.json` lists an input.
 fn hashed(path: &Utf8Path) -> Result<Input, RunError> {
     let sha256 = reports::sha256(path.as_std_path()).map_err(|error| {
         RunError::Io(std::io::Error::new(
@@ -36,7 +32,6 @@ fn hashed(path: &Utf8Path) -> Result<Input, RunError> {
     })
 }
 
-/// The analysis of the input pack, as `report.json` and `graph.json` list it.
 pub(super) fn analysis(
     input: &Utf8Path,
     inputs: &VanillaInputs,
@@ -72,7 +67,6 @@ pub(super) fn cost(
     .client_view()
 }
 
-/// The budgets of the config in this crate's own type.
 pub(super) fn budgets_of(configured: &ConfiguredBudgets) -> Budgets {
     Budgets {
         zip_bytes: configured.zip_bytes,
@@ -145,7 +139,6 @@ pub(super) fn run_cost(
     (input.is_some() || output.is_some()).then_some(RunCost { input, output })
 }
 
-/// What the first prune left out per reason, from the status the analysis gave each file.
 pub(super) fn dropped(first: &BTreeSet<PhysPath>, reached: &Reached) -> Vec<Dropped> {
     let mut by_reason: BTreeMap<&str, (usize, u64)> = BTreeMap::new();
     for path in first {
@@ -164,7 +157,6 @@ pub(super) fn dropped(first: &BTreeSet<PhysPath>, reached: &Reached) -> Vec<Drop
         .collect()
 }
 
-/// What the passes left nothing reaching, dropped with them.
 pub(super) fn reprune_line(repruned: &BTreeMap<PhysPath, u64>) -> Option<Dropped> {
     (!repruned.is_empty()).then(|| Dropped {
         reason: "reprune".into(),

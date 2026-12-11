@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# A dated nightly keeps sanitizer builds reproducible beside the stable PR gate.
+# Runs every cargo-fuzz target for 60 seconds. A dated nightly keeps the sanitizer builds reproducible beside the
+# stable PR gate.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

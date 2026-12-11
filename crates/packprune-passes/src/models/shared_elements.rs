@@ -23,8 +23,6 @@ fn base36_hash(digest: &[u8]) -> String {
     String::from_utf8(out.to_vec()).expect("ASCII")
 }
 
-/// Factors repeated `elements` arrays across models into shared generated parent models (`packprune:e/<hash>`),
-/// chaining any existing `parent` cleanly (`child -> shared -> old_parent`).
 pub struct SharedElements;
 
 impl Pass for SharedElements {
@@ -53,7 +51,6 @@ impl Pass for SharedElements {
                 if !elements.is_array() || elements.size() == 0 {
                     return None;
                 }
-                // Skip models whose parent is missing/non-string when present, or a builtin model.
                 let parent = match model.json.get("parent") {
                     None => None,
                     Some(node) => {
@@ -148,8 +145,6 @@ impl Pass for SharedElements {
             let old_parent_field_len = existing_parent
                 .as_ref()
                 .map_or(0, |p| "\"parent\":\"\"".len() + p.len());
-            // Account for the zip central/local header overhead (~110 bytes) of adding a new file so we only factor
-            // when it genuinely shrinks the archive.
             let overhead = if exists { 0 } else { file.len() as i64 + 110 };
             let per_child =
                 ELEMENTS_FIELD_LEN as i64 + block.len() as i64 + old_parent_field_len as i64

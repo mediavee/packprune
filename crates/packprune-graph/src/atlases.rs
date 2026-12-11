@@ -1,8 +1,5 @@
-//! The sprites of the client's atlases under one view, each with the texture files it is built from and the pack
-//! atlas file that defined it. Sources run in order, vanilla's first, then the pack's, as the client stacks them; a
-//! later sprite of the same id replaces an earlier one and `filter` removes what came before it.
-//!
-//! Public for the oracle, which resolves sprites as the graph does.
+//! Atlas sources run in order, vanilla's first, then the pack's, as the client stacks them; a later sprite of the same
+//! id replaces an earlier one and `filter` removes what came before it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -20,18 +17,14 @@ use crate::json::{id_parts, type_name, unescape};
 pub use crate::walk::VanillaLayer;
 use crate::{RawRef, Role, tokenize};
 
-/// The input reasons of a palette as a client of another version than the jar's would read it: a view whose client may
-/// be any version reads it from every version's place.
 pub(crate) const OTHER_PALETTE_KEY: &str = "atlas.palette_key.other_version";
 pub(crate) const OTHER_PALETTE: &str = "atlas.palette.other_version";
 
-/// A palette id as written: the file it names depends on the client (`ClientRules::palettes`).
 type PaletteId = (Box<str>, Box<str>);
 
 /// A `filter` pattern: `None` matches everything; a pattern that does not compile fails the atlas that holds it.
 type Filter = Option<Result<JavaPattern, PatternError>>;
 
-/// One decoded atlas source.
 #[derive(Debug)]
 pub(crate) enum Source {
     Directory {
@@ -46,7 +39,6 @@ pub(crate) enum Source {
         namespace: Filter,
         path: Filter,
     },
-    /// `regions`: each sprite's region as the source writes it, with the divisors, so a change to one shows.
     Unstitch {
         texture: Arc<str>,
         sprites: Vec<ResourceId>,
@@ -67,7 +59,6 @@ pub struct AtlasFile {
     pub(crate) invalid: Vec<Box<str>>,
 }
 
-/// A texture file a sprite is built from, and the source kind that names it (`atlas.single`, `atlas.directory`...).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpriteInput {
     pub logical: Arc<str>,
@@ -83,7 +74,6 @@ pub struct Sprite {
     pub region: Box<str>,
 }
 
-/// The tokens of one source of an atlas file, under its `/sources/<seg>` pointer.
 pub(crate) struct AtlasSource<'t> {
     pub at: &'t str,
     tokens: Vec<&'t RawRef>,
@@ -124,7 +114,6 @@ impl<'t> AtlasSource<'t> {
     }
 }
 
-/// The sources of an atlas file's tokens, in order: one source's tokens are consecutive.
 pub(crate) fn atlas_sources<'t>(tokens: &[&'t RawRef]) -> Vec<AtlasSource<'t>> {
     let mut sources: Vec<AtlasSource<'t>> = Vec::new();
     for token in tokens {
@@ -293,7 +282,6 @@ impl AtlasFile {
     }
 }
 
-/// The textures directory sources list, sorted by their path under `textures/` so a folder is one range.
 #[derive(Debug, Default)]
 pub(crate) struct Textures {
     entries: Vec<(Box<str>, Box<str>, Arc<str>)>,
@@ -311,7 +299,6 @@ impl Textures {
         Self { entries }
     }
 
-    /// Textures whose path under `textures/` starts with `inside`.
     fn under<'a>(
         &'a self,
         inside: &'a str,
@@ -323,14 +310,10 @@ impl Textures {
     }
 }
 
-/// What every view's atlases start from: the vanilla textures the pack's `filter.block` leaves, and each atlas the
-/// jar defines with vanilla's file for it when the filter leaves that file. Built once per run.
 #[derive(Debug)]
 pub struct VanillaAtlases {
     textures: Textures,
-    /// Atlas id, its logical path, vanilla's file.
     atlases: Vec<(Box<str>, String, Option<Arc<AtlasFile>>)>,
-    /// Where the jar's client reads palettes, then where other client versions do.
     palettes: FileRule,
     other_palettes: Vec<FileRule>,
 }
@@ -345,7 +328,6 @@ impl VanillaAtlases {
         Self::with_layer(cx, &VanillaLayer::new(vanilla, filters)?)
     }
 
-    /// [`Self::new`] over a layer the caller already built.
     pub fn with_layer(cx: &RunCx, layer: &VanillaLayer<'_>) -> Result<Self, PatternError> {
         let vanilla = layer.index;
         let textures = Textures::new(
@@ -384,7 +366,6 @@ impl VanillaAtlases {
         })
     }
 
-    /// Each atlas id the client loads, with the logical path of its file.
     pub fn atlas_files(&self) -> impl Iterator<Item = (&str, &str)> {
         self.atlases
             .iter()
@@ -392,19 +373,15 @@ impl VanillaAtlases {
     }
 }
 
-/// The atlases of one view.
 #[derive(Debug, Default)]
 pub struct ViewAtlases {
     sprites: BTreeMap<Box<str>, HashMap<ResourceId, Sprite>>,
-    /// The pack's atlas files the jar has no atlas for, run in an unverified view: another version may load them.
     others: BTreeSet<PhysPath>,
 }
 
 impl ViewAtlases {
-    /// `pack_atlas` decodes the pack's atlas file at a physical path of `view`. A `filter` pattern that does not
-    /// compile fails the build, as it fails the client. A verified view reads palettes as the jar's client; an
-    /// unverified one, whose client may be of any version, as every version does, and it also runs the pack's
-    /// `minecraft:` atlas files the jar has no atlas for.
+    /// A `filter` pattern that does not compile fails the build, as it fails the client. An unverified view reads
+    /// palettes as every client version does and also runs the pack's `minecraft:` atlas files the jar lacks.
     pub fn build<'a>(
         cx: &RunCx,
         vanilla: &VanillaAtlases,
@@ -490,17 +467,14 @@ impl ViewAtlases {
         Ok(atlases)
     }
 
-    /// True for a pack atlas file the jar has no atlas for: what it names is looked up, missing in no view.
     pub(crate) fn is_other(&self, physical: &PhysPath) -> bool {
         self.others.contains(physical)
     }
 
-    /// The atlas ids the client loads.
     pub fn atlas_ids(&self) -> impl Iterator<Item = &str> {
         self.sprites.keys().map(|atlas| &**atlas)
     }
 
-    /// Every sprite of `atlas`, vanilla's and the pack's, by id text.
     pub fn sprites(&self, atlas: &str, interner: &Interner) -> Vec<(String, &Sprite)> {
         let mut sprites: Vec<(String, &Sprite)> = self
             .sprites
@@ -522,7 +496,6 @@ impl ViewAtlases {
             .map_or(&[], |sprite| &sprite.inputs)
     }
 
-    /// The inputs of every sprite of `atlas` whose id `test` accepts.
     pub(crate) fn matching(
         &self,
         atlas: &str,
@@ -548,7 +521,6 @@ impl ViewAtlases {
             .collect()
     }
 
-    /// Every texture an atlas loads, with the atlases that load it.
     pub(crate) fn loaded(&self) -> Loaded {
         let mut loaded: Loaded = BTreeMap::new();
         for (atlas, sprites) in &self.sprites {
@@ -563,10 +535,8 @@ impl ViewAtlases {
     }
 }
 
-/// Every texture an atlas loads, with the atlases that load it.
 pub(crate) type Loaded = BTreeMap<Arc<str>, BTreeSet<Box<str>>>;
 
-/// The palette rules a view reads, each with the reasons of the palette key's input and of a permutation's.
 type PaletteRules<'r> = [(&'r FileRule, &'static str, &'static str)];
 
 fn run(
@@ -609,7 +579,6 @@ fn run(
                 sprites.insert(*id, sprite(vec![input(texture, "atlas.single")], ""));
             }
             Source::Filter { namespace, path } => {
-                // `check` ran before: every pattern here compiled.
                 let test = |pattern: &Filter, text: &str| match pattern {
                     None => true,
                     Some(regex) => regex.as_ref().is_ok_and(|regex| regex.find(text)),

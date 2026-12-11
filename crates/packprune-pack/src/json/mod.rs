@@ -1,12 +1,6 @@
-//! JSON: a spanned tokenizer with Jackson's strict default grammar and an in-place splice that changes the named
-//! byte ranges and keeps every other byte.
-//!
-//! The 26.2 client is not more lenient where packs put JSON: models, blockstates, items, atlases, equipment,
-//! post effects, particles, `sounds.json` and every `.mcmeta` go through Gson with `Strictness.STRICT`
-//! (`net.minecraft.util.StrictJsonParser.parse`, `GsonHelper.parse`/`fromJson`), so comments, trailing commas and
-//! unquoted names fail there. Only fonts (`FontManager.GSON.fromJson`) and lang files (`Language.loadFromJson`, a
-//! default `Gson`) read leniently, with the grammar of `lenient.rs`. A file the strict grammar refuses is invalid and
-//! kept as it is.
+//! A spanned JSON tokenizer with Jackson's strict grammar, and splices that change named byte ranges and keep the rest.
+//! The 26.2 client reads pack JSON and every `.mcmeta` with Gson `Strictness.STRICT` (`StrictJsonParser.parse`,
+//! `GsonHelper.parse`); only fonts and lang files read leniently (`lenient.rs`). A file strict refuses is kept as is.
 
 use std::borrow::{Borrow, Cow};
 use std::collections::BTreeMap;
@@ -52,7 +46,6 @@ pub fn push_segment(out: &mut String, name: &str) {
     }
 }
 
-/// The text of one escaped pointer segment.
 pub fn unescape_segment(segment: &str) -> String {
     segment.replace("~1", "/").replace("~0", "~")
 }
@@ -216,16 +209,15 @@ pub fn edit(
         .unwrap_or(0);
     let mut splices = Vec::new();
     let mut found = 0;
-    // Per open object: whether it has a member, so an added field needs a comma before it.
-    let mut members: Vec<bool> = Vec::new();
+    let mut has_member: Vec<bool> = Vec::new();
     let mut ptr = String::new();
     visit(json, |token, path| match token.kind {
         TokenKind::Name => {
-            if let Some(last) = members.last_mut() {
+            if let Some(last) = has_member.last_mut() {
                 *last = true;
             }
         }
-        TokenKind::StartObject => members.push(false),
+        TokenKind::StartObject => has_member.push(false),
         TokenKind::String if !strings.is_empty() && path.depth() <= max_string_depth => {
             path.write_pointer(&mut ptr);
             if let Some(value) = strings.get(ptr.as_str()) {
@@ -237,7 +229,7 @@ pub fn edit(
             }
         }
         TokenKind::EndObject => {
-            let populated = members.pop().unwrap_or(false);
+            let populated = has_member.pop().unwrap_or(false);
             if !fields.is_empty() && path.depth() <= max_field_depth {
                 path.write_pointer(&mut ptr);
                 if let Some(added) = fields.get(ptr.as_str()) {
@@ -269,7 +261,6 @@ pub fn edit(
     Ok(splice(json, splices))
 }
 
-/// One file target for [`edit_many`].
 pub struct EditItem<'a, K> {
     pub key: K,
     pub bytes: &'a [u8],

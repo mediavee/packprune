@@ -11,7 +11,6 @@ use crate::PhysPath;
 #[cfg(not(unix))]
 pub(super) use super::portable::PortableRoot as Root;
 
-/// Where the files of a walked directory are opened from.
 pub(super) trait Opener: Sync {
     /// Opens a regular file of `size` bytes; a link, a special file or another size is refused by name.
     fn open_regular(&self, path: &PhysPath, size: u64) -> Result<File, InputError>;

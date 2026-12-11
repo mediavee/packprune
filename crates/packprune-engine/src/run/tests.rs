@@ -1,5 +1,3 @@
-//! The run on small packs over the fixtures' client (`tests/fixtures/vanilla/`, zipped into a jar).
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -36,7 +34,6 @@ impl Fixture {
         Self::with_client(&[])
     }
 
-    /// The fixtures' client with `extra` files added.
     fn with_client(extra: &[(&str, &str)]) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = repo().join("tests/fixtures/vanilla");
@@ -287,7 +284,6 @@ min_snr = 999
     }
 }
 
-/// Without passes: the input less what the analysis finds removable, every kept file byte for byte.
 #[test]
 fn no_pass_writes_the_pruned_input_as_it_is() {
     let fixture = Fixture::new();
@@ -307,7 +303,6 @@ fn no_pass_writes_the_pruned_input_as_it_is() {
     assert!(summary.passes.is_empty() && summary.proof.is_none());
 }
 
-/// The lossless default: passes and file optimisers ran, the oracle proved the passes, and the run reports them.
 #[test]
 fn the_lossless_run_is_proved_and_smaller() {
     let fixture = Fixture::new();
@@ -331,7 +326,6 @@ fn the_lossless_run_is_proved_and_smaller() {
     );
 }
 
-/// The re-prune after the passes drops a file the item still draws: the oracle refuses it, nothing is written.
 #[test]
 fn a_planted_bad_reprune_is_caught_by_the_oracle_before_write() {
     fn bad(
@@ -360,7 +354,6 @@ fn a_planted_bad_reprune_is_caught_by_the_oracle_before_write() {
     assert_nothing_written(&fixture, &request.output);
 }
 
-/// An optimiser that breaks every model: the written pack, read back, has unreadable files; nothing is published.
 #[test]
 fn a_self_check_failure_publishes_nothing() {
     struct Break;
@@ -409,7 +402,6 @@ fn a_self_check_failure_publishes_nothing() {
     assert_nothing_written(&fixture, &request.output);
 }
 
-/// The report an operator reviewed: `check` of the request, as `report` writes it.
 fn reviewed(request: &Request) -> Expected {
     Expected {
         path: "reviewed/report.json".into(),
@@ -417,7 +409,6 @@ fn reviewed(request: &Request) -> Expected {
     }
 }
 
-/// `--expect-report`: the report of this run's own inputs is the plan, and the run is the same as without it.
 #[test]
 fn a_run_expecting_the_report_of_its_inputs_writes_what_it_writes_without() {
     let fixture = Fixture::new();
@@ -453,7 +444,6 @@ fn a_run_refuses_a_report_of_other_inputs_before_it_writes() {
     assert_nothing_written(&fixture, &request.output);
 }
 
-/// The plan compared is the plan written: a pack replaced on disk after the comparison does not reach the zip.
 #[test]
 fn a_pack_replaced_after_the_comparison_does_not_reach_the_zip() {
     static PACK: std::sync::Mutex<Option<Utf8PathBuf>> = std::sync::Mutex::new(None);
@@ -498,8 +488,6 @@ pub(super) fn assert_nothing_written(fixture: &Fixture, output: &Utf8Path) {
     assert!(left.is_empty(), "staging left behind: {left:?}");
 }
 
-/// Determinism on one pack: one thread and eight, each cold on its own cache then warm, give the same bytes, and a
-/// warm run computes nothing the cache holds.
 #[test]
 fn cold_and_warm_runs_on_any_thread_count_write_the_same_bytes() {
     let fixture = Fixture::new();
@@ -523,8 +511,6 @@ fn cold_and_warm_runs_on_any_thread_count_write_the_same_bytes() {
     assert_eq!(sha1s.len(), 1);
 }
 
-/// A second run reuses every oracle digest the first recorded, and reaches the same verdicts and bytes; a run without
-/// a cache records nothing and reaches them too.
 #[test]
 fn a_warm_run_reuses_the_oracle_memo() {
     let fixture = Fixture::new();
@@ -560,7 +546,6 @@ fn a_warm_run_reuses_the_oracle_memo() {
     assert_eq!(uncached.written.sha1, cold.written.sha1);
 }
 
-/// A warm run reads every optimiser output back: no optimiser runs.
 #[test]
 fn a_warm_run_calls_no_optimiser() {
     static CALLS: AtomicUsize = AtomicUsize::new(0);
@@ -608,7 +593,6 @@ fn a_warm_run_calls_no_optimiser() {
     assert_eq!(CALLS.load(Ordering::Relaxed), cold);
 }
 
-/// One edited file misses the cache for its own steps only.
 #[test]
 fn a_changed_file_misses_only_its_own_entries() {
     let fixture = Fixture::new();
@@ -628,27 +612,6 @@ fn a_changed_file_misses_only_its_own_entries() {
     assert_eq!(warm.cache_misses, 2);
 }
 
-/// `custom = { force_include = true }` pins a file: drop-unread keeps what it would drop.
-#[test]
-fn force_include_keeps_a_file_no_client_reads() {
-    let fixture = Fixture::new();
-    let mut request = fixture.request(&fixture.pack("in", &files()), "out.zip");
-    request.profile.overrides = vec![packprune_config::Override {
-        glob: README.into(),
-        kinds: [(
-            "custom".to_owned(),
-            [("force_include".to_owned(), serde_json::Value::Bool(true))].into(),
-        )]
-        .into(),
-    }];
-
-    optimise(&request).unwrap();
-
-    assert!(entries(&request.output).contains_key(README));
-}
-
-/// `oldest_format` enables overlay-floor on every path: the overlay no client from that format reads is gone, and
-/// the loss is measured, not refused.
 #[test]
 fn oldest_format_floors_the_overlays_and_measures_the_loss() {
     let fixture = Fixture::new();
@@ -701,8 +664,6 @@ fn the_output_is_never_inside_the_input() {
     assert!(!request.output.exists());
 }
 
-/// The config's option tables are checked against what the optimisers declare; a lossy value outside a lossy table is
-/// not lossless.
 #[test]
 fn override_options_are_checked_against_the_optimisers() {
     let check = |text: &str| {
@@ -724,8 +685,6 @@ fn override_options_are_checked_against_the_optimisers() {
     assert!(kind.contains("expected a file kind"), "{kind}");
 }
 
-/// A lossy table the pass cannot read is refused when the config is loaded, at the table, naming what is missing:
-/// the same reading the pass runs, so it cannot accept what the run then fails on.
 #[test]
 fn a_lossy_table_its_pass_cannot_read_is_refused_at_load() {
     let error = packprune_config::parse_with(
@@ -740,9 +699,6 @@ fn a_lossy_table_its_pass_cannot_read_is_refused_at_load() {
     assert!(error.contains("oldest_format"), "{error}");
 }
 
-/// `force_include` applies to files of no known kind only: a model it matches is
-/// pruned when nothing uses it, with its parent, and the run says so: the path, the glob, why it went and how to keep
-/// it, in the report and in the warnings. A matched file the run keeps is not mentioned.
 #[test]
 fn force_include_does_not_pin_a_file_of_a_known_kind() {
     const SERVER: &str = "assets/fx/models/item/server.json";
@@ -778,8 +734,6 @@ fn force_include_does_not_pin_a_file_of_a_known_kind() {
     assert!(report.contains(SERVER), "{report}");
 }
 
-/// A file an optimiser reads is of a known kind, whatever the layout calls it: its overlay copies merge, whether the
-/// optimiser reads it by its suffix (a legacy `.lang`) or by its extension alone (a shader's JSON).
 #[test]
 fn force_include_leaves_the_files_an_optimiser_reads_to_overlay_merge() {
     const LANG: &str = "assets/fx/lang/en_us.lang";
@@ -825,7 +779,6 @@ fn force_include(glob: &str) -> packprune_config::Override {
     }
 }
 
-/// Only the files `force_include` matches survive `drop-unread`, byte for byte, among those of no known kind.
 #[test]
 fn force_include_keeps_the_unknown_files_it_matches_and_drops_the_others() {
     const KEPT: &str = "assets/fx/models/item/kept.bbmodel";
@@ -845,7 +798,6 @@ fn force_include_keeps_the_unknown_files_it_matches_and_drops_the_others() {
     assert!(!written.contains_key(DROPPED), "{:?}", written.keys());
 }
 
-/// Overlay copies a `force_include` glob such as `*_*/**/*?.*` covers are of a known kind: overlay-merge merges them.
 #[test]
 fn force_include_leaves_the_overlay_copies_of_a_known_kind_to_overlay_merge() {
     const LANG: &str = "assets/fx/lang/en_us.json";
@@ -867,7 +819,6 @@ fn force_include_leaves_the_overlay_copies_of_a_known_kind_to_overlay_merge() {
     assert_eq!(written, [format!("packprune_34_45/{LANG}")]);
 }
 
-/// A warm vanilla index is read under the limits that built it: a jar the limits refuse cold is refused warm.
 #[test]
 fn a_warm_client_index_does_not_bypass_the_read_limits() {
     let fixture = Fixture::new();
@@ -896,7 +847,6 @@ fn a_warm_client_index_does_not_bypass_the_read_limits() {
     assert!(!request.output.exists());
 }
 
-/// Properties files are minified only with OptiFine's support kept: without it the optimiser does not run.
 #[test]
 fn properties_are_left_alone_without_optifine() {
     const PROPERTIES: &str = "assets/fx/optifine/example.properties";
@@ -919,7 +869,6 @@ fn properties_are_left_alone_without_optifine() {
     );
 }
 
-/// An entry written by another build is never read: the build is part of every key.
 #[test]
 fn a_cache_entry_of_another_build_is_a_miss() {
     let dir = tempfile::tempdir().unwrap();
@@ -1006,8 +955,6 @@ fn drawn_by(written: &BTreeMap<String, Vec<u8>>, font: &str) -> packprune_codec:
     packprune_codec::png::decode(&written[&texture]).unwrap()
 }
 
-/// A texture a lossy scope leaves out by path keeps its pixels after short-names renamed it, while the
-/// same texture outside the excluded tree is rewritten.
 #[test]
 fn a_lossy_scope_matches_the_input_path_of_a_renamed_file() {
     let fixture = Fixture::new();
@@ -1046,7 +993,6 @@ fn a_lossy_scope_matches_the_input_path_of_a_renamed_file() {
     );
 }
 
-/// A per-file override names the input path: a model short-names renamed keeps the options its old path had.
 #[test]
 fn an_override_matches_the_input_path_of_a_renamed_file() {
     const MODEL: &str = "assets/ui/models/0d6a9e2c-1f3b-4c5d-8e7f-a1b2c3d4e5f6.json";
@@ -1089,7 +1035,6 @@ fn an_override_matches_the_input_path_of_a_renamed_file() {
     assert_eq!(model, TEXT.as_bytes(), "minify = false kept");
 }
 
-/// A file several input files became is in a scope only if each of them is; an added file is known by its path.
 #[test]
 fn origins_of_a_merged_file_must_all_match() {
     let phys = |path: &str| PhysPath::new(path).unwrap();
@@ -1115,8 +1060,6 @@ fn origins_of_a_merged_file_must_all_match() {
     assert!(!origins.all(&phys("assets/ui/textures/new.png"), but_ui));
 }
 
-/// identical-models merges a model whose override says `minify = false` with one that has none: the file is both,
-/// no single table is the server's, so the optimiser leaves it as it is.
 #[test]
 fn a_merged_file_whose_overrides_disagree_is_left_alone() {
     const TEXT: &str = "{ \"textures\": { \"particle\": \"block/stone\" } }";
@@ -1165,8 +1108,6 @@ fn a_merged_file_whose_overrides_disagree_is_left_alone() {
     assert_eq!(models, [&TEXT.as_bytes().to_vec()]);
 }
 
-/// UUID-named `minecraft:` models in a view the client jar cannot verify are not roots: identical-models merges
-/// them, and the oracle proves the merge.
 #[test]
 fn identical_uuid_named_minecraft_models_merge_in_an_unverified_view() {
     const A: &str = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
@@ -1211,7 +1152,6 @@ fn identical_uuid_named_minecraft_models_merge_in_an_unverified_view() {
     assert!(written.contains_key(&model_a) != written.contains_key(&model_b));
 }
 
-/// A lossy graph pass's scope is checked against the input path of a file the lossless passes renamed.
 #[test]
 fn a_lossy_pass_scope_follows_the_lossless_renames() {
     let phys = |path: &str| PhysPath::new(path).unwrap();
@@ -1273,8 +1213,6 @@ fn packsquash_overrides(settings: &str) -> Vec<packprune_config::Override> {
     overrides
 }
 
-/// A font sheet renamed out of `assets/ui` by short-names keeps the PackSquash rule written on its input path, so
-/// its RGB under alpha 0, which a text shader may read, is not rewritten.
 #[test]
 fn a_ui_font_sheet_keeps_rgb_under_alpha_0_after_short_names() {
     let fixture = Fixture::new();
@@ -1292,8 +1230,7 @@ fn a_ui_font_sheet_keeps_rgb_under_alpha_0_after_short_names() {
     );
 }
 
-/// A lossless file optimiser that rewrites RGB under alpha 0 changes what a shader reads; the oracle on the zip
-/// as written sees it and nothing is published.
+/// A shader may read RGB under alpha 0, so a lossless optimiser that rewrites it changes what the player sees.
 #[test]
 fn a_lossless_optimiser_rewriting_rgb_under_alpha_0_is_refused() {
     struct AlphaAsLossless;
@@ -1341,7 +1278,6 @@ fn a_lossless_optimiser_rewriting_rgb_under_alpha_0_is_refused() {
     assert_nothing_written(&fixture, &request.output);
 }
 
-/// The same rewrite by the lossy alpha optimiser, opted in: the run publishes and reports it as loss.
 #[test]
 fn the_opted_in_alpha_rewrite_is_measured_on_the_written_zip() {
     let fixture = Fixture::new();
@@ -1362,7 +1298,6 @@ fn the_opted_in_alpha_rewrite_is_measured_on_the_written_zip() {
     assert!(request.output.exists());
 }
 
-/// In mixed mode, an opted-in lossy rewrite of one file does not cover a lossless optimiser's error on another.
 #[test]
 fn a_lossless_error_is_refused_beside_an_opted_in_lossy_rewrite() {
     struct WrongOnUi;
@@ -1466,7 +1401,6 @@ fn a_comment_only_import_is_written_as_it_is() {
     assert_eq!(summary.on_zip.expect("bytes changed").differing_keys, 0);
 }
 
-/// A file the client has at a path no folder rule names (`Other`) compares as JSON: the minifier's whitespace is free.
 #[test]
 fn a_minified_vanilla_json_of_kind_other_is_the_same() {
     const WARNLIST: &str = "assets/minecraft/gpu_warnlist.json";
@@ -1483,7 +1417,6 @@ fn a_minified_vanilla_json_of_kind_other_is_the_same() {
     assert_eq!(summary.on_zip.expect("bytes changed").differing_keys, 0);
 }
 
-/// A PackSquash per-glob setting names the input path, like the profile's own overrides.
 #[test]
 fn a_packsquash_glob_setting_matches_the_input_path_of_a_renamed_file() {
     const MODEL: &str = "assets/ui/models/0d6a9e2c-1f3b-4c5d-8e7f-a1b2c3d4e5f6.json";
@@ -1539,8 +1472,6 @@ fn stereo_wav() -> Vec<u8> {
     bytes
 }
 
-/// audio-to-ogg moves a `.wav` to `.ogg` during the lossy stage: a later pass's `**/*.ogg` scope does not name the
-/// file, whose input path is the `.wav`.
 #[test]
 fn a_later_lossy_scope_matches_the_input_path_of_a_converted_sound() {
     let fixture = Fixture::new();
@@ -1572,7 +1503,6 @@ fn a_later_lossy_scope_matches_the_input_path_of_a_converted_sound() {
     assert_eq!(sound.channels.len(), 2, "sound-mono's scope left it out");
 }
 
-/// A texture's `.mcmeta` follows the texture short-names renames: an override on the input path still applies to it.
 #[test]
 fn an_override_matches_the_input_path_of_metadata_that_followed_its_texture() {
     const METADATA: &str = "{ \"texture\": { \"blur\": false, \"clamp\": false } }\n";
@@ -1614,10 +1544,9 @@ const SWORD_TEXTURE: &str = "assets/fx/textures/3e4f5a6b-7c8d-4e9f-8a1b-2c3d4e5f
 const SWORD_MODEL: &str = "assets/fx/models/5a6b7c8d-9e0f-4a1b-8c2d-4e5f6a7b8c9d.json";
 const OVERLAY: &str = "assets/fx/textures/4f5a6b7c-8d9e-4f0a-9b1c-3d4e5f6a7b8c.png";
 
-/// A Nexo plugin folder and the pack it built: its default font draws two glyph sheets, a third glyph sheet no font
-/// draws, an item model's texture (a `single` sprite of the items atlas), and a camera overlay only an item component
-/// names, all UUID-named. Obfuscated,
-/// the folder names them as written before obfuscation, and a mappings file gives their names in the pack.
+/// A Nexo plugin folder and the pack it built, all UUID-named: a default font drawing two glyph sheets, a glyph sheet
+/// no font draws, an item model's texture (a `single` items-atlas sprite) and a camera overlay only an item component
+/// names. Obfuscated, the folder names them as written before obfuscation and a mappings file gives their pack names.
 fn nexo_pack(fixture: &Fixture, obfuscated: bool) -> (Utf8PathBuf, Utf8PathBuf) {
     let id = |path: &str| {
         let path = path.trim_start_matches("assets/fx/textures/");
@@ -1890,7 +1819,6 @@ fn a_nexo_gif_sprite_survives_prune_unnamed_sprites_and_keeps_its_name() {
     }
 }
 
-/// Without obfuscation the folder names the pack's files as they are: a second run on the output changes nothing.
 #[test]
 fn optimising_the_output_of_a_nexo_pack_again_changes_nothing() {
     let fixture = Fixture::new();

@@ -1,11 +1,8 @@
-//! `report.md`: the analysis as text.
-
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use super::model::{Report, SourceInfo, UnusedSelection, UsageRef};
 
-/// Shown with every unused-item selection: the files that exist only in live data are not seen.
 const LIVE_DATA: &str = "No world, player or database data is read: an item that exists only there looks unused, \
     and once dropped it shows the missing model until the next build, its data untouched. Keep it with a keep-list \
     entry or a source that names it.";
@@ -425,7 +422,6 @@ fn usage(usage: &UsageRef) -> String {
     )
 }
 
-/// Empty when a finding occurs in every view, else the formats of the views it occurs in.
 fn views_of(views: &BTreeSet<String>, view_count: usize) -> String {
     if views.len() == view_count {
         String::new()

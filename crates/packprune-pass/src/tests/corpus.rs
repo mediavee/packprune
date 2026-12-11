@@ -3,8 +3,6 @@
 //!
 //! - `CORPUS_PACK`: the pack, a folder or zip.
 //! - `CORPUS_JAR`, `CORPUS_ASSET_INDEX`: the client jar and the launcher asset index.
-//!
-//! No usage source is wired here: the analysis keeps what the pack's own roots reach.
 
 use std::env;
 use std::time::Instant;
@@ -56,7 +54,6 @@ impl Corpus {
     }
 }
 
-/// No pass, and a pass that edits nothing, give the input's entries.
 #[test]
 #[ignore = "needs CORPUS_PACK, CORPUS_JAR and CORPUS_ASSET_INDEX"]
 fn corpus_identity() {
@@ -86,8 +83,6 @@ fn corpus_identity() {
     );
 }
 
-/// Every model no name keeps renamed beside itself: the harness's oracle finds the result the same for the
-/// player, and the incremental index equals a rebuild.
 #[test]
 #[ignore = "needs CORPUS_PACK, CORPUS_JAR and CORPUS_ASSET_INDEX"]
 fn corpus_rename_is_proved() {

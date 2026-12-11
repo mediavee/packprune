@@ -2,7 +2,6 @@ use super::read::Key;
 
 pub(super) use packprune_graph::stitch::{Stitched, mip_chain_bytes};
 
-/// A sprite to stitch: its frame size, and its name for the order ties.
 pub(super) struct Item<'a> {
     pub width: i64,
     pub height: i64,

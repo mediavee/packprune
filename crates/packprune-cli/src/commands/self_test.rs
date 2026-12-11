@@ -1,6 +1,3 @@
-//! `packprune self-test`: the graph over the client's own assets; exit 1 when a vanilla model or
-//! texture is not reached, a code-loaded pattern matches nothing, or a pack copy of a vanilla blockstate is no root.
-
 use packprune_engine::run;
 
 use super::guarded;

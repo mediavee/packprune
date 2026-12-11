@@ -1,8 +1,3 @@
-//! atlas-budget: the client gives each texture atlas a power-of-two GPU texture, so a few oversized pack sprites can
-//! double or quadruple it. This pass simulates the client's stitcher over every sprite, the client's and the pack's,
-//! and halves the fewest large pack textures, with the least measured loss, that take an atlas over its budget down
-//! a tier. It never lowers an atlas's mip level, and an atlas no downscale takes down a tier keeps every texture.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
@@ -26,12 +21,9 @@ const MAX_TEXTURE_SIZE: i64 = 16384;
 const BLOCKS: &str = "minecraft:blocks";
 /// Mip levels of the blocks atlas at the client's default options; the other atlases have none.
 const BLOCKS_MIP: u32 = 4;
-/// Without `max_atlas_bytes`, the atlases over 2048x2048 that hold pack sprites go one tier down.
 const DEFAULT_BUDGET: u64 = 16 * 1024 * 1024;
-/// The largest textures of an atlas one search may downscale, and the smallest area worth it.
 const CANDIDATES: usize = 64;
 const MIN_AREA: i64 = 64 * 64;
-/// An image of at most this many colours is drawn art: each block takes its most common colour, not a blend.
 const CRISP_COLOURS: usize = 16;
 
 const NOT_RGBA: &str = "not an 8-bit RGB, RGBA or palette PNG";
@@ -169,7 +161,6 @@ impl Pass for AtlasBudget {
                     .collect::<BTreeSet<_>>()
                     .into_iter()
                     .collect();
-                // Texture indices follow the physical paths, so the index breaks area ties by path.
                 large.sort_by(|a, b| textures[*b].area().cmp(&textures[*a].area()).then(a.cmp(b)));
                 let mut chosen = Vec::new();
                 for texture in large {
@@ -330,7 +321,6 @@ impl Pass for AtlasBudget {
     }
 }
 
-/// A sprite as the stitcher sees it: its id, its frame, and the pack texture whose downscale shrinks it.
 struct Entry {
     namespace: String,
     value: String,
@@ -339,14 +329,12 @@ struct Entry {
     texture: Option<usize>,
 }
 
-/// One atlas of one view, with the stitched size the pack gives it.
 struct Slot {
     view: usize,
     atlas: String,
     max_mip: u32,
     entries: Vec<Entry>,
     pack_sprites: usize,
-    /// Client sprites whose size the vanilla index does not have.
     unknown: usize,
     original: Option<Stitched>,
 }
@@ -370,7 +358,6 @@ impl Slot {
     }
 }
 
-/// A pack PNG some atlas of some view stitches whole, and those atlases.
 struct Texture {
     physical: PhysPath,
     logical: LogicalPath,
@@ -385,7 +372,6 @@ impl Texture {
     }
 }
 
-/// The frame of a sprite, the pack file of its first input, and whether a downscale of that file shrinks it alone.
 struct Frame {
     width: i64,
     height: i64,
@@ -393,7 +379,6 @@ struct Frame {
     whole: bool,
 }
 
-/// Every atlas of every view, its sprites sized as the client reads them, and the pack textures stitched whole.
 fn collect(cx: &PassCx<'_>, views: &Views<'_>) -> (Vec<Slot>, Vec<Texture>) {
     let mut slots = Vec::new();
     let mut links: Vec<Vec<Option<PhysPath>>> = Vec::new();
@@ -530,7 +515,6 @@ fn frame(cx: &PassCx<'_>, view: &View, sprite: &Sprite) -> Option<Frame> {
     })
 }
 
-/// The frame of an `animation` section (`AnimationMetadataSection`), `Some(None)` without one.
 fn animation(bytes: &[u8], width: i64, height: i64) -> Option<Option<(i64, i64)>> {
     let tree = json::parse(bytes).ok()?;
     let Some(animation) = tree.get("animation") else {
@@ -589,7 +573,6 @@ fn client_stitched(cx: &PassCx<'_>, view: &View) -> Result<BTreeSet<String>, Pas
         .collect())
 }
 
-/// The views the budget is decided in: the verified ones, else the newest.
 fn deciding(views: &[View]) -> Vec<usize> {
     let verified: Vec<usize> = (0..views.len()).filter(|&at| views[at].verified).collect();
     if !verified.is_empty() {
@@ -601,7 +584,6 @@ fn deciding(views: &[View]) -> Vec<usize> {
         .collect()
 }
 
-/// Why `texture` must keep its size, if it must.
 fn refusal(
     cx: &PassCx<'_>,
     views: &Views<'_>,
@@ -697,9 +679,6 @@ fn dimension_sensitive(logical: &str) -> bool {
     .any(|folder| rest.starts_with(folder))
 }
 
-/// The factors a texture may take: powers of two up to `max_factor` that divide both sides, keep both at least
-/// `min_dim`, and keep both multiples of `1 << mip_level` of every mipmapped atlas that stitches it, so no atlas's
-/// mip level drops.
 fn factors(planner: &Planner<'_>, texture: usize, options: &Options) -> Vec<u32> {
     let info = &planner.textures[texture];
     let align = info
@@ -747,7 +726,6 @@ struct MeasureJob<'a> {
     blob: &'a [u8],
 }
 
-/// The loss of each factor of `textures` not measured yet, in parallel (cached by blob digest + factor).
 fn measure(
     cx: &PassCx<'_>,
     options: &Options,
@@ -787,8 +765,6 @@ fn measure(
     Ok(())
 }
 
-/// The original against each downscale, sampled at the original's texel centres: the whole loss a player sees up
-/// close. Sampling at the downscaled size instead misses what falls between its texel centres, a 1 px checker say.
 fn measure_one(
     cx: &PassCx<'_>,
     digest: [u8; 32],
@@ -845,7 +821,6 @@ fn measure_one(
     Ok(Ok(cached_out.into_iter().flatten().collect()))
 }
 
-/// One way to shrink a texture, and what it saves at what loss.
 struct Candidate {
     texture: usize,
     factor: u32,
@@ -859,10 +834,8 @@ impl Candidate {
     }
 }
 
-/// Texture index to its factor.
 type Choice = BTreeMap<usize, u32>;
 
-/// The atlases as the downscales committed so far leave them.
 struct Planner<'t> {
     slots: &'t [Slot],
     textures: &'t [Texture],
@@ -890,8 +863,6 @@ impl<'t> Planner<'t> {
         })
     }
 
-    /// `objective` within `goal` at its mip level, and every other atlas that stitches a texture of `choice` at its
-    /// mip level and no larger than now.
     fn fits(
         &self,
         objective: usize,
@@ -919,9 +890,6 @@ impl<'t> Planner<'t> {
             .then_some(now)
     }
 
-    /// The downscales that take `objective` to `budget`, or as near as the candidates reach, one tier down without
-    /// one: candidates are applied by bytes saved per loss until the atlas fits, then each, most lossy first, goes
-    /// back to the smallest factor that still fits.
     fn search(
         &self,
         objective: usize,
@@ -1025,14 +993,12 @@ impl<'t> Planner<'t> {
     }
 }
 
-/// sRGB to linear light, and the linear value halfway between each pair of consecutive sRGB codes.
 struct Srgb {
     linear: [f64; 256],
     bounds: [f64; 255],
 }
 
 impl Srgb {
-    /// The nearest sRGB code of a linear value.
     fn encode(&self, linear: f64) -> u8 {
         self.bounds.partition_point(|bound| *bound < linear) as u8
     }
@@ -1062,7 +1028,6 @@ fn to_linear(value: f64) -> f64 {
     x * x * low * low
 }
 
-/// At most [`CRISP_COLOURS`] colours, every fully transparent texel counted as one.
 fn crisp(image: &Image) -> bool {
     let mut colours = BTreeSet::new();
     for texel in image.rgba.as_chunks::<4>().0 {
@@ -1074,8 +1039,6 @@ fn crisp(image: &Image) -> bool {
     true
 }
 
-/// Each `factor` x `factor` block to one texel: premultiplied linear-light mean, or for `crisp` art the block's most
-/// common colour (ties to the one nearest the mean, then the lowest).
 fn downscale(image: &Image, factor: u32, crisp: bool) -> Image {
     let srgb = &*SRGB;
     let (width, height) = (image.width / factor, image.height / factor);

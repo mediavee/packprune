@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# packprune on every row (or the rows matching the patterns), its output compared with the recorded one in
+# Runs packprune on every row (or the rows matching the patterns) and compares its output with the recorded one in
 # expected/<row>/ by the oracle (`packprune diff`) and by the files each holds. A row passes when the oracle finds no
 # difference and both hold the same files; a `transcode` row's sounds must also decode within audio-tolerances.
 # JOBS rows run at once (4). PACKPRUNE_BIN and GOLDEN_AUDIO_BIN replace the workspace builds.

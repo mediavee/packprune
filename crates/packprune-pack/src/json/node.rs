@@ -1,6 +1,5 @@
-//! The one token-to-tree builder: Jackson's `JsonNode` (`readTree`) with the accessors the graph, the oracle and the
-//! cost calculator call, and each node's byte span. One root value, members in first-seen order, a repeated name
-//! replacing the value in place (`ObjectNode.set`, Gson's `JsonObject.add`).
+//! Jackson's `JsonNode` (`readTree`) with each node's byte span: one root value, members in first-seen order, a
+//! repeated name replacing the value in place (`ObjectNode.set`, Gson's `JsonObject.add`).
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -49,7 +48,6 @@ static MISSING: Node = Node {
     span: 0..0,
 };
 
-/// A child's place in its container: a member name or an array index.
 #[derive(Clone, Copy)]
 pub enum Seg<'a> {
     Name(&'a str),
@@ -71,8 +69,6 @@ pub fn parse_lenient(json: &[u8]) -> Result<Node, JsonError> {
     builder.finish()
 }
 
-// Each open container with the member name it is the value of, and an object's members by name once it has
-// enough of them that looking a repeated name up member by member would cost more.
 type Open = (
     Option<(Box<str>, Range<u32>)>,
     Node,
@@ -344,7 +340,6 @@ impl Node {
         self.get(name).is_some()
     }
 
-    /// The member when it is a string.
     pub fn string(&self, name: &str) -> Option<&Node> {
         self.get(name).filter(|node| node.as_str().is_some())
     }
@@ -403,7 +398,6 @@ impl Node {
         }
     }
 
-    /// [`Self::children`] with each child's place.
     pub fn children_at(&self) -> Vec<(Seg<'_>, &Node)> {
         match &self.value {
             Value::Array(items) => items

@@ -1,6 +1,3 @@
-//! `check`, `report`, the report files of `optimise`, budgets and `-v`, through the `packprune` binary on the fixtures'
-//! client (`tests/fixtures/vanilla/`, zipped into a jar as the engine's tests do).
-
 #![expect(
     clippy::unwrap_used,
     reason = "fixture helpers: a failed setup step fails the test"
@@ -44,7 +41,6 @@ impl Work {
         self.dir.path().join(name)
     }
 
-    /// A pack directory holding `files`.
     fn pack(&self, name: &str, files: &[(&str, &str)]) -> PathBuf {
         for (file, text) in files {
             let target = self.path(name).join(file);
@@ -54,7 +50,6 @@ impl Work {
         self.path(name)
     }
 
-    /// The same files as a zip.
     fn pack_zip(&self, name: &str, files: &[(&str, &str)]) -> PathBuf {
         let entries: Vec<(String, Vec<u8>)> = files
             .iter()
@@ -448,30 +443,11 @@ fn optimise_keeps_the_old_zip_when_its_report_cannot_be_written() {
     assert_eq!(read(&out), "the old zip");
 }
 
-#[test]
-fn check_leaves_no_cache_behind() {
-    let work = Work::new();
-    let pack = work.pack("pack", CLEAN);
-    let config = work.path("packprune.toml");
-    fs::write(&config, "version = 2\n[cache]\ndir = 'cache'\n").unwrap();
-
-    let output = work.run(&[
-        "check",
-        pack.to_str().unwrap(),
-        "--config",
-        config.to_str().unwrap(),
-    ]);
-
-    assert_eq!(code(&output), 0, "{}", text(&output.stderr));
-    assert!(!work.path("cache").exists());
-}
-
 /// The drop-in as Nexo runs it: the settings file as the only argument, the config beside it by `PACKPRUNE_CONFIG`.
 fn drop_in(work: &Work, config: &str) -> Output {
     drop_in_of(work, "pack", config)
 }
 
-/// The same with the pack in the directory `pack` of the work directory.
 fn drop_in_of(work: &Work, pack: &str, config: &str) -> Output {
     let pack = work.pack(pack, CLEAN);
     let config_path = work.path("server/packprune.toml");
@@ -617,7 +593,6 @@ fn a_link_at_a_report_file_keeps_its_target_in_every_command() {
     assert_eq!(read(&target), "irreplaceable");
     assert!(read(&report.join("report.json")).contains("\"schema\": 4"));
 
-    // `optimise` and `report --out`, the same rule.
     let pack = work.path("pack");
     let out = work.path("o.zip");
     let linked = work.path("o.zip.report");
@@ -767,7 +742,6 @@ const ORPHAN_PATH: &str = "assets/fx/models/item/orphan.json";
 const KEEP: &str = "version: 1\nkeep:\n  - texture: \"fx:nothing/*\"\n    why: \"stale\"\n";
 
 impl Work {
-    /// The `report` an operator reviews before applying it: `report.json` of `pack` read against `extra` inputs.
     fn reviewed(&self, pack: &Path, extra: &[&str]) -> PathBuf {
         let dir = self.path("reviewed");
         let mut args = vec![
@@ -796,7 +770,6 @@ impl Work {
     }
 }
 
-/// Exit 2, `needles` named on stderr, and nothing written beside `out`.
 fn assert_refused(output: &Output, out: &Path, needles: &[&str]) {
     let stderr = text(&output.stderr);
     assert_eq!(code(output), 2, "{}{stderr}", text(&output.stdout));

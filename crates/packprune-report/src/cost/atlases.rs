@@ -18,7 +18,6 @@ const MIPMAP_STRATEGIES: [&str; 5] = ["auto", "mean", "cutout", "strict_cutout",
 /// The client's `maxAnisotropyBit` option values: 2x, 4x (its default) and 8x.
 const ANISOTROPY_BITS: [u32; 3] = [1, 2, 3];
 
-/// A sprite of an atlas, for the largest-sprites lists.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SpriteRow {
     pub id: String,
@@ -33,7 +32,6 @@ pub struct SpriteRow {
     pub origin: &'static str,
 }
 
-/// One texture atlas as the client stitches it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AtlasCost {
     pub id: String,
@@ -79,7 +77,6 @@ pub struct MipLimit {
     pub without: u32,
 }
 
-/// The atlas texture with anisotropic filtering at `level`x.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AnisotropicCost {
     pub level: u32,
@@ -98,14 +95,12 @@ struct Sprite {
     animation: Option<Animation>,
 }
 
-/// An animation of more than one frame, which the client keeps as a GPU texture per distinct frame.
 #[derive(Clone, Copy)]
 struct Animation {
     distinct_frames: u64,
     interpolate: bool,
 }
 
-/// A sprite's `.mcmeta` animation: its frame size, and its frames when there are more than one.
 struct Frames {
     width: i64,
     height: i64,
@@ -139,7 +134,6 @@ struct Texture {
     file: String,
 }
 
-/// How a pending sprite is produced, once every source has run.
 enum Loader {
     Sprite {
         path: String,
@@ -161,9 +155,6 @@ enum Loader {
     },
 }
 
-/// The texture atlases a client stitches from the pack stacked over its jar: the sprite sources of each atlas
-/// definition, then the size the client's stitcher gives the texture. A pack PNG is decoded to certify it and only
-/// its size is kept.
 pub(super) struct Atlases<'a, 'e> {
     stack: &'a Stack<'a>,
     vanilla: &'a VanillaIndex,
@@ -291,7 +282,6 @@ impl<'a, 'e> Atlases<'a, 'e> {
                 self.run(&source, &mut pending)?;
             }
         }
-        // Pre-decode all referenced pack PNGs in parallel so `load` only does BTreeMap lookups.
         let mut needed: BTreeSet<&str> = BTreeSet::new();
         for loader in pending.values() {
             match loader {
@@ -654,7 +644,6 @@ impl<'a, 'e> Atlases<'a, 'e> {
         })
     }
 
-    /// The validated `.mcmeta` sections of a sprite, and its frames when it has an animation section.
     fn frame_of(
         &self,
         file: &str,
@@ -694,7 +683,6 @@ impl<'a, 'e> Atlases<'a, 'e> {
         }))
     }
 
-    /// A texture of the stack and its size; an unreadable PNG is listed once and not stitched.
     fn texture(&mut self, path: &str) -> Option<Texture> {
         if let Some(found) = self.textures.get(path) {
             return found.clone();
@@ -733,7 +721,6 @@ impl<'a, 'e> Atlases<'a, 'e> {
     }
 }
 
-/// The sprites that allow fewer than `max_mip` levels, by level then name.
 fn mip_limits(sprites: &[Sprite], items: &[Item<'_>], max_mip: u32) -> Vec<MipLimit> {
     let levels: Vec<u32> = items
         .iter()

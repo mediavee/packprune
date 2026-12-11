@@ -8,7 +8,6 @@ pub struct Token<'a> {
     pub line: usize,
 }
 
-/// The line breaks in `bytes`: CR LF, a lone CR and a lone LF each end one line.
 fn breaks(bytes: &[u8]) -> usize {
     bytes
         .iter()
@@ -205,27 +204,16 @@ fn ends_with_break(bytes: &[u8]) -> bool {
     matches!(bytes.last(), Some(b'\r' | b'\n'))
 }
 
-/// A shader as the 26.2 client and the GLSL compiler can read it: its tokens, every line break byte for byte, and
-/// whether it ends with one (`StringUtil.endsWithNewLine`). `None` when anything else of the file can be read, so it
-/// is kept and compared byte for byte:
-/// - no token: `GlslPreprocessor.processImports` skips an empty import without numbering it (`__FILE__`);
-/// - a comment naming a directive: its `moj_import` and `version` patterns match inside comments, a block comment's
-///   line included;
-/// - a backslash before a line break in a comment: drivers differ on whether it continues the comment;
-/// - a stretch between two imports (or before the first, or after the last) holding comments and no token: the
-///   client emits a stretch unless it is blank, and the next lines number on from it;
-/// - a comment or a continued directive open at the first LF, where `GlDevice.compileShader` has
-///   `GlslPreprocessor.injectDefines` insert its defines and `#line 1 0`: they would be read inside it;
-/// - a file the lexer cannot read whole.
-///
-/// The first line, up to that LF, is part of the form byte for byte: the defines follow it.
+/// The tokens and exact line breaks the 26.2 client reads, or `None` when the file must stay byte for byte: no token
+/// (`processImports` skips it), `moj_import`/`version` in a comment, a comment-only stretch between imports, a comment
+/// open at the first LF (`injectDefines`), or a backslash before a break in a comment (drivers differ).
 pub fn canonical(bytes: &[u8]) -> Option<Vec<u8>> {
     let tokens = tokenize(bytes).ok()?;
     if tokens.is_empty() {
         return None;
     }
     let split = first_line_end(bytes);
-    if !at_rest(bytes, &tokens, split) {
+    if !no_token_or_comment_crosses(bytes, &tokens, split) {
         return None;
     }
     let mut out = Vec::new();
@@ -290,7 +278,7 @@ fn names_a_directive(text: &[u8]) -> bool {
     })
 }
 
-/// Past the first LF, where `injectDefines` inserts (offsets 9-35: `indexOf(10) + 1`); the whole file without one.
+/// Past the first LF, where `injectDefines` inserts (`indexOf(10) + 1`); the whole file without one.
 fn first_line_end(bytes: &[u8]) -> usize {
     bytes
         .iter()
@@ -298,8 +286,7 @@ fn first_line_end(bytes: &[u8]) -> usize {
         .map_or(bytes.len(), |at| at + 1)
 }
 
-/// No token and no comment goes on across `at`.
-fn at_rest(bytes: &[u8], tokens: &[Token<'_>], at: usize) -> bool {
+fn no_token_or_comment_crosses(bytes: &[u8], tokens: &[Token<'_>], at: usize) -> bool {
     let mut from = 0;
     for token in tokens {
         let start = offset(bytes, token);
@@ -396,7 +383,6 @@ mod tests {
         (gap_breaks(bytes).collect(), ends_with_break(bytes))
     }
 
-    /// Minified as `expected`, with the input's exact line breaks and ending.
     fn minifies_to(input: &[u8], expected: &[u8]) {
         let out = minify(input).unwrap();
         assert_eq!(
@@ -415,7 +401,6 @@ mod tests {
         );
     }
 
-    /// Drivers differ on whether a backslash continues a line comment: such a file is kept as it is.
     #[test]
     fn a_continued_line_comment_keeps_the_file() {
         for newline in ["\n", "\r\n", "\r"] {
@@ -462,8 +447,6 @@ mod tests {
         minifies_to(b"x = 1;\ny = 2;\n\n", b"x = 1;\ny=2;\n\n");
     }
 
-    /// The client skips an empty import without numbering it, and reads `moj_import` and `version` in comments:
-    /// such files, and those where a stretch between imports holds only comments, are kept as they are.
     #[test]
     fn what_the_client_reads_beyond_tokens_keeps_the_file() {
         for kept in [
@@ -489,8 +472,6 @@ mod tests {
         );
     }
 
-    /// `injectDefines` inserts `#define`s and `#line 1 0` after the first LF: the first line stays as it is, and a file
-    /// with a comment or a continued directive open there is kept, since they would hold what is inserted.
     #[test]
     fn the_first_line_is_where_defines_go() {
         minifies_to(

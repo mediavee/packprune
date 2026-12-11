@@ -3,7 +3,6 @@ use std::num::NonZeroU64;
 
 use crate::{CompressOptions, EntryClass};
 
-/// Stop Zopfli early once 4 consecutive iterations fail to shrink the stream further.
 const ZOPFLI_STALL_LIMIT: NonZeroU64 = NonZeroU64::new(4).expect("non-zero");
 
 thread_local! {

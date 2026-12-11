@@ -1,5 +1,3 @@
-//! Reading the input and writing the output.
-
 use std::collections::BTreeMap;
 use std::io;
 use std::sync::Arc;
@@ -78,7 +76,6 @@ pub fn repack(
     }
 }
 
-/// Writes every file of `pack` to `out`: entries compressed in parallel, then assembled in one pass.
 pub fn write(pack: &PackInput, out: &Utf8Path, options: &WriteOptions) -> Result<Written, IoError> {
     let files = pack
         .files

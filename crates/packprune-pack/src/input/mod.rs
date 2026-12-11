@@ -26,7 +26,6 @@ pub struct Entry {
     pub digest: Digest,
 }
 
-/// A pack read from a directory or a zip: the only reader of the engine, self-check, drop-in and bench.
 #[derive(Clone, Debug)]
 pub struct PackInput {
     pub name: String,

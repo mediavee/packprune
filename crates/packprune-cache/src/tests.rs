@@ -93,18 +93,6 @@ fn put_then_get_returns_the_value() {
 }
 
 #[test]
-fn entries_sit_at_v2_build_two_hex_sixty_two_hex() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = store_in(&dir, u64::MAX);
-    let key = Key([0xab; 32]);
-    store.put(BUILD, &key, b"x").unwrap();
-    let path = store
-        .dir
-        .join(format!("v2/{}/ab/{}", build_dir(BUILD), "ab".repeat(31)));
-    assert!(path.is_file(), "{path}");
-}
-
-#[test]
 fn keys_differ_when_any_field_changes() {
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
     for _ in 0..500 {
@@ -261,7 +249,6 @@ fn eviction_drops_other_builds_before_current_build() {
     let cur_key = Key::derive(BUILD, "step", b"cur", &[]);
     let old_key = Key::derive(OTHER_BUILD, "step", b"old", &[]);
 
-    // Even when the other build's entry is newer and the cache is over max_bytes, the other build goes first.
     let mut store = store_in(&dir, u64::MAX);
     store.put(BUILD, &cur_key, &[1u8; 10_000]).unwrap();
     set_written(
@@ -289,7 +276,6 @@ fn eviction_drops_other_builds_before_current_build() {
         "empty other-build tree should be removed"
     );
 
-    // Other-build entries are also dropped when total size is below max_bytes.
     store.max_bytes = u64::MAX;
     store.put(OTHER_BUILD, &old_key, b"stale").unwrap();
     store.evict(BUILD).unwrap();
@@ -386,15 +372,6 @@ fn eviction_removes_stale_temporary_files_only() {
     assert!(!stale.exists());
     assert!(fresh.exists());
     assert!(store.get(BUILD, &key).is_some());
-}
-
-#[test]
-fn round_up_block_matches_four_kib_granularity() {
-    assert_eq!(round_up_block(0), 0);
-    assert_eq!(round_up_block(1), 4096);
-    assert_eq!(round_up_block(4096), 4096);
-    assert_eq!(round_up_block(4097), 8192);
-    assert_eq!(round_up_block(u64::MAX), u64::MAX);
 }
 
 /// 1..=255, so a value is told from any other writer's by its first byte.

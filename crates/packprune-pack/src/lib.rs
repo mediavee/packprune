@@ -1,5 +1,3 @@
-//! The pack model: ids, paths, input, `pack.mcmeta`, overlays, views, the vanilla index, client rules, JSON.
-
 pub mod ids;
 pub mod input;
 pub mod json;

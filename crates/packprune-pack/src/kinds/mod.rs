@@ -127,9 +127,6 @@ impl FileKind {
         }
     }
 
-    /// How the zip writer compresses a file of this kind. Kinds the client reads as JSON or GLSL are text and
-    /// textures and sounds are already compressed; kinds that hold any file type (`pack.png`, font files, `texts/`,
-    /// unknown files) go by the file's extension.
     pub fn entry_class(self, path: &PhysPath) -> EntryClass {
         match self {
             Self::Texture | Self::Sound => EntryClass::Compressed,

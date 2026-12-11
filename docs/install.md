@@ -14,7 +14,8 @@ Every [release](https://github.com/mediavee/packprune/releases) has one executab
 
 The Linux binaries are static: they run on any distribution and in distroless images.
 
-Check it against `SHA256SUMS` before installing (this fetches the latest release; add a tag for another one):
+Check it against `SHA256SUMS` before installing. These commands fetch the latest release. For another one, add
+its tag after `gh release download`:
 
 ```sh
 asset=packprune-x86_64-unknown-linux-musl

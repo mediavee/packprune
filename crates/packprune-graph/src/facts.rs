@@ -1,7 +1,3 @@
-//! Attachment, the part that does not depend on a view: what each token of a file names at the file's place (its
-//! kind and logical path) under the client rules. Computed once per file; the walk ([`crate::walk`]) only resolves
-//! targets in a view.
-
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
@@ -15,7 +11,6 @@ use crate::json::{id_parts, type_name, unescape};
 use crate::tokens::OBJECT_MARKER;
 use crate::{Names, RawRef, Role};
 
-/// Where a reference is written and what it names, as the index records it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Note {
     pub pointer: Pointer,
@@ -24,12 +19,9 @@ pub(crate) struct Note {
     pub reason: Box<str>,
 }
 
-/// One step of the walk's visit of a file, in its order.
 #[derive(Debug)]
 pub(crate) enum Act {
-    /// Only noted (atlas sources: the walk follows their sprites through the view's atlases).
     Note(Note),
-    /// A finding without a target to look up: an id that does not parse.
     Missing {
         target: Box<str>,
         reason: Box<str>,
@@ -45,7 +37,6 @@ pub(crate) enum Act {
         quiet_verified: bool,
         unverified_only: bool,
     },
-    /// A sprite, resolved through the atlases of `atlases` only.
     Sprite {
         note: Note,
         sprite: ResourceId,
@@ -67,7 +58,6 @@ pub(crate) enum Act {
     },
 }
 
-/// A `#moj_import` or `#include` as written.
 #[derive(Clone, Debug)]
 pub(crate) struct Import {
     pub directive: ShaderImport,
@@ -76,15 +66,12 @@ pub(crate) struct Import {
     pub span: Range<u32>,
 }
 
-/// What one file's tokens mean at its place.
 #[derive(Debug, Default)]
 pub(crate) struct Facts {
     pub acts: Vec<Act>,
     pub imports: Vec<Import>,
     pub atlas: Option<Arc<AtlasFile>>,
-    /// For a `sounds.json` that parses: the events it defines.
     pub events: Option<BTreeSet<Box<str>>>,
-    /// The tokenizer's message for a file it cannot read.
     pub invalid: Option<Box<str>>,
 }
 
@@ -364,8 +351,6 @@ impl<'a> Attach<'a> {
         }
     }
 
-    /// What `read` finds in the jar client's rules, for every view; then each other version's that differs, for
-    /// unverified views only (`true`), whose client may be any version.
     fn reading<T: PartialEq>(&self, read: impl Fn(&'a ClientRules) -> Option<T>) -> Vec<(T, bool)> {
         let mut found: Vec<(T, bool)> = read(self.rules)
             .map(|own| (own, false))
@@ -447,7 +432,6 @@ impl<'a> Attach<'a> {
         intern(self.interner, ns, path)
     }
 
-    /// A reference to the file `assets/<ns>/<folder>/<path><suffix>` the token names.
     fn file_ref(&self, token: &RawRef, folder: &str, suffix: &str, reason: &str) -> Act {
         match id_parts(&token.raw) {
             None => Act::Missing {
@@ -473,7 +457,6 @@ impl<'a> Attach<'a> {
         }
     }
 
-    /// A reference to the sprite `<prefix><path><suffix>` the token names in one of `atlases`.
     fn sprite(
         &self,
         token: &RawRef,
@@ -531,9 +514,6 @@ fn note(token: &RawRef, names: Names, reason: &str) -> Note {
     }
 }
 
-/// A file a reference names; a target that is no valid pack path (a `..` segment) cannot be named, so it is not
-/// noted, and only the walk sees it, as missing.
-/// `act` followed only in unverified views when `unverified_only`.
 fn gated(act: Act, unverified_only: bool) -> Act {
     match act {
         Act::Ref {
@@ -577,8 +557,6 @@ fn file_note(
     ))
 }
 
-/// Every texture and sprite id the sources of the atlas file `atlas_id` write, where the index loop reaches them
-/// (arrays only); a palette id names a file under `palettes`.
 fn atlas_notes(
     interner: &Interner,
     tokens: &[&RawRef],
@@ -635,7 +613,6 @@ fn atlas_notes(
                     }
                     Some(_) => {}
                     None => {
-                        // The source names no sprite: the note is the source object's, on its resource's bytes.
                         notes.extend(sprite_name(resource, id, true).map(|mut implicit| {
                             implicit.pointer = Pointer::new(at);
                             implicit

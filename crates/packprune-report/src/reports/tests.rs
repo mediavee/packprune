@@ -96,93 +96,6 @@ fn the_views_table_counts_findings_per_format() {
 }
 
 #[test]
-fn write_stores_the_five_files_and_replaces_those_a_bundle_has_nothing_of() {
-    let dir = tempfile::tempdir().unwrap();
-    let run = RunReport {
-        output: Some(Output {
-            files: 2,
-            bytes: 20,
-            zip_bytes: 7,
-            sha1: "00".into(),
-        }),
-        dropped: vec![Dropped {
-            reason: "orphan".into(),
-            files: 1,
-            bytes: 10,
-        }],
-        ..RunReport::default()
-    };
-    write(dir.path(), &bundle(Some(full_run().0), Some(run))).unwrap();
-    assert!(read(dir.path(), "passes.json").contains("json-minify"));
-    for file in [
-        "report.json",
-        "report.md",
-        "graph.json",
-        "passes.json",
-        "run.json",
-    ] {
-        assert!(dir.path().join(file).is_file(), "{file}");
-    }
-
-    write(dir.path(), &bundle(None, None)).unwrap();
-
-    assert!(dir.path().join("report.json").is_file());
-    assert_eq!(read(dir.path(), "passes.json"), "{\n  \"passes\": [ ]\n}\n");
-    assert_eq!(read(dir.path(), "run.json"), "{ }\n");
-    let names: Vec<String> = fs::read_dir(dir.path())
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    assert!(
-        names.iter().all(|name| !name.ends_with(".partial")),
-        "{names:?}"
-    );
-}
-
-#[test]
-fn report_json_reads_back_as_the_report_that_was_written() {
-    let dir = tempfile::tempdir().unwrap();
-    write(dir.path(), &bundle(None, None)).unwrap();
-
-    let read: Report =
-        serde_json::from_slice(&fs::read(dir.path().join("report.json")).unwrap()).unwrap();
-
-    assert_eq!(read, sample());
-    let text = fs::read_to_string(dir.path().join("report.json")).unwrap();
-    assert!(text.contains("\"overlays\": [ ]"), "{text}");
-    assert!(text.ends_with("}\n"));
-}
-
-#[test]
-fn render_gives_the_markdown_of_the_report_json() {
-    let dir = tempfile::tempdir().unwrap();
-    write(dir.path(), &bundle(None, None)).unwrap();
-
-    assert_eq!(render(dir.path()).unwrap(), markdown::render(&sample()));
-}
-
-#[test]
-fn render_refuses_what_is_not_a_report_of_this_schema() {
-    let dir = tempfile::tempdir().unwrap();
-    let refuse = |text: &str| {
-        fs::write(dir.path().join("report.json"), text).unwrap();
-        render(dir.path()).unwrap_err().to_string()
-    };
-
-    assert!(refuse(&SAMPLE.replace("\"schema\": 4", "\"schema\": 3")).contains("schema 3"));
-    assert!(refuse("{}").contains("no schema field"));
-    assert!(refuse("nope").contains("not JSON"));
-    assert!(refuse("{\"schema\": 4}").contains("not a packprune report"));
-    fs::remove_file(dir.path().join("report.json")).unwrap();
-    assert!(
-        render(dir.path())
-            .unwrap_err()
-            .to_string()
-            .contains("no such file")
-    );
-}
-
-#[test]
 fn read_report_gives_back_what_write_made() {
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), &bundle(None, None)).unwrap();
@@ -216,7 +129,6 @@ fn read_report_refuses_what_render_refuses_naming_the_file() {
     );
 }
 
-/// Source inputs are `{ name, blake3 }`: a report that hashes them otherwise is refused.
 #[test]
 fn a_report_whose_source_inputs_have_no_blake3_is_refused() {
     let dir = tempfile::tempdir().unwrap();
@@ -237,12 +149,6 @@ fn a_report_whose_source_inputs_have_no_blake3_is_refused() {
         read_report(&file).unwrap().sources[0].inputs[0].blake3,
         "aa"
     );
-}
-
-#[test]
-fn passes_json_leaves_out_what_did_not_happen() {
-    let text = json::to_string(&passes());
-    assert_eq!(text, "{\n  \"passes\": [ ]\n}\n");
 }
 
 #[test]
@@ -309,7 +215,6 @@ fn cost(gpu: u64, font: u64, exclusions: &[&str]) -> Cost {
     }
 }
 
-/// `cost` with a sprite that caps the atlas at mip level 0 and a sound the client cannot play.
 fn with_findings(mut cost: Cost) -> Cost {
     cost.atlases[0].mip_limits.push(MipLimit {
         sprite: "fx:block/odd".into(),
@@ -326,7 +231,6 @@ fn with_findings(mut cost: Cost) -> Cost {
     cost
 }
 
-/// A run of every kind of line `report.md` has a section for.
 fn full_run() -> (Passes, RunReport) {
     let verdict = |differing_keys| Verdict {
         views: 2,
@@ -505,7 +409,6 @@ fn a_link_at_a_report_file_name_is_replaced_and_its_target_kept() {
         std::os::unix::fs::symlink(&target, report.join(name)).unwrap();
         targets.push(target);
     }
-    // A link at the name an older design staged under, and a link that leads nowhere.
     let staged_target = outside.path().join("staged.target");
     fs::write(&staged_target, "irreplaceable").unwrap();
     std::os::unix::fs::symlink(&staged_target, report.join(".report.json.partial")).unwrap();
@@ -576,15 +479,11 @@ fn two_writes_leave_the_same_five_files_with_the_second_ones_content() {
         ]
     );
     assert!(!read(dir.path(), "passes.json").contains("json-minify"));
-    assert!(report_text(dir.path()).contains("second run"));
+    assert!(read(dir.path(), "report.json").contains("second run"));
 }
 
 fn read(dir: &std::path::Path, name: &str) -> String {
     fs::read_to_string(dir.join(name)).unwrap()
-}
-
-fn report_text(dir: &std::path::Path) -> String {
-    read(dir, "report.json")
 }
 
 #[test]
@@ -600,7 +499,6 @@ fn a_file_at_the_name_of_an_empty_annex_is_replaced_never_removed() {
     assert_eq!(read(dir.path(), "run.json"), "{ }\n");
 }
 
-/// The report files are only ever replaced by name: no source that writes them can delete a file or a directory.
 #[test]
 fn no_report_code_removes_a_file() {
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));

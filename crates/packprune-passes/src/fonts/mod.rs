@@ -1,6 +1,3 @@
-//! font-dedupe, font-pack, font-trim and font-downscale: bitmap font providers and sheets. [`Font`], [`Bitmap`]
-//! and [`Grid`] are what these passes read of a font; [`Readers`] says whether a sheet is that provider's alone.
-
 mod dedupe;
 mod downscale;
 mod pack;
@@ -29,7 +26,6 @@ pub fn passes() -> Vec<Box<dyn Pass>> {
     ]
 }
 
-/// What a pack file path holds when it replaces a text core shader: glyphs are then compared cell by cell.
 const TEXT_SHADER: &str = "/shaders/core/rendertype_text";
 
 fn has_text_shader(cx: &PassCx<'_>) -> bool {
@@ -39,18 +35,15 @@ fn has_text_shader(cx: &PassCx<'_>) -> bool {
         .any(|path| path.as_str().contains(TEXT_SHADER))
 }
 
-/// A font file some view shows, with a tree both of the client's readers agree on.
 struct Font<'a> {
     path: &'a PhysPath,
     logical: LogicalPath,
     bytes: &'a [u8],
     root: Node,
-    /// The indexes of the views that show this file.
     views: Vec<usize>,
 }
 
 impl<'a> Font<'a> {
-    /// Every font file a view shows and [`parse`] reads, in path order.
     fn all(cx: &PassCx<'a>) -> Vec<Self> {
         let (pack, layout) = (cx.pack, cx.layout);
         layout
@@ -85,7 +78,6 @@ impl<'a> Font<'a> {
         self.root.path("providers").items()
     }
 
-    /// The one physical file `logical` is in every view that shows the font.
     fn resolve(&self, cx: &PassCx<'a>, logical: &LogicalPath) -> Option<&'a PhysPath> {
         let layout = cx.layout;
         let mut found = None;
@@ -109,20 +101,17 @@ fn parse(bytes: &[u8]) -> Option<Node> {
     root.path("providers").is_array().then_some(root)
 }
 
-/// A provider's `type`, without a `minecraft:` namespace.
 fn provider_type(provider: &Node) -> &str {
     let text = provider.path("type").as_str().unwrap_or("");
     text.strip_prefix("minecraft:").unwrap_or(text)
 }
 
-/// No `filter`, or an empty one: the provider is active whatever the options.
 fn always(provider: &Node) -> bool {
     provider
         .get("filter")
         .is_none_or(|filter| filter.is_object() && filter.size() == 0)
 }
 
-/// A bitmap provider the client loads: its sheet, its codepoint grid, `height` and `ascent` written as integers.
 #[derive(Clone, Debug)]
 struct Bitmap {
     index: usize,
@@ -164,13 +153,11 @@ impl Bitmap {
         })
     }
 
-    /// The GUI pixel row of the cell's top edge.
     fn top(&self) -> f32 {
         7.0f32 - self.ascent as f32
     }
 }
 
-/// The rows of `chars` when it is an array of strings.
 fn chars(provider: &Node) -> Option<Vec<Vec<char>>> {
     let chars = provider.path("chars");
     if !chars.is_array() {
@@ -183,7 +170,6 @@ fn chars(provider: &Node) -> Option<Vec<Vec<char>>> {
         .collect()
 }
 
-/// A sheet cut into whole cells, one per codepoint of the grid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Grid {
     cols: u32,
@@ -208,7 +194,6 @@ impl Grid {
         })
     }
 
-    /// The GUI pixels per texel of `bitmap` drawn from this grid.
     fn scale(&self, bitmap: &Bitmap) -> f32 {
         bitmap.height as f32 / self.cell_h as f32
     }
@@ -237,8 +222,6 @@ fn advance(actual: u32, scale: f32) -> i32 {
     ((0.5 + f64::from(actual as f32 * scale)) as i32).wrapping_add(1)
 }
 
-/// What the oracle compares of a glyph when no text shader replaces the client's: its advance, and every non-zero
-/// texel with its GUI rectangle, here as a digest.
 fn glyph(image: &Image, x0: u32, y0: u32, grid: &Grid, scale: f32, top: f32) -> (i32, [u8; 32]) {
     let mut hasher = Sha256::new();
     for py in 0..grid.cell_h {
@@ -260,8 +243,6 @@ fn glyph(image: &Image, x0: u32, y0: u32, grid: &Grid, scale: f32, top: f32) -> 
     (advance(actual, scale), hasher.finalize().into())
 }
 
-/// Who may read a texture besides the one bitmap provider a pass would change: every indexed reference that names
-/// it by path, by file and pointer, and the atlases that stitch it.
 struct Readers<'v> {
     by_texture: BTreeMap<&'v str, BTreeSet<(&'v PhysPath, &'v str)>>,
     usage: &'v Use<'v>,
@@ -287,8 +268,6 @@ impl<'v> Readers<'v> {
         Self { by_texture, usage }
     }
 
-    /// Why provider `index` of `font` may not change `texture`, or `None` when nothing else reads it: no other
-    /// reference names its path, no atlas stitches it, and it is neither vanilla nor named outside the pack.
     fn shared(
         &self,
         cx: &PassCx<'_>,
@@ -321,7 +300,6 @@ impl<'v> Readers<'v> {
     }
 }
 
-/// `count` and its noun, plural past one.
 fn plural(count: usize, noun: &str) -> String {
     format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
 }

@@ -1,7 +1,3 @@
-//! The reference index: tokens per file, keyed on content, and their attachment, recomputed per run. Each reference
-//! keeps where the walk first notes it (view, visited file, rank in that visit), which fixes the order of references
-//! merged from several views and shader walks, so `update` can redo a part without changing it.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -15,7 +11,6 @@ use crate::facts::{Act, Attach, Facts, Note};
 use crate::walk::shader_notes;
 use crate::{Change, Names, Reason, Reference, TokenSource, Tokens};
 
-/// A note with the views it applies in and where the walk first writes it.
 #[derive(Clone, Debug)]
 struct Noted {
     note: Note,
@@ -26,7 +21,6 @@ struct Noted {
 #[derive(Clone, Debug, Default)]
 struct ViewShaders {
     notes: Vec<(PhysPath, Noted)>,
-    /// Every logical path the view's shader walk looked up.
     looked_up: BTreeSet<String>,
 }
 
@@ -34,8 +28,6 @@ struct ViewShaders {
 pub(crate) struct State {
     tokens: BTreeMap<PhysPath, Tokens>,
     pub(crate) facts: BTreeMap<PhysPath, Arc<Facts>>,
-    /// The notes each file's own visits write, and the `.mcmeta` notes its texture's visits write on it. Shared, so
-    /// the state a pass leaves holds only the notes it changed.
     local: BTreeMap<PhysPath, Arc<[Noted]>>,
     shaders: Vec<ViewShaders>,
 }
@@ -128,8 +120,6 @@ impl State {
                 .collect();
             return None;
         }
-        // A file's notes also depend on which views show it, which a file of the same logical path in another layer
-        // decides, and a `.mcmeta`'s on its texture: those are attached again too.
         let mut logicals: BTreeSet<String> = BTreeSet::new();
         for path in change
             .touched
@@ -172,7 +162,6 @@ impl State {
             .into_par_iter()
             .map(|view| (view, view_shaders(layout, rules, &self.facts, view)))
             .collect();
-        // The files whose references can differ: those noted again, and those a walk noted before or now.
         let mut dirty = affected;
         dirty.extend(change.touched.iter().cloned());
         dirty.extend(change.moved.keys().cloned());
@@ -213,8 +202,6 @@ impl State {
         self.facts.extend(facts);
     }
 
-    /// The index per file, by pointer, then in the order the walk notes them. With `only`, the references of those
-    /// files alone.
     pub(crate) fn references(
         &self,
         only: Option<&BTreeSet<PhysPath>>,
@@ -246,7 +233,6 @@ impl State {
         by_file
             .into_iter()
             .filter_map(|(path, notes)| {
-                // The same note written in several views (or by several shader walks) is one reference.
                 let mut merged: BTreeMap<(&Pointer, u32, u32), Vec<Noted>> = BTreeMap::new();
                 for noted in notes {
                     let same = merged
@@ -296,8 +282,6 @@ impl State {
     }
 }
 
-/// Every path of `files` that splits to `logical`, the root's and each overlay's, added to `found`; `text` is the
-/// buffer each candidate path is spelt in.
 fn holders<V>(
     layout: &Layout,
     files: &BTreeMap<PhysPath, V>,
@@ -332,9 +316,6 @@ fn kind(layout: &Layout, path: &PhysPath) -> FileKind {
     layout.kinds.get(path).copied().unwrap_or(FileKind::Unknown)
 }
 
-/// The notes of `paths` that do not come from a shader walk: each file's own, in every view that shows it, and the
-/// `.mcmeta` note a texture's visit writes on its metadata. Each path is looked up in the views by its own logical
-/// path, so the cost follows `paths`, not the pack.
 fn local_notes(
     layout: &Layout,
     facts: &BTreeMap<PhysPath, Arc<Facts>>,
@@ -372,7 +353,6 @@ fn local_notes(
                         }),
                 );
             }
-            // A `.mcmeta` beside the texture a view shows under the same name.
             let texture = logical
                 .as_str()
                 .strip_suffix(".mcmeta")

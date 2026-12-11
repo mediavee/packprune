@@ -1,6 +1,5 @@
-//! Where a uv-locked block state variant sends a face's UVs, as the 26.2 client bakes it:
-//! `FaceBakery.bakeVertex` applies `ModelState.inverseFaceTransformation(face)` to each corner around the middle of
-//! the texture, and `BlockModelRotation` builds it from `BlockMath.getFaceTransformation` of the variant's rotation
+//! 26.2 `FaceBakery.bakeVertex` applies `ModelState.inverseFaceTransformation(face)` to each corner around the middle
+//! of the texture; `BlockModelRotation` builds it from `BlockMath.getFaceTransformation` of the variant's rotation
 //! (`Quadrant.fromXYZAngles`). Every matrix is a rotation by quarter turns, so integers hold it exactly.
 
 type Matrix = [[i32; 3]; 3];
@@ -34,7 +33,6 @@ pub(crate) fn map(x: i32, y: i32, z: i32, direction: usize) -> [[i32; 2]; 2] {
     // BlockMath.getFaceTransformation: the face's local frame to world, rotated, back to the frame of the side it lands on.
     let face_action = multiply(&rotation, &local_to_global(direction));
     let normal = apply(&face_action, [0, 0, 1]);
-    // The side the rotated face's normal points to.
     let side = NORMALS.iter().rposition(|n| *n == normal).unwrap_or(0);
     let face = multiply(&transpose(&local_to_global(side)), &face_action);
     let inverse = transpose(&face);

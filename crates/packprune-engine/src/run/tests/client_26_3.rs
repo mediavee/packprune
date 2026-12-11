@@ -512,7 +512,6 @@ fn trim_atlas() -> Vec<(&'static str, &'static str)> {
     )]
 }
 
-/// Given the 26.3 jar, the 26.2 view of a pack still runs the atlases only 26.2 has.
 #[test]
 fn an_atlas_the_jar_lacks_runs_in_a_view_of_another_client() {
     let fixture = client_26_3();
@@ -530,7 +529,6 @@ fn an_atlas_the_jar_lacks_runs_in_a_view_of_another_client() {
     }
 }
 
-/// The lossless passes keep `shade_direction_override`: the oracle proves the run.
 #[test]
 fn the_lossless_passes_keep_a_shade_direction_override() {
     let fixture = client_26_3();

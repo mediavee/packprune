@@ -1,5 +1,3 @@
-//! The run's view of the content cache: optional, keyed by the build, the step, its options and its input digests.
-
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -10,10 +8,8 @@ use packprune_pass::SubCache;
 /// The token memo's entry: one per build, rewritten by every run with what it asked.
 const TOKEN_MEMO: &str = "token memo";
 
-/// The store of the run, or none, with what it answered.
 pub(crate) struct Cache {
     store: Option<Store>,
-    /// Entries are read but never written or evicted.
     read_only: bool,
     /// Hex digest of the running executable: the identity of every codec, pass and format whose bytes an entry
     /// holds, so a rebuild under the same version never reads another build's outputs.
@@ -61,12 +57,10 @@ impl Cache {
         })
     }
 
-    /// Every index the run builds from now on takes its tokens from `memo`.
     pub(crate) fn use_tokens(&self, memo: TokenMemo) {
         let _ = self.tokens.set(memo);
     }
 
-    /// The tokens this run asked for, for [`Self::save_tokens`].
     pub(crate) fn token_bytes(&self) -> Option<Vec<u8>> {
         self.tokens.get().map(TokenMemo::to_bytes)
     }
@@ -122,7 +116,6 @@ impl Cache {
         self.store.is_some()
     }
 
-    /// Hits and misses so far.
     pub(crate) fn counts(&self) -> (u64, u64) {
         (
             self.hits.load(Ordering::Relaxed),
@@ -130,7 +123,6 @@ impl Cache {
         )
     }
 
-    /// Drops entries from other builds first, then least recently written entries down to the configured size.
     pub(crate) fn evict(&self) {
         if let Some(store) = self.store.as_ref().filter(|_| !self.read_only)
             && let Err(error) = store.evict(&self.build)

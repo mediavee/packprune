@@ -6,7 +6,6 @@ use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use super::kind;
 use crate::no_options;
 
-/// Only files the client reads as JSON resources; never lang files, text or `pack.mcmeta`.
 const KINDS: [FileKind; 11] = [
     FileKind::ItemDefinition,
     FileKind::Model,
@@ -22,9 +21,6 @@ const KINDS: [FileKind; 11] = [
 ];
 const PREFIX: &str = "minecraft:";
 
-/// Every JSON number with a fraction written in its shortest form for the same value (`16.0`
-/// becomes `16`), and `minecraft:` dropped from the ids the reference index locates, which the client parses with
-/// that default namespace.
 pub(crate) struct ShortJson;
 
 impl Pass for ShortJson {
@@ -46,7 +42,6 @@ impl Pass for ShortJson {
 
     fn run(&self, cx: &PassCx<'_>) -> Result<Edits, PassError> {
         let interner = &cx.run.interner;
-        // Each file is scanned once in parallel for both float shortening and default-namespace stripping.
         let rewritten: Vec<Rewrite<'_>> = cx
             .pack
             .files
@@ -164,7 +159,6 @@ impl Pass for ShortJson {
     }
 }
 
-/// What one file came to: not strict JSON, or read, with its shorter bytes when they differ.
 enum Rewrite<'a> {
     Unreadable(&'a PhysPath),
     Read {
@@ -179,8 +173,6 @@ enum Rewrite<'a> {
 /// `None` when `text` is already that. A negative zero is left as written: compared bit for bit, `0` is another
 /// value, and `-0` an integer to most readers, which drop its sign.
 pub(crate) fn shortest(text: &str) -> Option<String> {
-    // Plain decimals of <=14 digits without a trailing zero or `0.00...` prefix already round-trip uniquely
-    // through f64 at their shortest length (ULP < 0.03 of the last digit's place, and scientific form is no shorter).
     let abs = text.strip_prefix('-').unwrap_or(text);
     if abs.len() <= 15
         && !abs.ends_with('0')
@@ -218,7 +210,6 @@ pub(crate) fn shortest(text: &str) -> Option<String> {
     (best != text).then(|| best.to_owned())
 }
 
-/// The sign, unscaled digits without trailing zeros and scale of a non-zero `Double.toString` text.
 fn decimal(text: &str) -> (bool, String, i64) {
     let (negative, text) = match text.strip_prefix('-') {
         Some(rest) => (true, rest),
@@ -237,7 +228,6 @@ fn decimal(text: &str) -> (bool, String, i64) {
     (negative, digits, scale)
 }
 
-/// Unscaled `digits` at `scale` as a plain decimal, without its sign.
 fn plain(digits: &str, scale: i64) -> String {
     if scale <= 0 {
         format!("{digits}{}", "0".repeat(-scale as usize))

@@ -1,17 +1,11 @@
-//! Canonical descriptors: trees with sorted keys and every number a double, so two files the client
-//! reads alike give equal trees; their 128-bit digests; and where two trees differ. A shared subtree (a resolved
-//! model) is stored once and referenced as `{"@model": <digest>}`.
-
 use std::borrow::Cow;
 use std::cmp::Ordering;
 
 use packprune_pack::json::{Node, Value, Writer};
 
 pub(crate) const REF: &str = "@model";
-/// Lines shown per differing key.
 const SHOWN: usize = 120;
 
-/// A descriptor tree; object members keep insertion order.
 #[derive(Clone, Debug)]
 pub(crate) enum Desc {
     /// An absent value: written as `null`, but shown as absent.
@@ -26,7 +20,6 @@ pub(crate) enum Desc {
     Object(Vec<(Key, Desc)>),
 }
 
-/// A member name: the descriptors' own names are static, only names copied from a file are owned.
 pub(crate) type Key = Cow<'static, str>;
 
 impl PartialEq for Desc {
@@ -105,7 +98,6 @@ impl Desc {
         matches!(self, Desc::Object(members) if members.len() == 1 && &*members[0].0 == REF)
     }
 
-    /// The digest a `{"@model": ...}` reference holds.
     pub(crate) fn ref_digest(&self) -> Option<&str> {
         match self.get(REF) {
             Some(Desc::Str(digest)) if self.is_ref() => Some(digest),
@@ -173,8 +165,6 @@ pub(crate) fn java_order(a: &str, b: &str) -> Ordering {
 /// A 128-bit digest, written as unpadded base64url of 16 bytes.
 pub(crate) type Digest = [u8; 16];
 
-/// Hashes an encoding that two trees share exactly when their compact JSON text is the same: the shortest number
-/// text is one per value, so a number's bits stand for it.
 pub(crate) fn digest(node: &Desc) -> Digest {
     let mut bytes = Vec::with_capacity(512);
     encode_tree(node, &mut bytes);
@@ -243,7 +233,6 @@ pub(crate) fn encode(digest: &Digest) -> String {
     out
 }
 
-/// `node` as compact JSON, which differences show.
 fn write_json(node: &Desc, writer: &mut Writer<'_>) {
     match node {
         Desc::Missing | Desc::Null => writer.null(),
@@ -270,8 +259,6 @@ fn write_json(node: &Desc, writer: &mut Writer<'_>) {
     }
 }
 
-/// Where `before` and `after` differ, one line per difference under `path`; a pair of model references is followed
-/// into each side's table.
 pub(crate) fn diff(
     path: &str,
     before: &Desc,

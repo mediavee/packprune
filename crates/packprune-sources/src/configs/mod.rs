@@ -19,7 +19,7 @@ use profile::Profile;
 
 const STEP: &str = "configs-file-v2";
 
-/// Opens the source on a folder or one file. A file no parser reads is scanned as text, with a note saying so.
+/// A file no parser reads is scanned as text, with a note saying so.
 pub fn open(path: &Utf8Path, cx: &RunCx) -> Result<Box<dyn UsageSource>, SourceError> {
     Ok(Box::new(Configs {
         inputs: vec![path.to_owned()],
@@ -98,7 +98,6 @@ fn texts(node: &Node, out: &mut Vec<Text>) {
     }
 }
 
-/// The source's root, its profiles with the digest of the user ones, and the config files they select.
 type Selection = (Utf8PathBuf, Vec<Profile>, Digest, Vec<Utf8PathBuf>);
 
 fn selection(
@@ -115,7 +114,6 @@ fn selection(
             .expect("an absolute path that is no directory has a parent")
     };
     let (profiles, profiles_digest) = Profile::load(root, cx)?;
-    // Resolved when the walk starts: the cache folder may appear during the run, before the sources.
     let excluded: Vec<Utf8PathBuf> = excluded
         .iter()
         .filter_map(|dir| dir.canonicalize_utf8().ok())
@@ -165,8 +163,6 @@ fn digest(path: &Utf8Path, cx: &RunCx, excluded: &[Utf8PathBuf]) -> Result<Diges
     digest_files(&root, selected)
 }
 
-/// A file's usages are a function of its bytes, its path under the root and the profiles alone, so each is
-/// memoised on those: an edited, added or removed file is the only one read again.
 fn collect(
     path: &Utf8Path,
     cx: &RunCx,
@@ -208,7 +204,6 @@ fn collect(
     Ok(out)
 }
 
-/// One config file's usages, scanned as text with a note when no parser reads it.
 fn read(
     file: &Utf8Path,
     bytes: &[u8],
@@ -243,7 +238,6 @@ fn read(
     }
 }
 
-/// The usages of every selected file as the text scan reads it, parsable or not.
 #[cfg(test)]
 pub(crate) fn text_usages(path: &Utf8Path, cx: &RunCx) -> Result<Vec<Usage>, SourceError> {
     let (root, profiles, _, files) = selection(path, cx, &[])?;
@@ -277,7 +271,6 @@ fn parse(file: &Utf8Path, bytes: &[u8]) -> Result<Vec<Text>, String> {
             });
         }
     } else {
-        // The file name is left out: the note names the file relative to the source's root.
         for doc in document::parse("", bytes, false).map_err(|e| match e {
             SourceError::Refused(_, why) => why,
             other => other.to_string(),
@@ -325,7 +318,6 @@ fn emit(
     }
 }
 
-/// Reads YAML config bytes with the built-in profile and the same extraction as the configs provider.
 pub fn yaml_usages(bytes: &[u8], cx: &RunCx) -> Result<Vec<Usage>, SourceError> {
     let profiles = vec![Profile::generic(cx)?];
     let mut strings = Vec::new();

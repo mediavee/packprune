@@ -8,8 +8,7 @@ mod tests;
 
 pub use interner::Interner;
 
-/// What every stage of one run shares, built once by the engine and handed to sources, the graph, passes
-/// and the oracle, so a `Sym` means the same text everywhere in the run.
+/// One per run, so a `Sym` means the same text everywhere in the run.
 #[derive(Clone, Debug, Default)]
 pub struct RunCx {
     pub interner: Arc<Interner>,
@@ -46,7 +45,6 @@ pub fn type_name(text: &str) -> &str {
     }
 }
 
-/// `namespace:path`; a missing namespace is `minecraft`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ResourceId {
     pub ns: Sym,
@@ -63,7 +61,6 @@ impl ResourceId {
         })
     }
 
-    /// `namespace:path`, resolved through the interner that made the id.
     pub fn display(self, interner: &Interner) -> impl fmt::Display {
         struct Shown<'a>(ResourceId, &'a Interner);
         impl fmt::Display for Shown<'_> {

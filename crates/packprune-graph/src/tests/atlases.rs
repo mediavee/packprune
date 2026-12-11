@@ -1,13 +1,9 @@
-//! The atlas resolution the oracle shares with the graph: a view's sprites, and a `filter` pattern outside the
-//! supported subset refused by name.
-
 use packprune_pack::{ClientRules, Layout, PackMeta, PhysPath, RunCx};
 
 use super::support::{fixture_vanilla, open, repo};
 use crate::atlases::{AtlasFile, SpriteInput, VanillaAtlases, ViewAtlases};
 use crate::{Computed, Inputs, Policy, Reached, ReferenceIndex};
 
-/// A sprite as text: id, origin, region, inputs.
 type Shown = (String, Option<String>, String, Vec<(String, &'static str)>);
 
 fn sprites(fixture: &str) -> Vec<Shown> {
@@ -69,7 +65,6 @@ fn a_view_lists_each_atlas_sprite_with_its_inputs_origin_and_region() {
             )]
         )
     );
-    // Vanilla's directory source runs first: its sprites have no pack origin.
     let stone = blocks
         .iter()
         .find(|(id, ..)| id == "minecraft:block/stone")
@@ -86,7 +81,6 @@ fn a_view_lists_each_atlas_sprite_with_its_inputs_origin_and_region() {
     assert!(!filtered.iter().any(|(id, ..)| id == "fx:loose/dropped"));
 }
 
-/// A pattern outside the supported subset is refused with its text, never matched to nothing.
 #[test]
 fn a_filter_pattern_outside_the_subset_is_refused_by_name() {
     let meta = r#"{"pack": {"min_format": 88, "max_format": 88, "description": "t"}}"#;

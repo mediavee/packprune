@@ -1,7 +1,5 @@
-//! The `#moj_import` directives the 26.2 client reads, as `GlslPreprocessor` finds them: `REGEX_MOJ_IMPORT` and
-//! `isDirectiveDisabled` ported by hand, over the file decoded as UTF-8 (malformed bytes replaced), with Java's
-//! positions (UTF-16 units) where the client compares them. And the `#include` directives the 26.3 client's shaderc
-//! preprocessor reads.
+//! The 26.2 client's `GlslPreprocessor` (`REGEX_MOJ_IMPORT`, `isDirectiveDisabled`) ported by hand, over lossy UTF-8
+//! with Java's UTF-16 positions where the client compares them, and the 26.3 client's shaderc `#include` reading.
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -35,7 +33,6 @@ pub(crate) fn imports(bytes: &[u8]) -> Vec<RawRef> {
             continue;
         }
         previous_end = found.end;
-        // A span into lossily decoded text would not name the file's bytes: such a file keeps no span.
         let span = if lossless {
             byte_at(found.group.start) as u32..byte_at(found.group.end) as u32
         } else {
@@ -124,7 +121,6 @@ pub(crate) fn includes(bytes: &[u8]) -> Vec<RawRef> {
     out
 }
 
-/// Past spaces, tabs, block comments and line splices from `at`.
 fn skip_blank(bytes: &[u8], mut at: usize) -> usize {
     loop {
         match bytes.get(at) {
@@ -144,7 +140,6 @@ fn skip_blank(bytes: &[u8], mut at: usize) -> usize {
     }
 }
 
-/// Past a backslash and the line break right after it.
 fn splice(bytes: &[u8], at: usize) -> Option<usize> {
     match bytes.get(at + 1..) {
         Some([b'\r', b'\n', ..]) => Some(at + 3),
@@ -259,7 +254,6 @@ fn disabled(c: &[char], utf16: &[usize], start: usize, previous: usize) -> bool 
 /// group 1 on the path Java's backtracking takes (`Some(None)` when no line comment is on it).
 fn ends_with_whitespace(sub: &[char]) -> Option<Option<usize>> {
     let m = sub.len();
-    // tail[i]: the loop from i reaches the end, with the end of the last line comment on the path taken.
     let mut tail: Vec<Option<Option<usize>>> = vec![None; m + 1];
     tail[m] = Some(None);
     for i in (0..m).rev() {

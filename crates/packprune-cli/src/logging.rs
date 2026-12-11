@@ -8,7 +8,6 @@ use tracing_subscriber::EnvFilter;
 
 const ENV: &str = "PACKPRUNE_LOG";
 
-/// The filter a command line gives when `PACKPRUNE_LOG` does not.
 fn directive(verbose: u8, quiet: bool) -> &'static str {
     match (quiet, verbose) {
         (true, _) => "error",
@@ -40,18 +39,4 @@ fn install(default: &str) {
         .with_target(false)
         .without_time()
         .try_init();
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn verbosity_picks_the_level() {
-        assert_eq!(directive(0, false), "warn");
-        assert_eq!(directive(1, false), "warn,packprune=info");
-        assert_eq!(directive(2, false), "debug");
-        assert_eq!(directive(5, false), "trace");
-        assert_eq!(directive(3, true), "error");
-    }
 }

@@ -126,7 +126,6 @@ struct Scanner<'a, const TRACK_PATH: bool> {
     bytes: &'a [u8],
     pos: usize,
     path: Path<'a>,
-    /// Per open container: whether an entry was read, so the next one needs a comma.
     expect_comma: SmallVec<[bool; 16]>,
 }
 
@@ -343,7 +342,6 @@ impl<'a, const TRACK_PATH: bool> Scanner<'a, TRACK_PATH> {
             .count()
     }
 
-    /// A value string from its opening quote: its decoded text and the offset after its closing quote.
     fn string(&mut self) -> Result<(Cow<'a, str>, usize), JsonError> {
         let open = self.pos;
         let body = open + 1;

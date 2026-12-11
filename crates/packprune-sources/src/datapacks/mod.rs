@@ -164,7 +164,6 @@ fn digest(path: &Utf8Path, _cx: &RunCx) -> Result<Digest, SourceError> {
     let mut hash = blake3::Hasher::new();
     for pack in packs(path)? {
         let data = PackInput::open(&pack, &Limits::default()).map_err(|e| refused(&pack, e))?;
-        // Archive metadata and unselected registries cannot affect collected usages.
         for (file, entry) in data.files {
             if registry(file.as_str()).is_some_and(|r| {
                 let (text, fields) = selection(&rules, r);

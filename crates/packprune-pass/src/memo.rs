@@ -15,7 +15,6 @@ type JsonShard = RwLock<HashMap<Digest, Option<Arc<Node>>>>;
 type SlotKey = (TypeId, Digest, u64);
 type SlotMap = RwLock<HashMap<SlotKey, Arc<dyn Any + Send + Sync>>>;
 
-/// Run-scoped cache shared by passes during one pass run. Dropped at the end of [`crate::run`].
 pub struct PassMemo {
     json: [JsonShard; SHARDS],
     slots: SlotMap,
@@ -62,7 +61,6 @@ impl PassMemo {
             .retain(|(_, digest, _), _| *digest == pack.digest);
     }
 
-    /// Returns a cached value of type `T` for `(digest, tag)`, or builds and inserts it once.
     pub fn get_or_try_insert<T, E>(
         &self,
         digest: Digest,

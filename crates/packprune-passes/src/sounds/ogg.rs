@@ -1,4 +1,3 @@
-/// Stream metadata from page granules, without decoding PCM.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Ogg {
     pub channels: u8,

@@ -28,25 +28,11 @@ const WHOLE_SOURCES: [&str; 2] = ["atlas.single", "atlas.directory"];
 const DIRECTIONS: [&str; 6] = ["down", "up", "north", "south", "west", "east"];
 /// `ItemModelGenerator.LAYERS`.
 const LAYERS: usize = 5;
-/// A face target that is no pack texture this pass could crop: a vanilla sprite, a missing one.
 const ELSEWHERE: TextureId = TextureId::MAX;
 
-/// A texture's number in [`Run::textures`].
 type TextureId = u32;
-/// A face's number in [`Run::faces`].
 type FaceId = u32;
 
-/// A texture that only element-model faces sample, cropped to the texels those faces sample, and
-/// their UVs rescaled so each face samples exactly the texels it did. A texture something draws whole (a generated
-/// item layer, a particle, a font, equipment, an unstitch or palette source, a sprite named from outside the pack or
-/// by vanilla) stays as it is, and so does one whose rescaled UVs a float cannot hold exactly. On a mipmapped atlas,
-/// every mip level of what is kept stays the same. `uv-crop-particles` also crops what models use as their particle,
-/// which then shows only the cropped texels: lossy.
-///
-/// With `repack`, disjoint model-face UV islands of static textures are packed into a strictly smaller power-of-two
-/// (mip-aligned) canvas, remapping each face's UVs with exact f32 roundtrip under the oracle's quantization. Targets
-/// Blockbench / multi-part textures whose islands sit in separate corners so a single bounding-box crop cannot shrink
-/// them.
 pub(crate) struct UvCrop {
     pub particles: bool,
     pub repack: bool,
@@ -84,8 +70,6 @@ impl Pass for UvCrop {
     }
 }
 
-/// Texture/face usage collected across every view, shared between `uv-crop` and `uv-repack` via [`PassCx::memo`]
-/// when the pack digest has not changed between them.
 struct Collected {
     textures: Vec<Texture>,
     faces: Vec<FaceSlot>,
@@ -108,7 +92,6 @@ fn collect_shared(
         })
 }
 
-/// One face of one element of a model file, wherever the model is used.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Face {
     model: PhysPath,
@@ -122,33 +105,23 @@ impl Face {
     }
 }
 
-/// A face, its UVs once read, and the textures it samples in any view.
 struct FaceSlot {
     face: Face,
-    /// What [`Run::read_uvs`] found, which every view asks again.
     uvs: Option<Option<[String; 4]>>,
-    /// A set, [`ELSEWHERE`] included.
     targets: Vec<TextureId>,
 }
 
-/// What a sprite id names in one view through the atlases a model face looks in.
 struct Named {
-    /// An atlas holds the sprite.
     found: bool,
-    /// Each texture behind it, `None` for one no pack file is.
     textures: Vec<Option<TextureId>>,
 }
 
-/// A pack texture file, the faces that sample it, and why it stays whole when it does.
 struct Texture {
     physical: PhysPath,
     logical: String,
     faces: Vec<FaceId>,
-    /// `faces` as a set, so that each view adding its faces again stays linear.
     sampled: BTreeSet<FaceId>,
-    /// The `.mcmeta` each view reads with it, `""` for none.
     metas: BTreeSet<String>,
-    /// The mip block its crop is aligned to: `2^levels` of the most mipmapped atlas holding it in any view.
     align: i32,
     particle: bool,
     whole: Option<String>,
@@ -171,28 +144,21 @@ struct Run<'a> {
     views: &'a Views<'a>,
     particles: bool,
     missing: Option<ResourceId>,
-    /// By view: the pack textures its mipmapped atlas holds, which set its mip level.
     mipmapped: BTreeMap<usize, BTreeSet<TextureId>>,
     textures: Vec<Texture>,
     texture_ids: BTreeMap<PhysPath, TextureId>,
-    /// What [`Run::texture`] already recorded: by view, whether the atlas is the mipmapped one, and the file.
     recorded: BTreeSet<(usize, bool, TextureId)>,
-    /// Each logical path text a lookup asked for, checked once: every view asks for the same ones.
     logicals: RefCell<BTreeMap<Box<str>, Option<LogicalPath>>>,
     faces: Vec<FaceSlot>,
     face_ids: BTreeMap<Face, FaceId>,
-    /// In the view being collected, by sprite id.
     named: BTreeMap<ResourceId, Rc<Named>>,
-    /// Each model file as a link of a parent chain, `None` when it is no JSON object.
     links: BTreeMap<PhysPath, Option<Arc<Link>>>,
-    /// What each parent chain gives, by its links' numbers and whether it leaves the pack: the same in every view.
     shapes: BTreeMap<(Vec<usize>, bool), Arc<Shape>>,
     whole_sprites: BTreeSet<ResourceId>,
     whole_files: BTreeSet<String>,
 }
 
 enum Outcome {
-    /// `meta`: the rewritten `.mcmeta`, when it names the frame size.
     Cropped {
         png: Vec<u8>,
         meta: Option<(PhysPath, Vec<u8>)>,
@@ -200,8 +166,10 @@ enum Outcome {
         before: u64,
         after: u64,
     },
-    /// `inexact`: a crop was possible but no box keeps every UV exact.
-    Left { reason: &'static str, inexact: bool },
+    Left {
+        reason: &'static str,
+        inexact: bool,
+    },
 }
 
 fn left(reason: &'static str) -> Outcome {
@@ -211,7 +179,6 @@ fn left(reason: &'static str) -> Outcome {
     }
 }
 
-/// A model file in a parent chain: its number among the links, its JSON and the parent it names.
 struct Link {
     number: usize,
     json: Arc<Node>,
@@ -220,30 +187,19 @@ struct Link {
 
 enum Parent {
     None,
-    /// A parent that is no resource id.
     Unreadable,
-    /// `id` as text, which stops a cycle, and what it names.
-    Id {
-        id: String,
-        next: Next,
-    },
+    Id { id: String, next: Next },
 }
 
 enum Next {
-    /// The path of a built-in model (`builtin/generated`), which ends the chain.
     Builtin(String),
-    /// The logical path of the parent model file.
     Model(Arc<str>),
 }
 
-/// What a parent chain gives every view that resolves a model to it.
 struct Shape {
-    /// Each resolved texture slot and its sprite's id.
     slots: BTreeMap<String, Option<ResourceId>>,
     generated: bool,
-    /// The model file defining the elements, and the size of its `elements`.
     defining: Option<(PhysPath, usize)>,
-    /// When the chain is whole: each drawn face whose texture a slot resolves, with its sprite's id.
     faces: Vec<(FaceId, Option<ResourceId>)>,
 }
 
@@ -299,7 +255,6 @@ impl<'a> Run<'a> {
     }
 
     fn collect(&mut self) {
-        // Warm the run-scoped JSON memo in parallel for any model not yet parsed by earlier passes.
         let cx = self.cx;
         cx.layout
             .kinds
@@ -372,7 +327,6 @@ impl<'a> Run<'a> {
                 texture.whole("its .mcmeta serves another texture file too");
             }
         }
-        // Read UV number texts directly from parsed Node spans for textures that survived the `whole` checks.
         for tex_idx in 0..self.textures.len() {
             if self.textures[tex_idx].whole.is_some() {
                 continue;
@@ -386,7 +340,6 @@ impl<'a> Run<'a> {
                 }
             }
         }
-        // A face whose UVs serve several textures, or one this pass leaves whole, keeps its UVs: so do they all.
         let mut changed = true;
         while changed {
             changed = false;
@@ -414,7 +367,6 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// Every pack texture an atlas of `view` holds.
     fn sprites(&mut self, view: usize) {
         let (cx, views) = (self.cx, self.views);
         let interner = &cx.run.interner;
@@ -457,7 +409,6 @@ impl<'a> Run<'a> {
         self.views.list[view].files.get(logical).cloned()
     }
 
-    /// The pack texture `physical`, held by `atlas` in `view`.
     fn texture(
         &mut self,
         view: usize,
@@ -483,7 +434,6 @@ impl<'a> Run<'a> {
                 id
             }
         };
-        // `physical` names `logical` in `view`, so a second call with the same key would change nothing.
         let mipmapped = atlas == MIPMAPPED;
         if !self.recorded.insert((view, mipmapped, id)) {
             return id;
@@ -498,7 +448,6 @@ impl<'a> Run<'a> {
         id
     }
 
-    /// The textures `id` is built from in `atlas` of `view`, by logical path; `None` when it has no such sprite.
     fn held(&self, view: usize, atlas: &str, id: ResourceId) -> Option<Vec<Arc<str>>> {
         if !legacy(&self.views.list[view]) {
             return self.views.atlases(view).sprite(atlas, id).map(|sprite| {
@@ -515,8 +464,6 @@ impl<'a> Run<'a> {
         .then(|| vec![texture.into()])
     }
 
-    /// What `id` names in `view`, through the atlases a model face looks in; the same for every face and slot of the
-    /// view that names it.
     fn resolve(&mut self, view: usize, id: ResourceId) -> Rc<Named> {
         if let Some(named) = self.named.get(&id) {
             return Rc::clone(named);
@@ -542,7 +489,6 @@ impl<'a> Run<'a> {
         named
     }
 
-    /// Every pack texture `sprite` names in `view`, through the atlases a model face looks in.
     fn named(&mut self, view: usize, id: Option<ResourceId>) -> Vec<TextureId> {
         match id {
             Some(id) => self
@@ -576,7 +522,6 @@ impl<'a> Run<'a> {
         MAX_MIP_LEVELS.min(lowest.max(1).ilog2())
     }
 
-    /// The frame size of a texture from its PNG header and its animation, `None` when the header is unreadable.
     fn frame_size(&mut self, texture: TextureId) -> Option<(i32, i32)> {
         let cx = self.cx;
         let texture = &self.textures[texture as usize];
@@ -627,8 +572,7 @@ impl<'a> Run<'a> {
         locked
     }
 
-    /// `ResolvedModel`: the parent chain of one model, its texture slots, and what its faces sample. `locked`: a
-    /// block state may turn this model with `uvlock`, so its faces and textures stay.
+    /// `ResolvedModel`: the parent chain of one model, its texture slots, and what its faces sample.
     fn model(&mut self, view: usize, logical: &str, locked: bool) {
         let mut chain: Vec<Arc<Link>> = Vec::new();
         let mut physicals: Vec<PhysPath> = Vec::new();
@@ -639,12 +583,10 @@ impl<'a> Run<'a> {
             let physical = self.physical(view, current.as_deref().unwrap_or(logical));
             let link = physical.as_ref().and_then(|physical| self.link(physical));
             let (Some(physical), Some(link)) = (physical, link) else {
-                // A vanilla parent, or a missing one: what it adds is not read here.
                 outside = true;
                 break;
             };
             physicals.push(physical);
-            // The ids met so far are those the links before this one name as their parent.
             let seen = |id: &str| {
                 chain
                     .iter()
@@ -680,7 +622,6 @@ impl<'a> Run<'a> {
             }
         };
         if outside {
-            // Slots the missing part of the chain maps are unknown: every texture named stays, and so do the UVs.
             for id in shape.slots.values() {
                 let named = self.named(view, *id);
                 self.mark(named, "a model of its chain is not in the pack");
@@ -699,7 +640,6 @@ impl<'a> Run<'a> {
             }
             return;
         }
-        // Every texture a model names is in the legacy blocks atlas, and sets its mip level.
         for id in shape.slots.values() {
             let named = self.named(view, *id);
             if locked {
@@ -732,7 +672,6 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// `physical` as a link of a parent chain.
     fn link(&mut self, physical: &PhysPath) -> Option<Arc<Link>> {
         if let Some(link) = self.links.get(physical) {
             return link.clone();
@@ -778,8 +717,6 @@ impl<'a> Run<'a> {
         link
     }
 
-    /// What the chain of `physicals` gives: its slots, the model defining its elements and, when the chain is whole,
-    /// the faces those elements draw.
     fn shape(
         &mut self,
         chain: &[Arc<Link>],
@@ -844,7 +781,6 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// What one face samples in `view`: the pack texture behind each atlas it may look in.
     fn face(&mut self, view: usize, face: FaceId, id: Option<ResourceId>) {
         let id = id.filter(|id| Some(*id) != self.missing);
         let named = id.map(|id| self.resolve(view, id));
@@ -922,7 +858,6 @@ fn crop(
     let mut inexact = Vec::new();
     let (mut before, mut after, mut cropped) = (0u64, 0u64, 0usize);
     let (mut particle_before, mut particle_after, mut particle_cropped) = (0u64, 0u64, 0usize);
-    // In the order of their paths, which the report's list of inexact textures follows.
     let mut order: Vec<TextureId> = (0..collected.textures.len() as TextureId).collect();
     order.sort_by(|a, b| {
         collected.textures[*a as usize]
@@ -1182,7 +1117,6 @@ fn prepare_one(
                     "a UV read differently as a float and as a double",
                 )));
             };
-            // The oracle reads the double and narrows it; a value both do not read alike is left alone.
             if double as f32 != float || !float.is_finite() {
                 return Ok(Err(left(
                     "a UV read differently as a float and as a double",
@@ -1432,7 +1366,6 @@ impl Job {
     }
 }
 
-/// The smallest square box exact on both axes of a square frame, or `None` when only the whole frame is.
 fn square(x: &Axis, y: &Axis, frame: i32, align: i32) -> Option<(CropBox, CropBox)> {
     let start = (x.high - x.low).max(y.high - y.low);
     (start..frame).find_map(|size| Some((x.at(size, align)?, y.at(size, align)?)))
@@ -1448,7 +1381,6 @@ fn transparent(image: &Image) -> bool {
         .any(|pixel| pixel[3] == 0)
 }
 
-/// Each frame cut to the same box, on the same grid.
 fn crop_frames(
     image: &Image,
     columns: i32,
@@ -1496,7 +1428,6 @@ pub(crate) fn text(value: f32) -> String {
     }
 }
 
-/// A plain decimal without trailing zeros, `0` for zero.
 fn plain(decimal: &str) -> String {
     let trimmed = if decimal.contains('.') {
         decimal.trim_end_matches('0').trim_end_matches('.')
@@ -1509,7 +1440,6 @@ fn plain(decimal: &str) -> String {
     }
 }
 
-/// `value` to one decimal: its shortest decimal digits, rounded half up.
 fn one_decimal(value: f64) -> String {
     let digits = format!("{value}");
     let (whole, fraction) = digits.split_once('.').unwrap_or((&digits, ""));
@@ -1599,7 +1529,6 @@ fn locked_models(node: &Node, interner: &Interner, locked: &mut BTreeSet<String>
     }
 }
 
-/// Before atlas files, a model's textures are stitched into the blocks atlas because a model names them.
 fn legacy(view: &View) -> bool {
     view.formats.min.0 < ATLAS_FILES
 }

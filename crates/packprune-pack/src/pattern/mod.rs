@@ -1,11 +1,6 @@
-//! Java regexes as the client's `IdentifierPattern` applies them: `Pattern.compile(text)` found
-//! anywhere in the value. Atlas `filter` sources and `pack.mcmeta`'s `filter.block` use them.
-//!
-//! The pattern is parsed with Java's grammar for the subset packs write (literals and escapes, classes with ranges,
-//! `.`, groups, alternation, greedy and lazy quantifiers, `^`, `$`, `\b`, `\Q...\E`) and translated to the `regex`
-//! crate's syntax with Java's meaning: `.` and `$` know Java's line terminators, `\d`, `\w`, `\s` and `\b` are ASCII
-//! as in Java 25. Anything else (lookaround, backreferences, flags, possessive quantifiers, class intersections,
-//! `\p{...}`) is refused with the pattern's text.
+//! Java regexes as the client's `IdentifierPattern` applies them: `Pattern.compile(text)` found anywhere in the value.
+//! The subset packs write is translated to `regex` with Java 25's meaning (line terminators, ASCII `\d \w \s \b`);
+//! lookaround, backreferences, flags, possessive quantifiers, class intersections and `\p{...}` are refused.
 
 #[cfg(test)]
 mod tests;
@@ -13,7 +8,6 @@ mod tests;
 /// Java's line terminators without `UNIX_LINES`.
 const TERMINATORS: &str = r"\n\r\x{85}\x{2028}\x{2029}";
 
-/// Counted repetition past this is refused rather than compiled huge.
 const MAX_COUNT: u32 = 1000;
 
 #[derive(Clone, Debug)]
@@ -169,7 +163,6 @@ impl Parser<'_> {
             .map_err(|_| "invalid repetition")
     }
 
-    /// One atom in `regex` syntax, and whether a quantifier may follow it.
     fn atom(&mut self) -> Result<(String, bool), &'static str> {
         let c = self.peek().ok_or("unexpected end")?;
         self.at += 1;
@@ -201,7 +194,6 @@ impl Parser<'_> {
         })
     }
 
-    /// After a backslash. Inside a class only what stands for characters is allowed.
     fn escape(&mut self, in_class: bool) -> Result<(String, bool), &'static str> {
         let c = self.peek().ok_or("trailing backslash")?;
         self.at += 1;
@@ -309,7 +301,6 @@ fn literal(c: char) -> String {
     hex(c)
 }
 
-/// The character a translated literal stands for.
 fn single(translated: &str) -> Option<char> {
     let code = translated.strip_prefix(r"\x{")?.strip_suffix('}')?;
     char::from_u32(u32::from_str_radix(code, 16).ok()?)

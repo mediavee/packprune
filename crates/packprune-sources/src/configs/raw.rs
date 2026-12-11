@@ -1,7 +1,3 @@
-//! The text scan of a config file no parser reads. It cannot tell keys, scalars or JSON objects apart, so it reads
-//! every word that could be an id and applies every rule to it: the usages are a superset of those the file would
-//! give once fixed, all quiet, so only those that match the pack show.
-
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use packprune_graph::{Usage, UsageKind};
@@ -16,16 +12,10 @@ const MAX_WORD: usize = 4096;
 /// A sprite pairs with the atlases named this many words around it: a MiniMessage tag or a JSON text component
 /// writes them side by side.
 const NEAR: usize = 8;
-/// Atlases named after an `atlas` word pair with every sprite of the file, as a component may name its atlas far
-/// from its sprite; past this many, only with the sprites near them.
 const SHARED_ATLASES: usize = 16;
 
-/// The distinct values a file read as text may hold: its usages grow with them, and packprune shares the memory of
-/// the game server it runs beside.
 pub(super) const MAX_VALUES: usize = 50_000;
 
-/// The usages of a file read as text, each `(kind, id, atlas)` once, at the first line that gives it; `None` past
-/// [`MAX_VALUES`].
 pub(super) fn usages(
     bytes: &[u8],
     relative: &str,
@@ -44,8 +34,6 @@ pub(super) fn usages(
     Some(scan.finish())
 }
 
-/// The rules of the profiles, once each, quiet, with the text components' and MiniMessage tags' font; sprites
-/// are paired with their atlases apart.
 fn rules(applicable: &[&Profile]) -> Vec<Rule> {
     let mut rules: Vec<Rule> = Vec::new();
     let all = applicable
@@ -55,7 +43,6 @@ fn rules(applicable: &[&Profile]) -> Vec<Rule> {
         .chain([Rule::simple(UsageKind::Font)]);
     for rule in all {
         let same = |r: &Rule| r.kind == rule.kind && r.atlas == rule.atlas && r.id == rule.id;
-        // A rule without the namespace condition names every id the one with it names.
         if rules
             .iter()
             .any(|r| same(r) && (!r.namespaced || rule.namespaced))
@@ -75,22 +62,16 @@ struct Scan<'a> {
     relative: &'a str,
     cx: &'a RunCx,
     rules: Vec<Rule>,
-    /// The values the rules were applied to.
     values: HashSet<String>,
     seen: HashSet<(UsageKind, Box<str>, Option<ResourceId>)>,
     out: Vec<Usage>,
     word: usize,
-    /// Words left in the window of sprites after `sprite`, of atlases after it (`<sprite:atlas:sprite>`), and of
-    /// atlases after `atlas`; a window includes the word that opens it.
     sprite: usize,
     tag_atlas: usize,
     declaring: usize,
-    /// The sprites and atlases of the last words, for the pairs written side by side.
     recent: VecDeque<Recent>,
-    /// Each sprite with the first line that names it, and the atlases it was paired with.
     sprites: Vec<(usize, String)>,
     paired: HashMap<String, Vec<ResourceId>>,
-    /// Atlases after an `atlas` word: every sprite pairs with the first of them.
     declared: Vec<ResourceId>,
 }
 
@@ -120,8 +101,6 @@ impl<'a> Scan<'a> {
         }
     }
 
-    /// The values of a word: each of its `:`-separated parts, and each two adjacent parts. `None` once the file
-    /// holds more than [`MAX_VALUES`].
     fn word(&mut self, line: usize, word: &str) -> Option<()> {
         let colons: Vec<usize> = std::iter::once(0)
             .chain(word.match_indices(':').map(|(at, _)| at + 1))
@@ -158,7 +137,6 @@ impl<'a> Scan<'a> {
         Some(())
     }
 
-    /// Follows the `sprite` and `atlas` windows, and pairs each sprite in them with the atlases near it.
     fn contexts(&mut self, line: usize, sprite_keyword: Option<bool>, values: &[&str]) {
         self.word += 1;
         match sprite_keyword {
@@ -247,7 +225,6 @@ impl<'a> Scan<'a> {
         self.push(usage);
     }
 
-    /// The next pass over the text pairs nothing with the last words of this one.
     fn end_pass(&mut self) {
         self.word += NEAR + 1;
         self.sprite = 0;
@@ -270,8 +247,7 @@ impl<'a> Scan<'a> {
         }
     }
 
-    /// Every sprite also with the blocks atlas a component or tag defaults to, and with the atlases named after an
-    /// `atlas` word anywhere, as a component may name its atlas far from its sprite.
+    /// A sprite component or tag defaults to the blocks atlas, and may name its atlas far from its sprite.
     fn finish(mut self) -> Vec<Usage> {
         let blocks =
             ResourceId::parse(&self.cx.interner, BLOCKS_ATLAS).expect("the blocks atlas is an id");
@@ -285,8 +261,6 @@ impl<'a> Scan<'a> {
     }
 }
 
-/// Each run of id characters (letters of either case, digits, `_.-/:`) with its line; longer runs are no ids. Stops
-/// at the first `None` from `each`.
 fn words(
     chars: impl Iterator<Item = (char, usize)>,
     each: &mut dyn FnMut(usize, &str) -> Option<()>,
@@ -315,7 +289,6 @@ fn words(
     Some(())
 }
 
-/// The characters of the text with their line.
 trait Lines: Iterator<Item = char> + Sized {
     fn lines_of(self) -> LineChars<Self> {
         LineChars {

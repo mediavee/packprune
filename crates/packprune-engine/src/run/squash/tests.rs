@@ -1,5 +1,3 @@
-//! The drop-in's failure matrix, case by case, on the run's fixture pack.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -38,7 +36,6 @@ fn input_files() -> BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
-/// What prune-only writes: the input less the orphan, every kept file byte for byte.
 fn pruned_files() -> BTreeMap<String, Vec<u8>> {
     let mut files = input_files();
     files.remove(ORPHAN);
@@ -128,7 +125,6 @@ fn bad_reprune(
     Ok((cx.analyse(pack)?, dropped))
 }
 
-/// An output whose directory cannot take a file is refused before anything is read.
 #[test]
 fn an_unwritable_output_is_refused_and_nothing_is_written() {
     let fixture = Fixture::new();
@@ -143,7 +139,6 @@ fn an_unwritable_output_is_refused_and_nothing_is_written() {
     assert!(!drop_in.output.exists());
 }
 
-/// The output inside the pack directory is refused.
 #[test]
 fn an_output_inside_the_input_is_refused() {
     let fixture = Fixture::new();
@@ -157,7 +152,6 @@ fn an_output_inside_the_input_is_refused() {
     assert!(!drop_in.output.exists());
 }
 
-/// An input the reader refuses ships nothing, not even the original, whatever the config.
 #[test]
 fn a_refused_input_ships_nothing() {
     let fixture = Fixture::new();
@@ -180,7 +174,6 @@ fn a_refused_input_ships_nothing() {
     }
 }
 
-/// Without packprune's config, the input goes out as it is, orphan included.
 #[test]
 fn no_config_ships_the_original() {
     let fixture = Fixture::new();
@@ -194,7 +187,6 @@ fn no_config_ships_the_original() {
     assert_eq!(entries(&drop_in.output), input_files());
 }
 
-/// A usage source refused, or the analysis failing on its client jar, ships the original.
 #[test]
 fn a_refused_source_or_a_failed_analysis_ships_the_original() {
     let fixture = Fixture::new();
@@ -223,7 +215,6 @@ fn a_refused_source_or_a_failed_analysis_ships_the_original() {
     }
 }
 
-/// A plugin data file no parser reads does not refuse the run: the optimised pack ships, with a warning naming it.
 #[test]
 fn an_unreadable_config_ships_the_optimised_pack_with_a_warning() {
     let fixture = Fixture::new();
@@ -257,7 +248,6 @@ fn an_unreadable_config_ships_the_optimised_pack_with_a_warning() {
     );
 }
 
-/// A pass that panics ships the pruned pack.
 #[test]
 fn a_panicking_pass_ships_the_pruned_pack() {
     let fixture = Fixture::new();
@@ -277,7 +267,6 @@ fn a_panicking_pass_ships_the_pruned_pack() {
     assert_eq!(entries(&output), pruned_files());
 }
 
-/// The oracle refusing the passes ships the pruned pack.
 #[test]
 fn an_oracle_difference_ships_the_pruned_pack() {
     let fixture = Fixture::new();
@@ -293,7 +282,6 @@ fn an_oracle_difference_ships_the_pruned_pack() {
     assert_eq!(entries(&output), pruned_files());
 }
 
-/// A file optimiser's error, or its output failing the self-check, ships the pruned pack.
 #[test]
 fn a_failed_optimiser_or_self_check_ships_the_pruned_pack() {
     for (fail, reason) in [(true, "planted optimiser error"), (false, "self-check")] {
@@ -315,7 +303,6 @@ fn a_failed_optimiser_or_self_check_ships_the_pruned_pack() {
     }
 }
 
-/// When the pruned pack fails its own self-check too, the prune was wrong: the original ships.
 #[test]
 fn a_pruned_pack_failing_its_self_check_ships_the_original() {
     let fixture = Fixture::new();
@@ -336,7 +323,6 @@ fn a_pruned_pack_failing_its_self_check_ships_the_original() {
     assert_eq!(entries(&output), input_files());
 }
 
-/// A write error fails the drop-in, whichever artefact it was writing, and leaves no staging behind.
 #[test]
 fn a_write_error_ships_nothing_and_exits_3() {
     let fixture = Fixture::new();
@@ -362,7 +348,6 @@ fn a_write_error_ships_nothing_and_exits_3() {
     }
 }
 
-/// The happy path: the optimised run ships, with no reason.
 #[test]
 fn a_clean_run_ships_the_optimised_pack() {
     let fixture = Fixture::new();

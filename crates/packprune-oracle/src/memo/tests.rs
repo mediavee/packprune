@@ -1,8 +1,3 @@
-//! Three invalidation cases, each a lookup that found nothing in the memoised resolution and finds a file now,
-//! every file that resolution read unchanged: a memo keyed on the files read reuses the old digest and finds the
-//! packs the same; the query memo finds what the memo-less oracle finds. Then a warm comparison, through the saved
-//! bytes, equals the cold one with every digest reused.
-
 use std::collections::BTreeMap;
 use std::time::Instant;
 
@@ -84,7 +79,6 @@ fn text(files: &mut Files, path: &str, text: &str) {
     files.insert(path.into(), text.as_bytes().to_vec());
 }
 
-/// The comparison of `before` and `after`, with `memo` when given.
 fn compare(before: &Files, after: &Files, memo: Option<&Memo>) -> Comparison {
     let cx = RunCx::default();
     let client = client();
@@ -115,15 +109,12 @@ fn compare(before: &Files, after: &Files, memo: Option<&Memo>) -> Comparison {
     )
 }
 
-/// The differences `memo` finds between `before` and `after` once it has memoised `before` against itself.
 fn warm(memo: &Memo, before: &Files, after: &Files) -> Comparison {
     let cold = compare(before, before, Some(memo));
     assert_eq!(cold.differing_keys, 0);
     compare(before, after, Some(memo))
 }
 
-/// What the query memo finds is what the oracle finds without a memo, and a difference; a files-read memo finds
-/// nothing.
 fn invalidated(before: &Files, after: &Files) {
     let expected = compare(before, after, None);
     assert!(expected.differing_keys > 0, "the case changes a key");
@@ -141,7 +132,6 @@ fn invalidated(before: &Files, after: &Files) {
     assert!(!files_read.stale.lock().expect("unpoisoned").is_empty());
 }
 
-/// An item whose model draws texture `a` as its particle.
 fn item(files: &mut Files, model: &str) {
     text(
         files,
@@ -247,7 +237,6 @@ fn a_text_shader_that_appears_invalidates_glyphs() {
     assert!(memo.stale.lock().expect("unpoisoned").is_empty());
 }
 
-/// A pack with an overlay, a font, a sound event and a language file, against a copy with one texture edited.
 fn corpus() -> (Files, Files) {
     let mut before = Files::new();
     text(
@@ -300,7 +289,6 @@ fn a_warm_comparison_through_the_saved_memo_equals_the_cold_one() {
     assert!(warm.stale.lock().expect("unpoisoned").is_empty());
     assert_eq!(warm.to_bytes(), bytes);
 
-    // One file edited since: only the keys that read it resolve again.
     let mut edited = after;
     edited.insert("assets/fx/textures/item/a.png".into(), png(4, 4));
     let expected = compare(&before, &edited, None);
@@ -343,9 +331,7 @@ fn every_file_kind_reads_back() {
     assert_eq!(KINDS.len(), FileKind::Unknown as usize + 1);
 }
 
-/// Real packs named by `PACKPRUNE_ORACLE_BEFORE`, `_AFTER` and `_JAR` (optionally `_ASSET_INDEX`), every name named:
-/// the comparison without a memo, cold with one, then warm through its saved bytes, each memo hit resolved again;
-/// prints the times and the memo's counts.
+/// Reads `PACKPRUNE_ORACLE_BEFORE`, `_AFTER`, `_JAR` and optionally `_ASSET_INDEX`; prints the times and memo counts.
 #[test]
 #[ignore = "reads real packs named by PACKPRUNE_ORACLE_*"]
 fn memo_verify_env() {
@@ -432,8 +418,6 @@ fn trimmed_minor() -> Files {
     files
 }
 
-/// An overlay at the jar's major but not its format makes that format another client's view on both sides: the
-/// memo does not reuse a digest the jar's client view recorded there.
 #[test]
 fn an_overlay_at_a_minor_of_the_jar_is_another_client_on_both_sides() {
     let before = trimmed_minor();

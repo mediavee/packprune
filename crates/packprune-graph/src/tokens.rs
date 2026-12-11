@@ -1,8 +1,3 @@
-//! The tokens of a file: every string the walk reads from it, in the order it reads them, with the JSON pointer and
-//! byte span of each. Besides references, a token can be context the attachment needs to tell what a reference
-//! names: the `type` of a typed object, an event name `sounds.json` defines, or the marker of a container that is an
-//! object where the index reads only arrays. These are [`Role::Other`].
-
 use packprune_pack::FileKind;
 use packprune_pack::json::{self, Pointer};
 
@@ -10,7 +5,6 @@ use crate::glsl;
 use crate::json::{Node, Seg, child, node_type};
 use crate::{Invalid, RawRef, Role};
 
-/// The pointer of a marker token: the container at `pointer` is an object, so the index loop skips it.
 pub(crate) const OBJECT_MARKER: &str = "{";
 
 pub(crate) fn tokenize(bytes: &[u8], kind: FileKind) -> Result<Vec<RawRef>, Invalid> {
@@ -32,7 +26,6 @@ pub(crate) fn tokenize(bytes: &[u8], kind: FileKind) -> Result<Vec<RawRef>, Inva
         let root = json::parse(bytes).map_err(|error| Invalid(error.to_string()))?;
         walk(&root, &mut out);
     }
-    // A `.mcmeta` the tokenizer cannot read stays as it was before palettes: no tokens, not invalid.
     if kind == FileKind::TextureMeta
         && bytes.windows(12).any(|window| window == b"base_palette")
         && let Ok(root) = json::parse(bytes)
@@ -68,7 +61,6 @@ impl Out {
         });
     }
 
-    /// The node's own string, when it is one.
     fn string(&mut self, pointer: &str, node: Option<&Node>, role: Role) {
         if let Some(node) = node
             && let Some(text) = node.as_str()
@@ -128,7 +120,6 @@ fn model(root: &Node, out: &mut Out) {
     }
 }
 
-/// The whole tree, so every branch of select, condition, range_dispatch and composite is read.
 fn item(node: &Node, at: &str, out: &mut Out) {
     if node.is_object() {
         match node_type(node) {
@@ -159,8 +150,8 @@ fn blockstate(node: &Node, at: &str, out: &mut Out) {
     }
 }
 
-/// What the atlas decoding and its references read. A non-string `sprite` of a single source is a
-/// [`Role::Other`] token: it is there (no implicit sprite name) but names nothing.
+/// A non-string `sprite` of a single source is a [`Role::Other`] token: it is there (no implicit sprite name) but
+/// names nothing.
 fn atlas(root: &Node, out: &mut Out) {
     let sources = root.path("sources");
     out.marker_if_object("/sources", sources);
@@ -263,8 +254,6 @@ fn font(root: &Node, out: &mut Out) {
     }
 }
 
-/// Each event `sounds.json` defines (a name token at its own pointer), then its sounds; an object sound's `type`
-/// comes before its name.
 fn sounds(root: &Node, out: &mut Out) {
     for event in root.members() {
         let event_at = child("", Seg::Name(&event.name));

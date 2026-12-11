@@ -117,8 +117,6 @@ impl Pass for TexelDownscale {
                         "not an 8-bit RGB, RGBA or palette PNG".into(),
                     ));
                 };
-                // B2 guard: preserve the texture's mip-level contribution on `minecraft:blocks` so downscaling
-                // never lowers the global mipmap level of the entire blocks atlas.
                 let min_align = if is_mipmapped {
                     image
                         .width
@@ -259,7 +257,6 @@ fn factor(image: &Image, faces: Faces, ceiling: f64, min_align: u32) -> u32 {
         .unwrap_or(1)
 }
 
-/// Premultiplied linear-light box downsampling (physically accurate sRGB -> linear -> average -> sRGB).
 fn linear_box_filter(image: &Image, factor: u32) -> Image {
     let (width, height) = (image.width / factor, image.height / factor);
     let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);

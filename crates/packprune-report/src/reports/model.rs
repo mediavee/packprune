@@ -1,5 +1,3 @@
-//! The shapes of `report.json` and `graph.json`.
-
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};

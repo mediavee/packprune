@@ -1,5 +1,3 @@
-//! The equivalence oracle: resolves every key of two packs as the client would and compares the results.
-
 mod canon;
 mod id;
 pub mod memo;
@@ -26,18 +24,14 @@ use crate::canon::Digest;
 use crate::memo::Memo;
 use crate::resolver::{Ctx, Resolver, Side};
 
-/// Keys whose differences are located in their descriptors; the others are listed by key.
-const LOCATED: usize = 50;
+const MAX_LOCATED_KEYS: usize = 50;
 
 /// Renames and moves passes made, composed across passes, so both sides compare under the new names and
-/// the self-check follows a file to where it went. It lives here because `compare` takes it and the oracle cannot
-/// depend on the pass API.
+/// the self-check follows a file to where it went.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Remap {
     files: BTreeMap<LogicalPath, LogicalPath>,
     sprites: BTreeMap<ResourceId, ResourceId>,
-    /// One per set of edits, in run order: a move and a rename of the same pass are one step, the move
-    /// winning, so two runs with the same renames but different moves stay distinct.
     steps: Vec<Step>,
 }
 
@@ -70,7 +64,6 @@ impl Step {
 }
 
 impl Remap {
-    /// The remaps of one set of edits: its file renames, physical moves and sprite renames.
     pub fn step(
         files: BTreeMap<LogicalPath, LogicalPath>,
         moves: BTreeMap<PhysPath, PhysPath>,
@@ -116,12 +109,10 @@ impl Remap {
         }
     }
 
-    /// The name `sprite` has in the output.
     pub fn sprite(&self, sprite: &ResourceId) -> ResourceId {
         self.sprites.get(sprite).copied().unwrap_or(*sprite)
     }
 
-    /// The logical path `logical` has in the output.
     pub fn file(&self, logical: &LogicalPath) -> LogicalPath {
         self.files
             .get(logical)
@@ -160,13 +151,11 @@ pub struct Comparison {
     pub keys: u32,
 }
 
-/// The vanilla client's own files, read on demand: what a view resolves to where the pack has nothing.
 pub trait VanillaAssets: Sync {
     /// The bytes of `logical` (`assets/...`), `None` when the client does not have it.
     fn bytes(&self, logical: &str) -> Option<Blob>;
 }
 
-/// The client jar read whole as a pack.
 impl VanillaAssets for PackInput {
     fn bytes(&self, logical: &str) -> Option<Blob> {
         let path = PhysPath::new(logical).ok()?;
@@ -175,15 +164,8 @@ impl VanillaAssets for PackInput {
 }
 
 /// Two packs are the same for the player when, at every format either declares a view for, every key resolves to
-/// the same descriptor. One pack is resolved at a time and only a 128-bit digest per key and view is kept; the keys
-/// that differ are resolved again to show where.
-///
-/// `named`: the files something outside the pack can name: their atlas sprites compare by sprite id and
-/// their textures, sounds and font files whole; the others compare through what draws them. Files at vanilla paths
-/// always compare whole, since the client loads them by path.
-///
-/// `memo`: digests from earlier comparisons, reused wherever every query their resolution made has the same answer;
-/// the others are recorded into it.
+/// the same descriptor. `named` files, and files at vanilla paths, also compare whole; `memo` digests are reused
+/// wherever every query their resolution made has the same answer.
 #[expect(
     clippy::too_many_arguments,
     reason = "the two packs, the client and the run's names, each borrowed from a different owner"
@@ -254,7 +236,7 @@ pub fn compare(
     for (view, pairs) in differing {
         let id = ViewId(view as u32);
         for (from, to) in pairs {
-            if to_locate.len() < LOCATED {
+            if to_locate.len() < MAX_LOCATED_KEYS {
                 to_locate.push((view, from, to));
             } else {
                 let key = if from == to {
@@ -334,11 +316,6 @@ pub fn view_labels(before: &Layout, after: &Layout, vanilla: &VanillaIndex) -> V
         .collect()
 }
 
-/// One format per interval where neither pack's overlays change, among those either pack declares: the bounds of
-/// both packs' ranges cut the intervals, so moving a bound in one is seen on both sides of it. Each with whether
-/// the jar's client loads it, as `PackMeta::views` decides: a declared jar's major with the overlays both packs
-/// apply at the jar's format; the other formats of an interval may be other clients. Without a jar format, every
-/// view is the jar's.
 fn formats(before: &Layout, after: &Layout, vanilla: &VanillaIndex) -> Vec<(Format, bool)> {
     let jar = parse_format(&vanilla.pack_format);
     let mut bounds = before.meta.bounds();
@@ -374,7 +351,6 @@ fn formats(before: &Layout, after: &Layout, vanilla: &VanillaIndex) -> Vec<(Form
         .collect()
 }
 
-/// The key a renamed sprite or file has in the output.
 fn renamed(cx: &RunCx, key: &str, remap: &Remap) -> String {
     if let Some(logical) = key.strip_prefix("file ") {
         return match LogicalPath::new(logical) {
@@ -394,8 +370,6 @@ fn renamed(cx: &RunCx, key: &str, remap: &Remap) -> String {
     }
 }
 
-/// `named` evaluated on this thread for every path a resolution may test: it need not be `Sync`, and views resolve
-/// in parallel.
 fn named_paths(
     cx: &RunCx,
     vanilla: &VanillaIndex,
@@ -421,10 +395,8 @@ fn named_paths(
         .collect()
 }
 
-/// The digest of each key in every view, `None` where the view has nothing for it.
 struct Digests {
     keys: Vec<String>,
-    /// By view, then by key index.
     values: Vec<Vec<Option<Digest>>>,
 }
 
@@ -438,8 +410,6 @@ impl Digests {
     }
 }
 
-/// The keys any view of the pack contributes and `wanted`, or only `wanted` when `only_wanted`. The views resolve in
-/// parallel, each its own resolver over what the comparison shares.
 fn digests(
     ctx: &Ctx<'_>,
     side: &Side<'_>,

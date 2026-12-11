@@ -15,7 +15,6 @@ use support::{
     analyse, differences, fixture_vanilla, golden_report, line_source, open, repo, report,
 };
 
-/// What the keep-list source reads from the `keep-entry` fixture's `keep.yml`.
 fn keep_entry(path: &Utf8Path) -> SourceUsages {
     let usage = |kind, id: &str, line: u32, why: &str| Usage {
         kind,
@@ -48,7 +47,6 @@ fn keep_entry(path: &Utf8Path) -> SourceUsages {
     }
 }
 
-/// Every fixture's `expect.txt`, and the sections of its golden `report.json` the graph decides.
 #[test]
 fn fixtures_match_expectations_and_golden_reports() {
     let root = repo().join("tests/fixtures/packs");
@@ -96,7 +94,6 @@ fn fixtures_match_expectations_and_golden_reports() {
             .lines()
         {
             let (what, argument) = line.split_once(' ').unwrap();
-            // That note names the sources that read server data, which only the source registry knows.
             if what == "warning" && argument.starts_with("no source reads data packs") {
                 continue;
             }
@@ -177,8 +174,6 @@ fn fixtures_match_expectations_and_golden_reports() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// The usage level drops what only unused declarations reach, and its fixpoint keeps a declaration another kept
-/// one names (`claimed`), from usages built here.
 #[test]
 fn unused_items_are_dropped_with_what_only_they_reach() {
     let fixture = repo().join("tests/fixtures/packs/unused-items");
@@ -218,7 +213,6 @@ fn unused_items_are_dropped_with_what_only_they_reach() {
             .iter()
             .any(|path| path.as_str() == "assets/fx/models/item/twin.json")
     );
-    // `claimed` is kept by the usage of a declaration the selector does not pick.
     let kept: Vec<(&str, Vec<&str>)> = run.reached.unused_items[0]
         .kept
         .iter()
@@ -239,7 +233,6 @@ fn unused_items_are_dropped_with_what_only_they_reach() {
         ]
     );
 
-    // Without a use, nothing could keep an item: refused.
     let only_generator = [line_source(
         &cx,
         "generator",
@@ -266,8 +259,6 @@ fn unused_items_are_dropped_with_what_only_they_reach() {
     }));
 }
 
-/// An unverified view keeps its `minecraft:` files, but not those named by a UUID, which no client version ships:
-/// unreferenced, one is an orphan; referenced, one is reached without being a root, so passes may rename it.
 #[test]
 fn an_unverified_view_does_not_root_uuid_named_minecraft_files() {
     const ORPHAN: &str = "assets/minecraft/models/item/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d.json";
@@ -305,8 +296,6 @@ fn an_unverified_view_does_not_root_uuid_named_minecraft_files() {
     assert!(!kept.iter().any(|logical| logical.as_str() == DRAWN));
 }
 
-/// A weak usage roots its file only where nothing else reaches it: a sound `sounds.json` plays is reached and keeps
-/// no name, one nothing plays is a root kept by path, as a strong usage's file is. All three count as matched.
 #[test]
 fn a_weak_usage_roots_only_what_nothing_else_reaches() {
     const PLAYED: &str = "assets/fx/sounds/played.ogg";

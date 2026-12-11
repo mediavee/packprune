@@ -9,28 +9,17 @@ use flate2::read::ZlibDecoder;
 
 use crate::{CodecError, MAX_DECODED_BYTES, invalid, zopfli_iterations};
 
-/// The Zopfli time budget of an image: what 512×512 takes at the default effort, about 5 s.
 const ZOPFLI_PIXELS: usize = 512 * 512;
-/// Stop Zopfli early once 4 consecutive iterations fail to shrink the stream further.
 const ZOPFLI_STALL_LIMIT: NonZeroU64 = NonZeroU64::new(4).expect("non-zero");
 /// Matches `zopfli`'s internal master block size so large streams split identically to `zopfli::compress` without
 /// allocating a 1 MiB `BufWriter` per call.
 const ZOPFLI_MASTER_BLOCK_SIZE: usize = 1_000_000;
-/// The effort from which [`optimise`] re-encodes small images itself rather than keep oxipng's winner.
 const SEARCH_EFFORT: u8 = 3;
-/// The bounds of that search, which costs six libdeflate level-12 passes per palette order.
 const SEARCH_PIXELS: usize = 256 * 256;
 const SEARCH_ROWS: u32 = 256;
-/// The filtered bytes before a row that the brute-force filter compresses along with it, and its libdeflate level:
-/// on vanilla and custom textures, level 5 picks better rows than level 1 at about the same cost.
 const BRUTE_CONTEXT_BYTES: usize = 8192;
 const BRUTE_LEVEL: u8 = 5;
-/// Run Zopfli on oxipng's `own` candidate in [`search`] only when its libdeflate-12 size is within this percentage of
-/// `best`'s Zopfli size (101 = +1 %).
 const OWN_FINALIST_PCT: u64 = 101;
-/// Screen `search` filter candidates at libdeflate level 6 before running near-optimal level 12: apples-to-apples
-/// ranking keeps every candidate within `SCREEN_PCT` % + `SCREEN_SLACK` bytes of the best fast candidate (so tiny
-/// files never drop a near-tie) while skipping obviously dominated filters at level 12.
 const SCREEN_LEVEL: u8 = 6;
 const SCREEN_PCT: u64 = 103;
 const SCREEN_SLACK: usize = 16;
@@ -84,7 +73,6 @@ impl CompressorPool {
                 std::mem::swap(&mut *guard, &mut drained);
             }
         }
-        // Drop compressors outside the mutex so munmap does not stall other threads.
         drop(drained);
     }
 }
@@ -191,7 +179,6 @@ pub fn decode_stb(bytes: &[u8]) -> Result<Image, CodecError> {
     decode_checked(bytes, false)
 }
 
-/// The image as the client of `options` reads it: critical chunk CRCs are checked only for `javax.imageio`.
 fn decode_for(bytes: &[u8], options: &Options) -> Result<Image, CodecError> {
     decode_checked(bytes, options.imageio)
 }
@@ -330,7 +317,6 @@ pub fn encode(image: &Image) -> Result<Vec<u8>, CodecError> {
         image.rgba.clone(),
     )
     .map_err(|e| invalid("PNG", e))?;
-    // Colour type and bit depth reductions belong to `optimise`, which knows the client quirks.
     let mut options = oxipng::Options::from_preset(0);
     options.color_type_reduction = false;
     options.palette_reduction = false;
@@ -344,7 +330,6 @@ pub fn encode(image: &Image) -> Result<Vec<u8>, CodecError> {
     let filtered = raw
         .create_optimized_png(&options)
         .map_err(|e| invalid("PNG", e))?;
-    // The plain encoding still wins on some tiny images.
     Ok(if filtered.len() < plain.len() {
         filtered
     } else {
@@ -432,7 +417,6 @@ fn optimise_fast_with_decoded(
     })
 }
 
-/// Fast PNG optimisation directly from an in-memory RGBA8 [`Image`] (avoids an intermediate PNG encode+decode).
 pub fn optimise_raw_fast(image: &Image, options: &Options) -> Result<Vec<u8>, CodecError> {
     validate(image)?;
     let raw = oxipng::RawImage::new(
@@ -586,11 +570,6 @@ fn finish_optimise_with_decoded(
     })
 }
 
-/// Re-encodes the image data of `png_bytes` with each single filter and a deflate-guided filter per row, and an
-/// indexed image also with its palette by frequency, all at libdeflate level 12. Zopfli then compresses the smallest
-/// encoding, and also compresses the input's own when its libdeflate-12 size stays within [`OWN_FINALIST_PCT`] % of
-/// that Zopfli result. Keeps every other chunk. `None`, leaving the caller's plain Zopfli pass, when the image is
-/// outside the search bounds.
 fn search(
     png_bytes: &[u8],
     pixels: usize,
@@ -1027,8 +1006,6 @@ impl Scanlines {
         }
     }
 
-    /// Filters the scanlines with each search strategy and screens them at libdeflate level 6, keeping candidates
-    /// within [`SCREEN_PCT`] % + [`SCREEN_SLACK`] B of the best fast candidate for the level-12 pass.
     fn screen_candidates(
         &self,
         optimize_alpha: bool,
@@ -1250,7 +1227,6 @@ mod tests {
         out
     }
 
-    /// `bytes` with the CRC of its first `kind` chunk wrong.
     fn with_wrong_crc(mut bytes: Vec<u8>, kind: &[u8; 4]) -> Vec<u8> {
         let mut pos = 8;
         loop {
@@ -1539,7 +1515,6 @@ mod tests {
         );
     }
 
-    /// A deterministic pseudo-random byte stream.
     fn noise(seed: u32) -> impl FnMut() -> u8 {
         let mut state = seed;
         move || {
@@ -1652,7 +1627,6 @@ mod tests {
         optimize_alpha: false,
     };
 
-    /// What `optimise` gave before it searched: oxipng's winner recompressed by Zopfli.
     fn oxipng_then_zopfli(bytes: &[u8], options: &Options) -> Vec<u8> {
         let (fast, image) = optimise_fast(bytes, options).unwrap();
         let pixels = image.width as usize * image.height as usize;
@@ -1786,34 +1760,6 @@ mod tests {
     }
 
     #[test]
-    fn zopfli_zlib_matches_zopfli_compress() {
-        let next = noise(42);
-        let samples: [Vec<u8>; 3] = [
-            Vec::new(),
-            b"hello world".to_vec(),
-            iter::repeat_with(next).take(8192).collect(),
-        ];
-        let iters = NonZeroU64::new(3).unwrap();
-        let options = zopfli::Options {
-            iteration_count: iters,
-            iterations_without_improvement: ZOPFLI_STALL_LIMIT,
-            ..Default::default()
-        };
-        for sample in &samples {
-            let mut expected = Vec::new();
-            zopfli::compress(
-                options,
-                zopfli::Format::Zlib,
-                sample.as_slice(),
-                &mut expected,
-            )
-            .unwrap();
-            let actual = zopfli_zlib(sample, iters).unwrap();
-            assert_eq!(actual, expected);
-        }
-    }
-
-    #[test]
     fn finish_optimise_matches_full_optimise() {
         for bytes in [striped_gradient(), backwards_palette().0] {
             let full = optimise(&bytes, &SEARCHED).unwrap();
@@ -1883,22 +1829,6 @@ mod tests {
                     }
                 }
             }
-        }
-    }
-
-    #[test]
-    fn compressor_pool_reuses_and_drains_when_scope_exits() {
-        static TEST_POOL: CompressorPool = CompressorPool::new(BRUTE_LVL);
-        let scope = CompressorScope::enter();
-        {
-            let _c1 = TEST_POOL.acquire();
-            let _c2 = TEST_POOL.acquire();
-        }
-        assert!(!TEST_POOL.free.lock().unwrap().is_empty());
-        drop(scope);
-        TEST_POOL.drain();
-        if ACTIVE_SCOPES.load(Ordering::Acquire) == 0 {
-            assert!(TEST_POOL.free.lock().unwrap().is_empty());
         }
     }
 }

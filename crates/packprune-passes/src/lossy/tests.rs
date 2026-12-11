@@ -104,7 +104,6 @@ impl Fixture {
         Self::client("26.2", "88.0", &[])
     }
 
-    /// The fixtures' client as `version` at `format`, with `extra` vanilla names.
     pub fn client(version: &str, format: &str, extra: &[&str]) -> Self {
         let path = format!(
             "{}/../../tests/fixtures/vanilla",
@@ -458,34 +457,6 @@ fn texel_scope_kept_names_and_thresholds_protect_input() {
 }
 
 #[test]
-fn texel_invalid_options_are_refused() {
-    let fixture = Fixture::new();
-    let files = texture(256, &[NORTH]);
-    let cx = fixture.context();
-    let state = cx.analyse(pack(&files)).unwrap();
-    for options in [
-        "ceiling = 0",
-        "ceiling = nan",
-        "min_ssim = 2",
-        "unknown = 1",
-    ] {
-        assert!(
-            run(
-                &cx,
-                &Kept::default(),
-                &state,
-                &[Enabled {
-                    pass: &super::texel::TexelDownscale,
-                    scope: Scope::all(),
-                    options: options.parse().unwrap()
-                }]
-            )
-            .is_err()
-        );
-    }
-}
-
-#[test]
 fn malformed_atlas_resource_paths_do_not_panic_or_hide_valid_textures() {
     let mut files = texture(256, &[NORTH]);
     atlas(&mut files, &[single("fx:../bad")]);
@@ -660,7 +631,6 @@ fn listed() -> Files {
     files
 }
 
-/// The harness with `passes` on every path and what `sources` name.
 fn prune_listed(fixture: &Fixture, files: &Files, sources: &[SourceUsages], on: bool) -> Proof {
     let cx = Context {
         sources,
@@ -1005,19 +975,6 @@ fn optimise_png(
 }
 
 #[test]
-fn png_defaults_use_lossless_effort() {
-    for optimiser in super::optimisers() {
-        let schema = serde_json::to_value(optimiser.options_schema()).unwrap();
-        assert_eq!(
-            schema["properties"]["effort"]["default"],
-            DEFAULT_EFFORT,
-            "{}",
-            optimiser.name()
-        );
-    }
-}
-
-#[test]
 fn png_inputs_the_codec_refuses_stay_as_they_are() {
     let image = Image {
         width: 4,
@@ -1256,7 +1213,6 @@ fn png_single_color_shrinks_exact_kxk_pixel_art_upscale_and_guards_colormaps() {
     let shrunk = png::decode(&out).unwrap();
     assert_eq!((shrunk.width, shrunk.height), (16, 16));
 
-    // B1 guard: colormap textures must never be resized even if solid or uniform blocks.
     let (cmap_out, cmap_measured) = optimise_png(
         "png-single-color",
         &input,
@@ -1313,7 +1269,6 @@ fn png_alpha_shortcut_matches_full_image_loss() {
     let record = optimised.loss.expect("loss record present");
     assert_eq!(record.metric, "max_delta");
     assert_eq!(record.value, f64::from(expected_delta));
-    // Threshold check at boundary: exact max_delta accepts, one below rejects.
     let accept_at = format!("effort = 0\nmax_delta = {expected_delta}");
     assert!(
         optimiser

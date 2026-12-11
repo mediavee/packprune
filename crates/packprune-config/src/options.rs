@@ -1,6 +1,5 @@
 use crate::{Config, ConfigError, OptionsCheck, OptionsOwner, validation::Source};
 
-/// Every option table of every profile, read whole by its owner; a refusal is located at the table.
 pub(crate) fn validate(
     config: &Config,
     source: &Source<'_>,

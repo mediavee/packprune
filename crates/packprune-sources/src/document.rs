@@ -209,7 +209,6 @@ struct Frame {
     key: Option<Node>,
 }
 
-/// The value of a collection still being parsed: an anchor or alias shares it only once it is complete.
 fn open_value(value: &mut Arc<Value>) -> &mut Value {
     Arc::get_mut(value).expect("an open collection is not shared yet")
 }
@@ -308,7 +307,6 @@ fn parse_text(
                         ));
                     }
                 }
-                // Shared values preserve alias provenance without expanding the referenced tree.
                 (
                     anchors
                         .get(&id)

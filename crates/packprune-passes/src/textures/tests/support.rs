@@ -1,6 +1,3 @@
-//! Packs built in memory for the texture and crop passes, over the fixtures' client (`tests/fixtures/vanilla/`), and
-//! the harness of `packprune-pass` run on them.
-
 use std::collections::BTreeMap;
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -48,15 +45,12 @@ pub(crate) fn decode(bytes: &[u8]) -> Image {
     png::decode(bytes).unwrap()
 }
 
-/// The ARGB int of pixel `(x, y)`.
 pub(crate) fn argb(image: &Image, x: u32, y: u32) -> u32 {
     let at = ((y * image.width + x) * 4) as usize;
     let [r, g, b, a] = image.rgba[at..at + 4].try_into().unwrap();
     u32::from_be_bytes([a, r, g, b])
 }
 
-/// An item whose model samples part of a texture through a parent with a display transform,
-/// a font, a sound event and a lang file.
 pub(crate) fn test_pack() -> Files {
     let mut files = Files::new();
     put(
@@ -130,7 +124,6 @@ pub(crate) fn files_of(pack: &PackInput) -> Files {
         .collect()
 }
 
-/// One run's fixed inputs over the fixtures' client; `client` is its files, what the oracle resolves vanilla to.
 pub(crate) struct Fixture {
     pub run: RunCx,
     pub vanilla: VanillaIndex,
@@ -225,7 +218,6 @@ impl Fixture {
         prove(&self.cx(&sources), &self.client, pack(files), passes)
     }
 
-    /// [`Self::prove`] of one lossless pass on every path, which the oracle must find the same for the player.
     pub(crate) fn same(&self, files: &Files, kept: &[&str], pass: &dyn Pass) -> Ran {
         let proof = self
             .prove(files, kept, &[pass], Scope::all())
@@ -237,7 +229,6 @@ impl Fixture {
     }
 }
 
-/// What a proved run left: its files, and the proof.
 pub(crate) struct Ran {
     pub out: Files,
     pub proof: Proof,

@@ -231,7 +231,6 @@ fn sound_arrays(bytes: &[u8]) -> Result<Vec<(String, Range<usize>)>, json::JsonE
     let mut event = String::new();
     let mut start = None;
     let mut arrays = Vec::new();
-    // Tokens rather than parsed nodes: each duplicate event or `sounds` key gets its own edits.
     json::visit(bytes, |token, path| match (path.depth(), token.kind) {
         (0, TokenKind::StartObject) => root = true,
         (0, TokenKind::EndObject) => root = false,

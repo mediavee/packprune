@@ -1,8 +1,5 @@
 //! Minecraft 26.2's `SpriteLoader` mip-level rule and `Stitcher` (including its anisotropic filtering padding).
-//! Shared between `packprune-report` (client VRAM cost), `packprune-passes` (atlas-tier budgeting), and
-//! `packprune-oracle`.
 
-/// A sprite to stitch: its frame size, and `(namespace, value)` for deterministic tie-breaking.
 pub struct Item<'a> {
     pub width: i64,
     pub height: i64,
@@ -10,7 +7,6 @@ pub struct Item<'a> {
     pub value: &'a str,
 }
 
-/// The GPU texture dimensions and mip level the client allocates for an atlas.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stitched {
     pub width: i64,

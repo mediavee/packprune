@@ -1,7 +1,3 @@
-//! `packprune check`: analyse a pack as `optimise` would and say what is wrong with it, writing nothing. Exit 1 on
-//! findings (missing references, sprites no atlas stitches, unreadable files, anything removable, sprites that lower
-//! an atlas's mip level, sounds the client cannot play) or on a budget the pack exceeds.
-
 use camino::Utf8PathBuf;
 use packprune_engine::run::{self, Checked, Request, RunError};
 
@@ -28,7 +24,6 @@ fn request(input: &Input) -> Result<Request, RunError> {
     })
 }
 
-/// The pack analysed as `optimise` would; an error is printed and mapped to its exit class.
 pub(crate) fn analyse(input: &Input) -> Result<Checked, ExitClass> {
     guarded(|| run::check(&request(input)?))
 }
@@ -42,7 +37,6 @@ pub fn run(args: &Args) -> ExitClass {
     exit_class(&checked)
 }
 
-/// 1: findings or an exceeded budget.
 pub(crate) fn exit_class(checked: &Checked) -> ExitClass {
     if checked.has_findings() || !checked.exceeded.is_empty() {
         ExitClass::Findings

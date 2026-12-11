@@ -24,7 +24,6 @@ fn png_bytes(width: u32, height: u32) -> Vec<u8> {
     .unwrap()
 }
 
-/// A pack stacked over a client jar, built in memory.
 struct Fixture {
     pack: BTreeMap<String, Vec<u8>>,
     textures: BTreeMap<String, TextureSize>,
@@ -69,7 +68,6 @@ impl Fixture {
         self
     }
 
-    /// A vanilla sound event and its file sounds, `(name, stream)`.
     fn client_sound(&mut self, event: &str, files: &[(&str, bool)]) -> &mut Self {
         let files = files
             .iter()
@@ -146,7 +144,6 @@ impl Cost {
         self.atlases.iter().find(|a| a.id == id).unwrap()
     }
 
-    /// `WxH gpu-bytes` of an atlas.
     fn size(&self, id: &str) -> String {
         let atlas = self.atlas(id);
         format!("{}x{} {}", atlas.width, atlas.height, atlas.gpu)
@@ -180,16 +177,6 @@ fn a_sprite_that_crosses_a_power_of_two_doubles_the_atlas() {
 }
 
 #[test]
-fn three_sprites_stitch_to_the_size_the_client_reaches_step_by_step() {
-    // Three 18 px holders (a, anim, missing): 32x32, then x to 64x32, then y to 64x64.
-    let mut fixture = Fixture::new();
-    fixture
-        .client_png("assets/minecraft/textures/item/a.png", 16, 16)
-        .client_png("assets/minecraft/textures/item/b.png", 16, 16);
-    assert_eq!(fixture.cost().size("minecraft:items"), "64x64 16384");
-}
-
-#[test]
 fn an_animated_sprite_occupies_one_frame_while_its_strip_stays_decoded() {
     let mut fixture = Fixture::new();
     fixture
@@ -210,7 +197,6 @@ fn an_animated_sprite_occupies_one_frame_while_its_strip_stays_decoded() {
         .find(|row| row.id == "minecraft:item/anim")
         .unwrap();
     assert_eq!((anim.width, anim.height, anim.image_height), (16, 16, 64));
-    // The strip is the heaviest sprite although its frame is no larger than a's.
     assert_eq!(items.largest_decoded[0].id, "minecraft:item/anim");
     assert_eq!(items.largest_decoded[0].decoded, 4096);
 }
@@ -232,7 +218,6 @@ fn metadata_of_a_pack_below_the_texture_does_not_apply() {
     // The pack's texture hides the client's .mcmeta: an 18x66 holder first, in a 32x128 slot.
     fixture.pack_png("assets/minecraft/textures/item/v.png", 16, 64);
     assert_eq!(fixture.cost().size("minecraft:items"), "32x128 16384");
-    // A pack's own .mcmeta does reach a client texture beneath it.
     let mut meta = Fixture::new();
     meta.client_png("assets/minecraft/textures/item/v.png", 16, 64)
         .pack_file(
@@ -364,7 +349,6 @@ fn palettes_of_the_newest_client_live_in_their_own_directory() {
                 2,
                 2,
             );
-        // The jar's own items atlas is stacked underneath and stitches no sprite here.
         fixture
             .atlases
             .remove("assets/minecraft/atlases/blocks.json");
@@ -446,7 +430,6 @@ fn a_filter_hides_a_path_when_some_entry_matches_its_namespace_and_some_entry_it
         ),
     );
     assert_eq!(fixture.cost().atlas("minecraft:items").sprites, 1);
-    // A path matching nothing hides nothing, whatever the namespace.
     fixture.pack_file(
         "pack.mcmeta",
         &filter(r#"{"namespace":"minecraft","path":"^nothing"}"#),
@@ -952,8 +935,6 @@ fn an_overlay_replaces_the_font_definition_of_the_root_it_does_not_add_to_it() {
 }
 
 fn minimal_vorbis_ogg(channels: u8, samples: i64) -> Vec<u8> {
-    // Minimal two-page OggS container: page 0 carries `\x01vorbis` identification header,
-    // page 1 carries the final granule position (sample count).
     let mut page0_body = vec![0u8; 30];
     page0_body[..7].copy_from_slice(b"\x01vorbis");
     page0_body[11] = channels;

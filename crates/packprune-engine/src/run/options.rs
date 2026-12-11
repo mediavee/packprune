@@ -1,6 +1,3 @@
-//! Which graph passes and file optimisers a profile enables, with their scopes and options, and the reading of the
-//! config's option tables by their owners when the config is loaded.
-
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -16,7 +13,6 @@ use super::origins::Origins;
 pub(crate) const CUSTOM: &str = "custom";
 const OVERLAY_FLOOR: &str = "overlay-floor";
 
-/// Every graph pass and file optimiser this build has (`packprune_passes`).
 pub struct Registry {
     pub(crate) passes: Vec<Box<dyn Pass>>,
     pub(crate) optimisers: Vec<Box<dyn FileOptimizer>>,
@@ -46,7 +42,6 @@ pub(crate) struct LossyPass<'a> {
 }
 
 pub(crate) struct Selection<'a> {
-    /// The lossless graph passes, on every path.
     pub passes: Vec<Enabled<'a>>,
     pub lossy: Vec<LossyPass<'a>>,
     pub optimisers: Vec<Optimiser<'a>>,
@@ -167,7 +162,6 @@ impl Registry {
                 .map_err(|why| refused(format!("lossy.{name}: {why}")))?;
             lossy.push((name.as_str(), globs, options));
         }
-        // `oldest_format`: overlay-floor on every path, at the profile's floor.
         if let Some(oldest) = profile.oldest_format
             && !profile.disable.iter().any(|name| name == OVERLAY_FLOOR)
         {

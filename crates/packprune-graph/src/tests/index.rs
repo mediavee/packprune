@@ -1,6 +1,3 @@
-//! Index cases: one import naming two files under two root shaders, an import resolved against the root
-//! shader's folder and the parent path of its chain, and `update` after a move equal to `build`.
-
 use std::collections::BTreeMap;
 
 use packprune_pack::{
@@ -18,7 +15,6 @@ pub(super) fn pack(files: &[(&str, &str)]) -> PackInput {
         files: files
             .iter()
             .map(|(path, text)| {
-                // The index never reads the digest.
                 let entry = Entry {
                     blob: text.as_bytes().into(),
                     digest: Digest([0; 32]),
@@ -70,7 +66,6 @@ fn status(
         .collect()
 }
 
-/// The logical paths the shader references of `file` name, in index order.
 fn imports(built: &Built, file: &str) -> Vec<String> {
     built
         .index
@@ -83,7 +78,6 @@ fn imports(built: &Built, file: &str) -> Vec<String> {
         .collect()
 }
 
-/// One quoted import inside one include names a file beside each root shader that compiles it.
 #[test]
 fn an_import_in_a_shared_include_names_a_file_per_root_shader_folder() {
     let cx = RunCx::default();
@@ -182,8 +176,6 @@ fn an_import_resolves_against_the_root_folder_and_the_carried_parent_path() {
     assert_eq!(status["assets/fx/shaders/post/d.glsl"], Status::Orphan);
 }
 
-/// A file moved into an overlay and renamed, its referrer edited, an overlay copy removed (the root one it shadowed
-/// shows again), and an include moved where an import looks: `update` gives what `build` gives on the new pack.
 #[test]
 fn update_after_a_move_equals_build() {
     let cx = RunCx::default();
@@ -300,7 +292,6 @@ fn update_after_a_move_equals_build() {
     assert_eq!(shown(&updated), shown(&fresh));
 }
 
-/// A `pack.mcmeta` edit that drops an overlay changes which files views show: every file is attached again.
 #[test]
 fn update_after_a_layout_change_equals_build() {
     let cx = RunCx::default();
@@ -330,8 +321,6 @@ fn update_after_a_layout_change_equals_build() {
     assert_eq!(updated.index.all(), fresh.index.all());
 }
 
-/// A file an overlay listed later shadows, an include a root shader stops importing, and a texture removed beside
-/// its `.mcmeta`: none of the three files whose references change is touched, and `update` still gives `build`.
 #[test]
 fn update_renotes_the_files_an_edit_changes_without_touching_them() {
     let cx = RunCx::default();
@@ -391,8 +380,6 @@ fn update_renotes_the_files_an_edit_changes_without_touching_them() {
     assert_eq!(updated.index.all(), fresh.index.all());
 }
 
-/// A `.mcmeta` is noted when the walk visits the texture beside it, in the views that show both: one without its
-/// texture, or beside a file of another kind, is noted by no view.
 #[test]
 fn a_texture_meta_is_noted_in_the_views_that_show_its_texture() {
     let cx = RunCx::default();
@@ -422,7 +409,6 @@ fn a_texture_meta_is_noted_in_the_views_that_show_its_texture() {
     assert!(beside("assets/fx/models/m.json.mcmeta").is_empty());
 }
 
-/// An include kept for itself (here a source names it) is compiled as each vanilla shader folder would import it.
 #[test]
 fn a_kept_include_is_walked_from_each_vanilla_shader_folder() {
     let cx = RunCx::default();

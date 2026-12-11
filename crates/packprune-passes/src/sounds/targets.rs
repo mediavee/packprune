@@ -8,7 +8,6 @@ pub(super) struct Selection {
     pub options: Options,
 }
 
-/// The Ogg selections of a run, merged into one target and one encode per file.
 pub struct Targets {
     selections: Vec<Selection>,
 }

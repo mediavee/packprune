@@ -10,7 +10,6 @@ use crate::PhysPath;
 /// right before and right after the open, and the opened file must be the one checked.
 pub(super) struct PortableRoot {
     root: PathBuf,
-    /// Let a test change the tree just before and just after the open, which no other test can time.
     #[cfg(test)]
     pub(super) before_open: Option<Box<dyn Fn() + Send + Sync>>,
     #[cfg(test)]
@@ -28,7 +27,6 @@ impl PortableRoot {
         })
     }
 
-    /// The leaf's metadata once every component is a plain directory and the leaf a plain file of `size` bytes.
     fn checked(&self, path: &PhysPath, size: u64) -> Result<Metadata, InputError> {
         let mut current = self.root.clone();
         let mut names = path.as_str().split('/').peekable();

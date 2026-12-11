@@ -4,7 +4,6 @@ use std::ops::Range;
 
 use crate::{CodecError, invalid};
 
-/// One logical entry, with the byte spans of its key, separator and value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Property {
     pub key: String,

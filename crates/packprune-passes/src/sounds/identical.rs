@@ -14,9 +14,7 @@ const NAME: &str = "identical-sounds";
 type HeaderBucket = Vec<(Layer, u8, u32, u64)>;
 type PcmSignature = Vec<(Layer, [u8; 32])>;
 
-/// Sounds with identical decoded PCM across every layer of the pack keep one `.ogg` file and remap all references in
-/// `sounds.json` to it. Because Minecraft's `SoundBufferLibrary` caches decoded PCM buffers by path, deduplicating
-/// identical sound files saves both archive bytes and resident client OpenAL RAM.
+/// The client's `SoundBufferLibrary` caches decoded PCM by path, so a merge also saves resident OpenAL RAM.
 pub(super) struct IdenticalSounds;
 
 impl Pass for IdenticalSounds {
@@ -37,7 +35,6 @@ impl Pass for IdenticalSounds {
     }
 
     fn run(&self, cx: &PassCx<'_>) -> Result<Edits, PassError> {
-        // Collect all logical sound paths and their physical layers.
         let mut by_logical: BTreeMap<LogicalPath, BTreeMap<Layer, PhysPath>> = BTreeMap::new();
         for path in cx.pack.files.keys() {
             if cx.layout.kinds.get(path) != Some(&FileKind::Sound) {
@@ -52,7 +49,6 @@ impl Pass for IdenticalSounds {
                 .insert(layer, path.clone());
         }
 
-        // Fast header bucketing: only sounds with identical layer sets and `(channels, rate, samples)` can match PCM.
         let mut buckets: BTreeMap<HeaderBucket, Vec<LogicalPath>> = BTreeMap::new();
         for (logical, layers) in &by_logical {
             let mut key = Vec::with_capacity(layers.len());
@@ -81,7 +77,6 @@ impl Pass for IdenticalSounds {
             });
         }
 
-        // Paths referenced by text/shader or non-rewritable file references cannot be remapped.
         let mut blocked_text: BTreeSet<LogicalPath> = BTreeSet::new();
         for reference in cx.index.all().values().flatten() {
             if let Names::Text { logical } = &reference.names {
@@ -89,7 +84,6 @@ impl Pass for IdenticalSounds {
             }
         }
 
-        // Decode candidate OGGs in parallel (cached by blob digest) and hash their canonical PCM samples per layer.
         let signatures: Vec<(LogicalPath, Option<PcmSignature>)> = candidates
             .into_par_iter()
             .map(|logical| {
@@ -112,7 +106,6 @@ impl Pass for IdenticalSounds {
                         hasher.update((pcm.frames() as u64).to_le_bytes());
                         for ch in &pcm.channels {
                             for &s in ch {
-                                // Canonicalize -0.0 to +0.0.
                                 let bits = if s == 0.0 { 0u32 } else { s.to_bits() };
                                 hasher.update(bits.to_le_bytes());
                             }
@@ -150,7 +143,6 @@ impl Pass for IdenticalSounds {
                 continue;
             }
             group.sort();
-            // Prefer keeping a non-removable path as canonical, otherwise the smallest encoded OGG (tie-break by path).
             let canonical = group
                 .iter()
                 .find(|logical| !removable(logical))

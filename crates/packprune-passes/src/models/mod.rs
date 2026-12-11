@@ -43,7 +43,6 @@ struct Model<'a> {
     json: Arc<Node>,
 }
 
-/// Every model file that parses as an object, in path order, parsed in parallel through the run memo.
 fn models<'a>(cx: &'a PassCx<'_>) -> Vec<Model<'a>> {
     cx.pack
         .files
@@ -64,7 +63,6 @@ fn models<'a>(cx: &'a PassCx<'_>) -> Vec<Model<'a>> {
         .collect()
 }
 
-/// A model's `[x, y, z]` as the client reads it, in `f32`.
 fn point(node: &Node) -> Option<[f32; 3]> {
     let items = node.items();
     if items.len() != 3 {

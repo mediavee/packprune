@@ -1,10 +1,7 @@
-//! Typed reading of a parsed JSON tree, each failure naming its file and field path, and resource ids.
-
 use std::fmt;
 
 use packprune_pack::json::{Node, Value};
 
-/// A malformed input the client would refuse: `file > path: why`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Failure(pub String);
 
@@ -16,7 +13,6 @@ impl fmt::Display for Failure {
 
 pub(super) type Res<T> = Result<T, Failure>;
 
-/// A resource id as the client reads it: `namespace:path`, the namespace defaulting to `minecraft`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Key {
     pub namespace: String,
@@ -61,7 +57,6 @@ impl fmt::Display for Key {
     }
 }
 
-/// A JSON value that remembers its file and field path, so a failure names where it is.
 #[derive(Clone, Debug)]
 pub(super) struct Json<'a> {
     file: &'a str,
@@ -82,7 +77,6 @@ impl<'a> Json<'a> {
         Failure(format!("{} > {}: {why}", self.file, self.path))
     }
 
-    /// `file > path`, to prefix a message that is not about this value's type.
     pub(super) fn location(&self) -> String {
         format!("{} > {}", self.file, self.path)
     }
@@ -105,7 +99,6 @@ impl<'a> Json<'a> {
         self.value.is_some_and(Node::is_array)
     }
 
-    /// The same value, once checked to be an object.
     pub(super) fn object(&self) -> Res<&Self> {
         match self.required()? {
             Value::Object(_) => Ok(self),

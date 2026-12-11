@@ -1,7 +1,3 @@
-//! prune-unnamed-sprites: an atlas stitches every sprite its sources load, named or not, and the client holds each in
-//! GPU and native memory. This pass removes the `single` sources nothing names, and the pack textures a `directory`
-//! source lists when nothing names the sprite they make, so that the listing no longer finds them.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use packprune_graph::Names;
@@ -167,8 +163,6 @@ impl Pass for PruneUnnamedSprites {
                 })
             })
             .collect();
-        // Sprites a directory source lists from a pack texture and nothing names, by texture; the textures another
-        // sprite still needs.
         let mut listed: BTreeMap<LogicalPath, BTreeSet<(ViewId, String, String)>> = BTreeMap::new();
         let mut kept_listed = BTreeMap::<&str, BTreeSet<(String, String)>>::new();
         let mut held = BTreeSet::new();
@@ -265,7 +259,6 @@ impl Pass for PruneUnnamedSprites {
             .chain(listed.keys().cloned())
             .collect();
         let (mut bytes, mut files, mut held_files) = (0, 0, 0);
-        // Every sprite removed, by view and atlas.
         let mut removed: BTreeMap<(ViewId, String), BTreeSet<String>> = BTreeMap::new();
         for (view, atlas, sprite) in &dropped_keys {
             removed
@@ -313,7 +306,6 @@ impl Pass for PruneUnnamedSprites {
                 continue;
             }
             let sprites = listed.get(&texture);
-            // A listed sprite goes only with its texture: a copy the globs leave keeps it.
             if sprites.is_some() && !physicals.iter().all(|path| cx.scope.contains(path)) {
                 held_files += 1;
                 edits
@@ -392,7 +384,6 @@ fn plural(count: usize) -> &'static str {
     if count == 1 { "" } else { "s" }
 }
 
-/// The pack texture `view` shows that a directory source lists as this sprite alone.
 fn listing(view: &View, sprite: &Sprite) -> Option<LogicalPath> {
     let [input] = sprite.inputs.as_slice() else {
         return None;
@@ -405,8 +396,6 @@ fn listing(view: &View, sprite: &Sprite) -> Option<LogicalPath> {
         .filter(|logical| view.files.contains_key(logical))
 }
 
-/// Why a texture keeps its name whatever names its sprite: a usage source or a root names it, it replaces a vanilla
-/// file, or the client's code loads that path.
 fn stays(cx: &PassCx<'_>, texture: &LogicalPath) -> Option<&'static str> {
     if cx.kept_names.contains(texture) || cx.vanilla.has(texture.as_str()) {
         Some("its texture is a name that stays")
@@ -422,7 +411,6 @@ fn stays(cx: &PassCx<'_>, texture: &LogicalPath) -> Option<&'static str> {
     }
 }
 
-/// The view the client cost is measured in: the jar's, else the newest.
 fn measured_view(views: &[View]) -> Option<&View> {
     views
         .iter()
@@ -430,7 +418,6 @@ fn measured_view(views: &[View]) -> Option<&View> {
         .or_else(|| views.iter().max_by_key(|view| view.formats.max))
 }
 
-/// A sprite as the stitcher and native memory see it.
 struct Entry {
     namespace: String,
     value: String,
@@ -438,7 +425,6 @@ struct Entry {
     image: (i64, i64),
 }
 
-/// The atlas before and after, and what each removed sprite alone saves, ranked by GPU then native bytes.
 fn report(
     cx: &PassCx<'_>,
     view: &View,
@@ -509,7 +495,6 @@ fn report(
             .iter()
             .map(|entry| stitch::mip_chain_bytes(entry.image.0, entry.image.1, mip))
             .sum();
-        // Unbounded, so an atlas the client cannot allocate still has a size to compare.
         (stitch::stitch(&items, max_mip, UNBOUNDED), native)
     };
     let gpu = |stitched: Option<Stitched>| stitched.map_or(0, |stitched| stitched.gpu_bytes());
@@ -585,7 +570,6 @@ fn size(cx: &PassCx<'_>, view: &View, sprite: &Sprite) -> Option<((i64, i64), (i
     Some((frame, image))
 }
 
-/// The frame of an `animation` section (`AnimationMetadataSection`), `Some(None)` without one.
 fn animation(bytes: &[u8], (width, height): (i64, i64)) -> Option<Option<(i64, i64)>> {
     let tree = json::parse(bytes).ok()?;
     let Some(animation) = tree.get("animation") else {

@@ -1,6 +1,3 @@
-//! What one comparison shares between views and between its two sides: each file parsed or decoded once, by
-//! content, and the digests of the texel blocks faces sample.
-
 use std::collections::HashMap;
 use std::hash::{BuildHasher, Hash, RandomState};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -12,7 +9,6 @@ use packprune_pack::json::{self, Node};
 
 const SHARDS: usize = 32;
 
-/// A concurrent compute-once map: one computation per key, whichever thread asks first.
 pub(crate) struct Memo<K, V> {
     shards: Vec<Mutex<HashMap<K, Arc<OnceLock<V>>>>>,
     hasher: RandomState,
@@ -94,13 +90,12 @@ impl Shared {
         }
     }
 
-    /// Drops the parsed files: a side's trees are not kept while the other side resolves.
     pub(crate) fn forget_parsed(&self) {
         self.parsed.clear();
         self.parsed_lenient.clear();
     }
 
-    /// The JSON tree of a file with content digest `digest`; `None` when it does not parse.
+    /// `None` when the file does not parse.
     pub(crate) fn json(&self, digest: Digest, bytes: &[u8]) -> Option<Arc<Node>> {
         self.parsed
             .get(&digest, || json::parse(bytes).ok().map(Arc::new))
@@ -152,7 +147,6 @@ impl Shared {
         })
     }
 
-    /// The digest of the `width` by `height` block at `x, y` of an image, clipped to it.
     pub(crate) fn block(
         &self,
         file: Digest,

@@ -1,7 +1,3 @@
-//! Resolves the usages of every source to the pack files they name, the one place that knows what
-//! each usage kind points at, and tells for each usage whether it matched pack files, only vanilla assets, or
-//! nothing. The usages of an unused item declaration ([`crate::unused`]) root nothing.
-
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -20,7 +16,6 @@ use crate::{
 pub(crate) use packprune_pack::rules::Glob;
 
 impl UsageKind {
-    /// The kind in snake case.
     pub fn id(self) -> &'static str {
         match self {
             UsageKind::ItemDefinition => "item_definition",
@@ -36,7 +31,6 @@ impl UsageKind {
     }
 }
 
-/// One usage with the source that named it; `index` orders usages by source, then as the source listed them.
 pub(crate) struct Named<'a> {
     pub source: &'a str,
     pub usage: &'a Usage,
@@ -63,17 +57,14 @@ impl Named<'_> {
         }
     }
 
-    /// A sprite with its atlas and a tooltip style name atlas sprites, which only a view's atlases resolve.
     fn through_atlases(&self) -> bool {
         self.usage.kind == UsageKind::TooltipStyle || self.usage.atlas.is_some()
     }
 
-    /// Without a wildcard the glob matches its own text only, so a lookup finds what a scan would.
     fn exact(&self) -> bool {
         !self.usage.id.0.contains(['*', '?'])
     }
 
-    /// The id an exact usage names, if it is written as the client writes ids.
     fn exact_id(&self) -> Option<(&str, &str)> {
         let id = &*self.usage.id.0;
         id_parts(id).filter(|(ns, path)| {
@@ -90,13 +81,10 @@ pub(crate) struct UsageRoots<'a> {
     rules: &'a ClientRules,
     interner: &'a Interner,
     vanilla: &'a VanillaLayer<'a>,
-    /// Physical file to the indices of the usages that name it.
     roots: BTreeMap<PhysPath, BTreeSet<usize>>,
-    /// Usages that name a vanilla asset; they count as vanilla only when they name no pack file.
     in_vanilla: Vec<bool>,
     unused_owners: HashMap<usize, String>,
     pub unused: UnusedItems,
-    /// `sounds.json` files whose JSON the sound event lookup asked for.
     pub read: Vec<PhysPath>,
 }
 
@@ -144,7 +132,6 @@ impl<'a> UsageRoots<'a> {
             unused: UnusedItems::default(),
             read: Vec::new(),
         };
-        // Every layer is indexed, so a copy no view shows (shadowed, undeclared overlay) is kept too.
         let mut pack: HashMap<UsageKind, HashMap<String, Vec<PhysPath>>> = HashMap::new();
         let mut vanilla: HashMap<UsageKind, HashMap<String, Vec<String>>> = HashMap::new();
         let mut resolved = Vec::new();
@@ -157,7 +144,6 @@ impl<'a> UsageRoots<'a> {
             let read = &mut roots.read;
             pack.entry(kind).or_insert_with(|| pack_ids(kind, cx, read));
             let files = find(&pack[&kind], entry);
-            // Without the index's objects, as in the walk, a minecraft: sound event is assumed vanilla.
             let assumed = kind == UsageKind::SoundEvent
                 && cx.vanilla.index.sound_events.is_none()
                 && entry.usage.id.0.starts_with("minecraft:");
@@ -191,7 +177,6 @@ impl<'a> UsageRoots<'a> {
         Ok(roots)
     }
 
-    /// Resolves the usages that name atlas sprites through one view's atlases; call before reading its roots.
     pub(crate) fn resolve(&mut self, files: &Files<'_>, atlases: &ViewAtlases) {
         for index in 0..self.named.len() {
             if !self.named[index].through_atlases() {
@@ -220,7 +205,6 @@ impl<'a> UsageRoots<'a> {
         }
     }
 
-    /// The reason of the first usage that roots `physical`, among the weak ones or the others.
     pub(crate) fn reason(&self, physical: &PhysPath, weak: bool) -> Option<String> {
         self.roots
             .get(physical)
@@ -228,12 +212,10 @@ impl<'a> UsageRoots<'a> {
             .map(|index| self.named[index].reason())
     }
 
-    /// A usage that is no unused declaration's and not weak roots `physical`: [`Self::reason`] is `Some`.
     pub(crate) fn roots_file(&self, physical: &PhysPath) -> bool {
         self.reason(physical, false).is_some()
     }
 
-    /// The unused declarations whose usages name `physical`, when no other usage roots it.
     pub(crate) fn unused_owners(&self, physical: &PhysPath) -> BTreeSet<String> {
         match self.roots.get(physical) {
             Some(indices)
@@ -249,7 +231,6 @@ impl<'a> UsageRoots<'a> {
         }
     }
 
-    /// Every file a usage roots, with the reason of the first usage that does, and whether only weak usages do.
     pub(crate) fn reasons(&self) -> Vec<(PhysPath, String, bool)> {
         self.roots
             .iter()
@@ -383,7 +364,6 @@ fn find<T: Clone>(ids: &HashMap<String, Vec<T>>, named: &Named<'_>) -> Vec<T> {
         .iter()
         .filter(|(id, _)| named.glob.matches(id))
         .collect();
-    // The order only reaches sets, but sorting keeps it independent of hashing.
     found.sort_by(|a, b| a.0.cmp(b.0));
     found
         .into_iter()
@@ -431,7 +411,6 @@ fn pack_ids(
     ids
 }
 
-/// Vanilla's names are logical paths; its sound events come from the asset index, when its objects are there.
 fn vanilla_ids(kind: UsageKind, vanilla: &VanillaLayer<'_>) -> HashMap<String, Vec<String>> {
     let mut ids: HashMap<String, Vec<String>> = HashMap::new();
     if kind == UsageKind::SoundEvent {
@@ -458,7 +437,6 @@ fn vanilla_ids(kind: UsageKind, vanilla: &VanillaLayer<'_>) -> HashMap<String, V
     ids
 }
 
-/// The id a file under `assets/` answers to as `kind`: its namespace, or its id in its folder.
 fn typed_id(kind: UsageKind, logical: &str, file_kind: FileKind) -> Option<String> {
     let path = ResourcePath::of(logical)?;
     let id_in = |expected: FileKind, suffix: &str| {

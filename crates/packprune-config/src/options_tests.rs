@@ -15,7 +15,6 @@ impl OptionsCheck for Registry {
         }
     }
 
-    /// A lossless owner refuses lossy values; the lossy pass takes them.
     fn check_options(&self, owner: OptionsOwner<'_>, options: &Options) -> Result<(), String> {
         for (key, value) in options {
             let valid = match (owner, key.as_str()) {

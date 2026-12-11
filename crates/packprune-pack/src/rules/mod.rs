@@ -8,7 +8,6 @@ use serde_json::Value;
 mod tests;
 
 const CLIENT_RULES: &str = include_str!("../../data/client-rules.json");
-/// One entry per version of `client-rules.json`.
 const CODE_LOADED: [(&str, &str); 2] = [
     (
         "26.2",
@@ -20,10 +19,9 @@ const CODE_LOADED: [(&str, &str); 2] = [
     ),
 ];
 
-/// What the client's code decides and its assets do not say, for one client version: which atlases a reference kind
-/// looks in, the folders code prefixes to an id (`client-rules.json`), and the vanilla files code loads by name
-/// (`vanilla-code-loaded/<version>.txt`). Ids are text (`minecraft:missingno`): a run interns them with its own
-/// interner.
+/// What the client's code decides and its assets do not say, for one client version: atlases per reference kind, the
+/// folders code prefixes to an id (`client-rules.json`), the vanilla files code loads by name (`vanilla-code-loaded`).
+/// Ids are text (`minecraft:missingno`): a run interns them with its own interner.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClientRules {
     /// The version whose rules these are: the client's, or the newest when it has none.
@@ -60,7 +58,6 @@ pub struct ClientRules {
     pub code_loaded: Vec<Glob>,
 }
 
-/// The directive a shader reads another file with.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ShaderImport {
     /// `#moj_import`, expanded by `GlslPreprocessor` before the driver compiles the shader.
@@ -70,7 +67,6 @@ pub enum ShaderImport {
     Include,
 }
 
-/// How a texture field becomes a file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TextureRule {
     Sprite(SpriteRule),
@@ -215,7 +211,6 @@ impl ClientRules {
 }
 
 impl SpriteRule {
-    /// The sprite path a texture id's path names.
     pub fn of(&self, path: &str) -> String {
         format!("{}{path}{}", self.prefix, self.suffix)
     }
@@ -278,22 +273,23 @@ impl Glob {
             });
         }
         let value: Vec<char> = value.chars().collect();
-        // matched[i]: the parts so far match the first i characters of the value.
-        let mut matched = vec![false; value.len() + 1];
-        matched[0] = true;
+        let mut prefix_matched = vec![false; value.len() + 1];
+        prefix_matched[0] = true;
         for part in &parts {
             let mut next = vec![false; value.len() + 1];
             for i in 0..=value.len() {
                 next[i] = match part {
-                    Part::Any => matched[i] || i > 0 && next[i - 1],
-                    Part::Segment => matched[i] || i > 0 && next[i - 1] && value[i - 1] != '/',
-                    Part::One => i > 0 && matched[i - 1] && value[i - 1] != '/',
-                    Part::Literal(c) => i > 0 && matched[i - 1] && value[i - 1] == *c,
+                    Part::Any => prefix_matched[i] || i > 0 && next[i - 1],
+                    Part::Segment => {
+                        prefix_matched[i] || i > 0 && next[i - 1] && value[i - 1] != '/'
+                    }
+                    Part::One => i > 0 && prefix_matched[i - 1] && value[i - 1] != '/',
+                    Part::Literal(c) => i > 0 && prefix_matched[i - 1] && value[i - 1] == *c,
                 };
             }
-            matched = next;
+            prefix_matched = next;
         }
-        matched[value.len()]
+        prefix_matched[value.len()]
     }
 }
 

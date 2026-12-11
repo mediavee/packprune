@@ -13,24 +13,18 @@ use crate::no_options;
 /// 1.12 only lowercase it.
 const VALID_PATHS: (u32, u32) = (4, 0);
 
-/// The kinds no reader of a pack's files reads; anything else under `assets/` stays. The 26.2 client lists resources
-/// by fixed suffixes (`.json`, `.png`, `.png.mcmeta`, `.ogg`, `.vsh`, `.fsh`, `.glsl`) or reads the path a JSON file
-/// names, and OptiFine (HD U J9, `net/optifine`) by `.properties`, `.png`, `.jem`, `.jpm`, `.json` and `.mcmeta` or
-/// the path a properties file names: none of the 26.2 classes nor OptiFine's has any suffix below. MTR3 reads a
-/// `.bbmodel` from any path of its namespace (`CustomResources`), so `assets/mtr/` is left whole.
+/// The 26.2 client lists resources by suffix (`.json`, `.png`, `.png.mcmeta`, `.ogg`, `.vsh`, `.fsh`, `.glsl`) and
+/// OptiFine (HD U J9) by `.properties`, `.png`, `.jem`, `.jpm`, `.json`, `.mcmeta`, or both read a path a file names.
+/// MTR3 reads a `.bbmodel` from any path of its namespace (`CustomResources`), so `assets/mtr/` stays whole.
 const UNREAD: [(&str, Reason); 6] = [
-    // Blockbench projects: the client and OptiFine read models as `.json`, `.jem` and `.jpm` only.
     (".bbmodel", Reason::Project),
-    // Backups and leftovers.
     (".bak", Reason::Backup),
     (".old", Reason::Backup),
     (".orig", Reason::Backup),
     ("~", Reason::Backup),
-    // JSON with Comments, an editor format: the client's readers take `.json` only.
     (".jsonc", Reason::Source),
 ];
 
-/// Why a file no client reads is dropped, in report order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Reason {
     OutsideAssets,
@@ -64,11 +58,6 @@ impl Reason {
     }
 }
 
-/// Drops the files no client of a declared view can read: outside `assets/` of the root and of the declared overlays
-/// (`pack.mcmeta` and `pack.png` of the root excepted), system or hidden files whose path no client can name, and
-/// under `assets/` a file 26.2 does not classify, of a kind in [`UNREAD`] or an archive, that no reference and no font
-/// names. Every other file stays, whatever reads it: an older client, OptiFine, a mod. Pinned paths (sources,
-/// `force_include`) stay.
 pub(crate) struct DropUnread;
 
 impl Pass for DropUnread {
@@ -128,7 +117,6 @@ impl Pass for DropUnread {
                 found.push((path, entry, reason));
             }
         }
-        // A file the pass cannot read as its reader does may name any candidate: then none goes for its kind.
         let by_kind =
             |reason: &Reason| !matches!(reason, Reason::OutsideAssets | Reason::Unnameable);
         let (mentioned, unreadable) = if found.iter().any(|(_, _, reason)| by_kind(reason)) {
@@ -198,12 +186,9 @@ impl Pass for DropUnread {
     }
 }
 
-/// The candidates of a kind rule whose file name a kept file contains. A reader such as OptiFine opens the path a
-/// properties file names whatever its suffix (`TextureAnimations` reads `from=./frames.png.bak` as written), and
-/// every form it resolves (`./`, `~/`, `namespace:`) ends with the file name, so the name alone is matched, ignoring
-/// ASCII case since 1.12 lowercases the path. A `.properties` file is also read as `java.util.Properties` loads it
-/// (Latin-1, escapes, continuations), every other file as raw bytes; a candidate a namer keeps names in turn. A
-/// false keep costs bytes, a false drop loses what a reader loads.
+/// OptiFine opens the path a properties file names whatever its suffix (`TextureAnimations` reads
+/// `from=./frames.png.bak`), and every form it resolves ends with the file name: match the name alone, ASCII case
+/// ignored since 1.12 lowercases the path.
 fn mentioned(
     cx: &PassCx<'_>,
     found: &[(&PhysPath, &Entry, Reason)],
@@ -249,10 +234,8 @@ fn mentioned(
     Ok(mentioned)
 }
 
-/// What a file says to its reader, lowercased: its bytes, and the text a reader decodes from them, for a properties
-/// file its keys and values as `java.util.Properties` loads them, for a JSON file (Gson, also OptiFine's `.jem` and
-/// `.jpm`) its names and strings. `None` when the pass cannot decode the file as that reader would. Other text files
-/// are read as they are written.
+/// Lowercased text a reader decodes: `java.util.Properties` keys and values, Gson names and strings (also OptiFine's
+/// `.jem` and `.jpm`), else raw bytes; `None` when the file cannot be decoded as that reader would.
 fn texts(path: &PhysPath, bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
     let mut texts = vec![bytes.to_ascii_lowercase()];
     let path = path.as_str();
@@ -282,7 +265,6 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
             .any(|window| window == needle)
 }
 
-/// The reason a file of an unread kind goes, by its name.
 fn unread(logical: &str) -> Option<Reason> {
     let file = logical.rsplit('/').next().unwrap_or(logical);
     if file.ends_with(".zip") {
@@ -313,7 +295,6 @@ impl FontFiles {
     }
 }
 
-/// Every file the providers of every font that parses leniently name.
 fn font_files(cx: &PassCx<'_>) -> FontFiles {
     let mut fonts = FontFiles {
         files: BTreeSet::new(),
@@ -323,7 +304,6 @@ fn font_files(cx: &PassCx<'_>) -> FontFiles {
         if kind(cx, path) != FileKind::Font {
             continue;
         }
-        // A font that does not parse is a JSON namer the pass cannot read, which stops every drop by kind.
         let Ok(root) = json::parse_lenient(&entry.blob) else {
             continue;
         };
@@ -357,13 +337,11 @@ fn font_files(cx: &PassCx<'_>) -> FontFiles {
     fonts
 }
 
-/// The logical path of an id, under `folder` of its namespace.
 fn file(id: &str, folder: &str) -> Option<String> {
     let (namespace, path) = id.split_once(':').unwrap_or(("minecraft", id));
     (!path.is_empty()).then(|| format!("assets/{namespace}/{folder}{path}"))
 }
 
-/// Every logical path a reference names, in any view: a `hex_file` archive, a texture, a sound.
 fn named(cx: &PassCx<'_>) -> BTreeSet<LogicalPath> {
     cx.index
         .all()
@@ -401,7 +379,6 @@ fn system_or_hidden(path: &PhysPath) -> bool {
     })
 }
 
-/// A logical path `assets/<namespace>/<path>` a client from 1.13 on can name: both parts in its character set.
 fn nameable(logical: &str) -> bool {
     let Some((namespace, path)) = logical
         .strip_prefix("assets/")

@@ -1,5 +1,3 @@
-//! The `packprune` binary: each command's arguments and body live in its module.
-
 mod commands;
 mod logging;
 mod squash;
@@ -11,7 +9,6 @@ use camino::Utf8Path;
 use clap::{CommandFactory, Parser, Subcommand};
 use packprune_engine::run::RunError;
 
-/// The process exit codes: 0 clean, 1 findings, 2 refused input, 3 error.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExitClass {
     Clean = 0,
@@ -21,7 +18,6 @@ pub enum ExitClass {
 }
 
 impl ExitClass {
-    /// 2 for a refusal, 3 for any other error.
     pub fn of(error: &RunError) -> Self {
         if error.is_refusal() {
             Self::Refused

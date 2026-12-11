@@ -1,15 +1,6 @@
-//! Compares every Ogg sound of a reference pack with the same path in a candidate pack, decoded as the client
-//! decodes them (`packprune_codec::audio::decode`), with the loss metric of `packprune_codec::metrics`:
-//!
-//!   golden-audio <reference> <candidate> [--input <pack>] [--max-rms-db <dB>] [--max-lsd <dB>]
-//!                [--max-frames <n>] [--max-loss-delta <dB>] [--max-median-rms-db <dB>]
-//!                [--max-median-loss-delta <dB>]
-//!
-//! One line per sound: channels, rate, the frame and per-channel RMS level differences, the LSD between the two,
-//! and with --input the LSD of each against the input's sound; then the medians over the sounds that differ, which
-//! show a shift every sound shares (a quality, a gain) that each one alone keeps within its tolerance. Exits 1 when
-//! channels or rates differ, a sound is missing or undecodable, or a difference or median exceeds its tolerance; 2
-//! on bad arguments or unreadable packs.
+//! Compares every Ogg sound of a reference pack with the same path in a candidate pack, decoded as the client does,
+//! printing per-sound and median RMS and LSD differences. Exits 1 when channels or rates differ, a sound is missing
+//! or undecodable, or a difference or median exceeds its tolerance; 2 on bad arguments or unreadable packs.
 
 use std::collections::BTreeMap;
 use std::env;

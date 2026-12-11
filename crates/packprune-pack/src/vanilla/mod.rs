@@ -14,12 +14,9 @@ mod tests;
 
 const ATLASES: &str = "assets/minecraft/atlases/";
 
-/// The asset names of a vanilla client jar, its version, its atlas definitions (a pack's atlas file only adds
-/// sources to vanilla's, so vanilla's directory sources decide what loads) and its font definitions (the client
-/// stacks a pack's providers over them); the launcher's asset index adds the sound file names and, when its
-/// `objects/` folder is beside it, the vanilla sound events.
-///
-/// It holds text only, no run-local `Sym`, so [`Self::to_bytes`] is the cached form whatever run made it.
+/// A vanilla client jar's asset names, version, atlases and fonts, plus the launcher asset index's sounds. A pack's
+/// atlas file only adds sources to vanilla's, and the client stacks a pack's font providers over vanilla's.
+/// Text only, no run-local `Sym`, so [`Self::to_bytes`] is the cached form whatever run made it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VanillaIndex {
     pub jar: Option<Input>,
@@ -29,13 +26,10 @@ pub struct VanillaIndex {
     pub pack_format: String,
     /// Every `assets/` entry of the jar and every object of the asset index, as logical paths.
     pub names: BTreeSet<String>,
-    /// The bytes of each `assets/minecraft/atlases/*.json` of the jar, by path.
     pub atlases: BTreeMap<String, Vec<u8>>,
     /// The `IHDR` size of each `assets/**.png` of the jar, by path; a file with no readable header is left out.
     pub textures: BTreeMap<String, TextureSize>,
-    /// The bytes of each `assets/**.png.mcmeta` of the jar, by path.
     pub texture_meta: BTreeMap<String, Vec<u8>>,
-    /// The bytes of each `assets/<namespace>/font/**.json` of the jar, by path.
     pub fonts: BTreeMap<String, Vec<u8>>,
     pub asset_index: Option<Input>,
     /// True once an asset index added the sound file names.
@@ -94,7 +88,6 @@ pub enum VanillaError {
 }
 
 impl VanillaIndex {
-    /// Reads the client jar's `version.json`, its `assets/` names and its atlas definitions.
     pub fn from_jar(jar: &Utf8Path, limits: &Limits) -> Result<Self, VanillaError> {
         let invalid = |why: String| VanillaError::Invalid {
             path: jar.to_string(),
@@ -175,7 +168,6 @@ impl VanillaIndex {
             .path("hash")
             .as_string("")
             .into_owned();
-        // A new index's events or none: never the ones of the index it replaces.
         self.sound_events = None;
         self.sounds = None;
         let absolute = std::path::absolute(path)?;

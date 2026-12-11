@@ -47,7 +47,6 @@ pub fn image_loss(
     let c1 = (0.01f64 * 255.0).powi(2);
     let c2 = (0.03f64 * 255.0).powi(2);
 
-    // Precompute nearest-neighbor X source indices once for both images.
     let map_axis = |src_len: u32, dst_len: usize| -> Vec<usize> {
         let src_f = f64::from(src_len);
         let dst_f = dst_len as f64;
@@ -135,8 +134,6 @@ pub fn image_loss(
         (total, ch_max_delta)
     };
 
-    // Below 128×128, parallel dispatch overhead outweighs 4-channel work; above it, run the 4 independent
-    // channels in parallel and accumulate in fixed order 0..4 so floats stay bit-identical.
     const PARALLEL_PIXELS: usize = 128 * 128;
     let per_channel: [(f64, f64); 4] =
         if width * height >= PARALLEL_PIXELS && rayon::current_num_threads() > 1 {
@@ -151,8 +148,6 @@ pub fn image_loss(
                 .collect();
             [results[0], results[1], results[2], results[3]]
         } else {
-            // Rolling ring buffer of `h` rows of 5 horizontal 7-wide sums: [sum_a, sum_b, sum_a2, sum_b2, sum_ab].
-            // Uses ~1 MiB even for 4096x4096 (vs 256 MiB for full-plane f64 buffers) and O(w+h) per pixel (~50x faster).
             let mut ring = vec![[0.0f64; 5]; h * out_w];
             let mut row_a = vec![0.0f64; width];
             let mut row_b = vec![0.0f64; width];

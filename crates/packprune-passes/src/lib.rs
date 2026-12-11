@@ -1,5 +1,3 @@
-//! Every pass, one module per family, and their registry.
-
 pub mod crop;
 pub mod encode;
 pub mod fonts;
@@ -13,7 +11,7 @@ pub mod textures;
 
 use packprune_pass::{FileOptimizer, Pass};
 
-/// Every graph pass; the engine sorts them by loss, stage and name.
+/// Unordered: the engine sorts them by loss, stage and name.
 pub fn passes() -> Vec<Box<dyn Pass>> {
     [
         models::passes(),
@@ -32,7 +30,6 @@ pub fn passes() -> Vec<Box<dyn Pass>> {
     .collect()
 }
 
-/// The options of a pass that has none.
 pub(crate) fn no_options() -> schemars::Schema {
     schemars::json_schema!({"type": "object", "additionalProperties": false})
 }
@@ -47,7 +44,6 @@ pub(crate) fn read_options<T: serde::de::DeserializeOwned>(
         .map_err(|error: toml::de::Error| error.to_string())
 }
 
-/// Every file optimiser.
 pub fn optimisers() -> Vec<Box<dyn FileOptimizer>> {
     [encode::optimisers(), lossy::optimisers()]
         .into_iter()

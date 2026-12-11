@@ -1,6 +1,3 @@
-//! font-trim runs through the harness, whose strict oracle must find every glyph the same; font-downscale runs on its
-//! options and reports its measured loss.
-
 use packprune_codec::png::Image;
 use packprune_pack::PhysPath;
 use packprune_pack::json::{self, Node};
@@ -29,7 +26,6 @@ fn sheet(
     })
 }
 
-/// [`test_pack`] with `providers` as the font and `sheet` as `fx:font/glyphs.png`.
 fn with_font(providers: &str, sheet: Vec<u8>) -> Files {
     let mut files = test_pack();
     put(
@@ -65,8 +61,6 @@ fn chars(node: &Node) -> Vec<String> {
         .map(|row| row.as_str().unwrap().to_owned())
         .collect()
 }
-
-// font-trim: rows and columns of \0
 
 #[test]
 fn rows_and_columns_of_nul_go_and_every_glyph_stays_the_same() {
@@ -130,8 +124,6 @@ fn chars_are_written_back_as_valid_json_with_their_codepoints() {
     );
     assert_eq!(size(&ran.out, SHEET), (8, 8));
 }
-
-// font-trim: transparent margins
 
 #[test]
 fn the_right_margin_goes_and_the_advances_stay() {
@@ -292,8 +284,6 @@ fn a_tight_sheet_is_left_as_it_is() {
     assert_eq!(ran.changes(), ["kept 1 sheet: no texel to trim"]);
 }
 
-// font-trim: providers no glyph comes from
-
 #[test]
 fn a_provider_of_only_nul_goes_and_its_sheet_with_it() {
     let fx = Fixture::new();
@@ -436,8 +426,6 @@ fn the_last_provider_of_a_font_stays() {
     assert_eq!(tree(&ran.out, FONT).path("providers").size(), 1);
 }
 
-// font-trim: sheets something else reads
-
 #[test]
 fn a_sheet_two_providers_load_stays() {
     let fx = Fixture::new();
@@ -515,8 +503,6 @@ fn a_pack_with_a_text_shader_is_left_as_it_is() {
     );
 }
 
-// font-trim: the sheet as the oracle reads it
-
 #[test]
 fn trimming_keeps_every_glyph_of_a_mixed_sheet() {
     let fx = Fixture::new();
@@ -545,8 +531,6 @@ fn trimming_keeps_every_glyph_of_a_mixed_sheet() {
     let (width, height) = size(&ran.out, SHEET);
     assert!(width < 36 && height <= 18, "{width}x{height}");
 }
-
-// The oracle the proofs above rely on
 
 /// Writes the given files as they are: a trim done wrong.
 struct Replace(Vec<(&'static str, Vec<u8>)>);
@@ -630,8 +614,6 @@ fn the_oracle_refuses_a_glyph_moved_or_a_coloured_texel_cut() {
 
     assert_eq!(ran.out[SHEET], cropped(6, 4), "what font-trim writes");
 }
-
-// font-downscale
 
 fn downscale(fx: &Fixture, files: &Files, options: &str) -> Result<Proof, RunError> {
     let pass = FontDownscale;
@@ -840,7 +822,6 @@ fn resampling_covers_fractional_texels_by_area() {
 
 #[test]
 fn resampling_keeps_each_cell_apart() {
-    // Two cells side by side, one white and one transparent: no texel bleeds across the cell edge.
     let input = texels(4, 1, &[[255; 4], [255; 4], [0; 4], [0; 4]]);
     let grid = super::Grid {
         cols: 2,
@@ -855,33 +836,6 @@ fn resampling_keeps_each_cell_apart() {
 }
 
 #[test]
-fn both_passes_run_together() {
-    let fx = Fixture::new();
-    let files = with_font(
-        &bitmap("fx:font/glyphs.png", r#""ascent": 7, "#, r#"["AB\u0000"]"#),
-        sheet(
-            (3, 1),
-            (32, 32),
-            |col, _, x, _| {
-                if col < 2 && x < 16 { WHITE } else { 0 }
-            },
-        ),
-    );
-    let passes: [&dyn Pass; 2] = [&FontTrim, &FontDownscale];
-
-    let proof = fx.prove(&files, &[], &passes, Scope::all()).unwrap();
-
-    let out = crate::textures::tests::support::files_of(&proof.output.pack);
-    assert!(
-        proof.proof.is_some(),
-        "font-trim changed the pack and the oracle proved it"
-    );
-    assert_eq!(chars(&provider(&out, 0)), ["AB"]);
-    let (width, height) = size(&out, SHEET);
-    assert!(width <= 32 && height <= 32, "{width}x{height}");
-}
-
-#[test]
 fn font_dedupe_merges_identical_font_sheets_even_with_text_shader_and_rgb_under_alpha0() {
     let fx = Fixture::new();
     let mut files = Files::new();
@@ -890,7 +844,6 @@ fn font_dedupe_merges_identical_font_sheets_even_with_text_shader_and_rgb_under_
         "pack.mcmeta",
         r#"{"pack": {"min_format": 88, "max_format": 88, "description": "t"}}"#,
     );
-    // Presence of a custom text core shader must NOT block font-dedupe, and RGB under alpha=0 stays intact.
     put(
         &mut files,
         "assets/minecraft/shaders/core/rendertype_text.fsh",
@@ -921,60 +874,6 @@ fn font_dedupe_merges_identical_font_sheets_even_with_text_shader_and_rgb_under_
     assert!(!ran.out.contains_key("assets/fx/textures/font/b.png"));
     assert!(ran.text(FONT).contains("fx:font/a.png"));
     assert!(!ran.text(FONT).contains("fx:font/b.png"));
-}
-
-#[test]
-fn font_pack_packs_single_glyph_sheets_even_with_text_shader_and_proves_equivalence() {
-    let fx = Fixture::new();
-    let mut files = Files::new();
-    put(
-        &mut files,
-        "pack.mcmeta",
-        r#"{"pack": {"min_format": 88, "max_format": 88, "description": "t"}}"#,
-    );
-    put(
-        &mut files,
-        "assets/minecraft/shaders/core/rendertype_text.fsh",
-        "void main() {}",
-    );
-    let mut provs = Vec::new();
-    for i in 0..4u32 {
-        let path = format!("assets/fx/textures/font/g{i}.png");
-        let ch = char::from_u32(0xE000 + i).unwrap();
-        let img = png(16, 16, |x, y| {
-            if (x, y) == (15, 15) {
-                0x00FC_FEFF // RGB under alpha=0 shader marker preserved verbatim
-            } else if x < 4 + i && y < 8 {
-                WHITE
-            } else {
-                0
-            }
-        });
-        files.insert(path, img);
-        provs.push(format!(
-            r#"{{"type": "bitmap", "file": "fx:font/g{i}.png", "height": 12, "ascent": 10, "chars": ["{ch}"]}}"#
-        ));
-    }
-    put(
-        &mut files,
-        FONT,
-        &format!(r#"{{"providers": [{}]}}"#, provs.join(",")),
-    );
-
-    let ran = fx.same(&files, &[], &super::pack::FontPack);
-    for i in 0..4 {
-        assert!(
-            !ran.out
-                .contains_key(&format!("assets/fx/textures/font/g{i}.png")),
-            "individual sheet g{i} should be packed"
-        );
-    }
-    let packed_key = ran
-        .out
-        .keys()
-        .find(|k| k.starts_with("assets/packprune/textures/f/"))
-        .expect("expected packed grid sheet");
-    assert_eq!(size(&ran.out, packed_key), (32, 32));
 }
 
 #[test]

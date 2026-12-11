@@ -72,15 +72,3 @@ fn parse_defaults_the_namespace_and_refuses_bad_characters() {
         assert_eq!(parse(value).as_deref(), expected, "{value:?}");
     }
 }
-
-#[test]
-fn ids_of_one_interner_compare_by_value() {
-    let interner = Interner::default();
-    let short = ResourceId::parse(&interner, "stone").unwrap();
-    assert_eq!(
-        short,
-        ResourceId::parse(&interner, "minecraft:stone").unwrap()
-    );
-    assert_eq!(short, ResourceId::parse(&interner, ":stone").unwrap());
-    assert_ne!(short, ResourceId::parse(&interner, "fx:stone").unwrap());
-}

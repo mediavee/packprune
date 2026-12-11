@@ -54,12 +54,10 @@ pub struct Scope {
 type PathTest = dyn Fn(&PhysPath) -> bool + Send + Sync;
 
 impl Scope {
-    /// Every path: a lossless pass's scope.
     pub fn all() -> Self {
         Self::default()
     }
 
-    /// The paths `test` accepts: a lossy pass's globs.
     pub fn matching(test: impl Fn(&PhysPath) -> bool + Send + Sync + 'static) -> Self {
         Self {
             only: Some(Arc::new(test)),
@@ -81,7 +79,6 @@ impl fmt::Debug for Scope {
     }
 }
 
-/// Per file or key: the metric and its value.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LossRecord {
     pub key: String,
@@ -126,8 +123,6 @@ pub trait Pass: Send + Sync {
     fn run(&self, cx: &PassCx<'_>) -> Result<Edits, PassError>;
 }
 
-/// What a pass changes: file bytes, removals, additions, moves, the remaps of names and sprites, its report lines
-/// and its measured loss.
 #[derive(Debug, Default)]
 pub struct Edits {
     pub replaced: BTreeMap<PhysPath, Blob>,
@@ -174,7 +169,6 @@ pub trait FileOptimizer: Send + Sync {
         no_options(self.name(), options)
     }
     /// Same input, context and options give the same bytes; `None` means keep the input.
-    /// The error is the pass API's: this crate does not depend on `packprune-codec`.
     fn optimise(
         &self,
         input: &[u8],

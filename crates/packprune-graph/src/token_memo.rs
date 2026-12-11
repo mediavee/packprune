@@ -1,7 +1,3 @@
-//! The cached reference tokens: a pure function of a file's bytes and kind, so keyed on its content digest and kind,
-//! never on its path. One memo serves every index a run builds or updates, and what the run asked is saved
-//! for the next one.
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -13,7 +9,6 @@ const MAGIC: &[u8; 8] = b"PPTOKEN2";
 
 type Key = (Digest, FileKind);
 
-/// What earlier runs saved, and what this run asked, which alone is saved.
 #[derive(Default)]
 pub struct TokenMemo {
     earlier: BTreeMap<Key, Tokens>,
@@ -39,7 +34,6 @@ impl TokenMemo {
         self.asked.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The tokens this run asked for.
     pub fn to_bytes(&self) -> Vec<u8> {
         let asked = self.asked();
         let mut out = Writer(MAGIC.to_vec());
@@ -137,7 +131,6 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Every kind, at its [`kind_byte`].
 const KINDS: [FileKind; 21] = [
     FileKind::PackMeta,
     FileKind::ItemDefinition,
