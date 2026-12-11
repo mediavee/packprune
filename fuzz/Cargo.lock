@@ -580,7 +580,7 @@ dependencies = [
 
 [[package]]
 name = "packprune-codec"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "crc32fast",
  "flate2",
@@ -602,7 +602,7 @@ dependencies = [
 
 [[package]]
 name = "packprune-config"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "camino",
  "globset",
@@ -631,7 +631,7 @@ dependencies = [
 
 [[package]]
 name = "packprune-graph"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "camino",
  "packprune-pack",
@@ -641,7 +641,7 @@ dependencies = [
 
 [[package]]
 name = "packprune-pack"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "blake3",
  "camino",
@@ -657,7 +657,7 @@ dependencies = [
 
 [[package]]
 name = "packprune-sources"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "blake3",
  "camino",
@@ -670,7 +670,7 @@ dependencies = [
 
 [[package]]
 name = "packprune-zip"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "camino",
  "crc32fast",
