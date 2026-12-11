@@ -892,3 +892,28 @@ fn nexo_usages_keep_their_names_without_exactly_one_matching_mappings_file() {
         "2 Nexo mappings files in pack/.deobfCachedPacks match the input pack (aaaa.mappings.json, dddd.mappings.json)",
     ));
 }
+
+#[test]
+fn a_text_scanned_file_note_is_no_usage() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = Utf8Path::from_path(temp.path()).unwrap();
+    fs::write(root.join("data.json"), "{\"font\": \"fx:hud\"}{}\n").unwrap();
+    let cx = RunCx::default();
+    let collected = configs::open(root, &cx).unwrap().collect().unwrap();
+    assert_eq!(collected.notes.len(), 1, "{:?}", collected.notes);
+    assert!(
+        collected.notes[0].starts_with("data.json: not a readable config ("),
+        "{}",
+        collected.notes[0]
+    );
+    let rows = format(&collected.usages, &cx);
+    assert!(
+        rows.contains("font | fx:hud |  | data.json:1 | unreadable config, read as text | quiet\n"),
+        "{rows}"
+    );
+    assert!(
+        collected.usages.iter().all(|u| u.location == "data.json:1"),
+        "{rows}"
+    );
+    assert!(!rows.contains("not a readable config"), "{rows}");
+}

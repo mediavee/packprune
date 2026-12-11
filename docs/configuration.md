@@ -71,7 +71,7 @@ A file that misses its threshold stays as it was, and the report lists it.
 | `png-quantize` | reduces PNG colours to a palette | `max_colors` (256), `quality` (100), `dithering` (1), `effort` (15) |
 | `png-alpha` | rewrites the colour of fully transparent pixels | `effort` (15) |
 | `png-single-color` | downsizes single-colour textures and exact `k×k` nearest-neighbour pixel-art upscales | `effort` (15) |
-| `atlas-budget` | simulates atlas stitching and downscales oversized sprites until each atlas drops a power-of-two GPU memory tier | `max_atlas_bytes` (optional), `max_factor` (4), `min_dim` (16), `min_ssim`, `max_delta` |
+| `atlas-budget` | simulates atlas stitching and downscales oversized sprites where that drops an atlas to a lower power-of-two GPU memory tier | `max_atlas_bytes` (optional), `max_factor` (4), `min_dim` (16), `min_ssim`, `max_delta` |
 | `font-downscale` | downscales oversized bitmap font sheets to pack multiple glyphs per 256×256 GPU page | `max_oversample` (2.0), `min_ssim`, `max_delta` |
 | `texel-downscale` | downscales textures denser than `ceiling` texels per model unit | `ceiling` (4) |
 | `uv-crop-particles` | also crops model particle sprites | none |

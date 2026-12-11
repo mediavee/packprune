@@ -137,6 +137,8 @@ struct Recorded {
 struct Numbering {
     nodes: Vec<(Vec<u32>, Vec<u32>)>,
     by_frame: HashMap<usize, u32>,
+    /// Kept until [`Self::seal`]: `by_frame` keys frames by address, and a freed frame could hand its address, and so
+    /// its number, to another.
     alive: Vec<Trace>,
 }
 

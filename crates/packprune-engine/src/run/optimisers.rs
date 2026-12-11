@@ -1183,4 +1183,31 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn big_in_flight_budget_derives_from_available_memory_with_thread_fallback() {
+        const MIB: u64 = 1024 * 1024;
+        // Roomy host (64 GiB available, no cgroup limit): unthrottled by thread count (64 GiB / 16 = 4 GiB).
+        assert_eq!(
+            big_in_flight_budget(16, Some(64 * 1024 * MIB), None),
+            4 * 1024 * MIB
+        );
+        // Cgroup limit tighter than host MemAvailable: uses cgroup headroom (1536 MiB / 16 = 96 MiB).
+        assert_eq!(
+            big_in_flight_budget(16, Some(64 * 1024 * MIB), Some(1536 * MIB)),
+            96 * MIB
+        );
+        // Host MemAvailable tighter than cgroup limit: uses MemAvailable (512 MiB / 16 = 32 MiB).
+        assert_eq!(
+            big_in_flight_budget(16, Some(512 * MIB), Some(4 * 1024 * MIB)),
+            32 * MIB
+        );
+        // Tiny / exhausted memory: hits the 1-byte floor (admit_big still runs one item when in_flight == 0).
+        assert_eq!(big_in_flight_budget(16, Some(1024), Some(0)), 1);
+        assert_eq!(big_in_flight_budget(16, Some(8), None), 1);
+        // Fallback when neither /proc/meminfo nor cgroup is readable.
+        assert_eq!(big_in_flight_budget(16, None, None), 128 * MIB);
+        assert_eq!(big_in_flight_budget(8, None, None), 64 * MIB);
+        assert_eq!(big_in_flight_budget(1, None, None), 16 * MIB);
+    }
 }

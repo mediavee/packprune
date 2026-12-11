@@ -1327,3 +1327,40 @@ fn overlapping_entries_stop_inflating_at_the_total_limit() {
         }
     }
 }
+
+#[test]
+fn compression_policy_uses_explicit_class_for_any_name() {
+    let dir = tempdir().unwrap();
+    let out = Utf8Path::from_path(dir.path())
+        .unwrap()
+        .join("classified.zip");
+    let bytes: Arc<[u8]> = Arc::from(b"hello hello hello".repeat(100));
+    let entries = BTreeMap::from([
+        ("X.PNG".into(), (Arc::clone(&bytes), EntryClass::Compressed)),
+        (
+            "no-extension".into(),
+            (Arc::clone(&bytes), EntryClass::Compressed),
+        ),
+        ("text.PNG".into(), (bytes, EntryClass::Text)),
+    ]);
+    write(
+        &entries,
+        &out,
+        &WriteOptions {
+            recompress_compressed: false,
+            ..WriteOptions::default()
+        },
+    )
+    .unwrap();
+    let archive = zip::ZipArchive::new(std::io::Cursor::new(fs::read(&out).unwrap())).unwrap();
+    for (index, method) in [
+        zip::CompressionMethod::Stored,
+        zip::CompressionMethod::Stored,
+        zip::CompressionMethod::Deflated,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(archive.by_index_data(index).unwrap().compression(), method);
+    }
+}
