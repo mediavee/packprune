@@ -3,7 +3,6 @@ use std::fmt::Write;
 
 use super::*;
 
-/// One file's tokens as `tok <JACKSON_TYPE> <pointer> <start> <hex text>` lines.
 fn dump(json: &[u8]) -> String {
     let mut out = format!(
         "parses\t{}\ntree\t{}\n",
@@ -187,7 +186,6 @@ fn unterminated_strings_and_wide_encodings_are_refused() {
     }
 }
 
-/// Jackson's tokens for this file.
 #[test]
 fn pointers_and_offsets_are_jackson_s() {
     let expected = "parses\ttrue\ntree\ttrue\n\
@@ -268,7 +266,6 @@ fn edit_appends_fields_at_the_end_of_an_object() {
         (Pointer::new("/b"), vec![field("y"), field("z")]),
     ]);
     let out = edit(json, &BTreeMap::new(), &fields).unwrap();
-    // An empty object gets no leading comma, so the result stays JSON.
     assert_eq!(
         String::from_utf8(out.clone()).unwrap(),
         r#"{"a":{"x":1,"y":"v","z":"v"},"b":{"y":"v","z":"v"}}"#
@@ -329,10 +326,6 @@ fn splice_keeps_every_byte_outside_the_ranges() {
     assert_eq!(splice(json, Vec::new()), json);
 }
 
-/// The splice round trip on every JSON and mcmeta of corpus packs: an identity rewrite gives the file back byte for
-/// byte, and setting every string to its own text keeps every byte outside the strings. A file the strict grammar
-/// refuses is invalid, kept as it is, so it has nothing to round-trip.
-/// `PACKPRUNE_JSON_CORPUS` lists pack zips, `;`-separated.
 #[test]
 #[ignore = "requires PACKPRUNE_JSON_CORPUS (`;`-separated pack zips)"]
 fn corpus_round_trips_keep_every_byte() {
@@ -674,8 +667,6 @@ fn written_as_jackson_3_2_3_writes_it() {
     }
 }
 
-/// A large object (a language file) looks repeated names up by name: each still replaces its member in place, before
-/// and after the object grew large, in either grammar.
 #[test]
 fn a_repeated_name_in_a_large_object_replaces_its_member_in_place() {
     let mut input = String::from("{");

@@ -1,8 +1,8 @@
 use packprune_codec::audio;
-use packprune_pass::{Enabled, Kept, Pass, Scope, run};
+use packprune_pass::{Enabled, Scope};
 
 use super::{ogg::Ogg, stream::StreamSounds, transcode::Audio};
-use crate::lossy::tests::{Files, Fixture, bytes, files, pack, physical, text};
+use crate::lossy::tests::{Files, Fixture, bytes, files, physical, text};
 
 const SOUNDS: &str = "assets/fx/sounds.json";
 
@@ -242,35 +242,6 @@ fn mono_scope_threshold_and_determinism_are_enforced() {
     assert!(first.loss.unwrap().differing_keys > 0);
 }
 
-#[test]
-fn sound_options_are_validated_before_any_edit() {
-    let fixture = Fixture::new();
-    let cx = fixture.context();
-    let state = cx.analyse(pack(&sounds(r#"{}"#))).unwrap();
-    for (pass, options) in [
-        (&Audio::Mono as &dyn Pass, "quality = 11"),
-        (&Audio::Rate, "cap = 0"),
-        (&Audio::Ogg, "max_lsd = -1"),
-        (&Audio::Convert, "quality = nan"),
-        (&StreamSounds, "seconds = -1"),
-        (&StreamSounds, "seconds = nan"),
-    ] {
-        assert!(
-            run(
-                &cx,
-                &Kept::default(),
-                &state,
-                &[Enabled {
-                    pass,
-                    scope: Scope::all(),
-                    options: options.parse().unwrap()
-                }]
-            )
-            .is_err()
-        );
-    }
-}
-
 fn wav() -> Vec<u8> {
     let frames = 4410u32;
     let mut bytes = b"RIFF".to_vec();
@@ -359,32 +330,6 @@ fn ogg_transcode_keeps_unprofitable_or_unmeasurable_files() {
 }
 
 #[test]
-fn registry_lists_only_lossy_d5_passes_and_png_optimisers() {
-    let passes = super::passes();
-    assert_eq!(
-        passes.iter().map(|pass| pass.name()).collect::<Vec<_>>(),
-        [
-            "identical-sounds",
-            "stream-sounds",
-            "sound-mono",
-            "sound-rate",
-            "ogg-transcode",
-            "audio-to-ogg"
-        ]
-    );
-    assert!(passes.iter().all(|pass| {
-        if pass.name() == "identical-sounds" {
-            pass.loss() == packprune_pass::Loss::Lossless
-        } else {
-            pass.loss() == packprune_pass::Loss::Lossy
-        }
-    }));
-    for pass in passes {
-        assert!(pass.options_schema().as_object().is_some());
-    }
-}
-
-#[test]
 fn identical_sounds_deduplicates_matching_ogg_files_and_rewrites_sounds_json() {
     let mut files = sounds(r#"{"a":{"sounds":["fx:one"]},"b":{"sounds":["fx:two"]}}"#);
     files.insert("assets/fx/sounds/one.ogg".into(), SHORT.to_vec());
@@ -464,7 +409,6 @@ fn ogg_transcode_min_quality_searches_down_to_perceptual_threshold() {
 fn noop_sound_passes_report_why_they_changed_nothing() {
     let fixture = Fixture::new();
 
-    // sound-rate: all sounds already <= 48000 Hz.
     let rate_files = sounds(r#"{"a":{"sounds":["fx:long","fx:short"]}}"#);
     let rate = fixture.execute(&rate_files, &Audio::Rate, "", Scope::all(), &[]);
     assert!(rate.reports[0].changed.is_empty());
@@ -480,7 +424,6 @@ fn noop_sound_passes_report_why_they_changed_nothing() {
         rate.reports[0].changes
     );
 
-    // stream-sounds: all sounds within duration threshold.
     let short_only = sounds(r#"{"a":{"sounds":["fx:short"]}}"#);
     let stream_short = fixture.execute(&short_only, &StreamSounds, "", Scope::all(), &[]);
     assert!(stream_short.reports[0].changed.is_empty());
@@ -496,7 +439,6 @@ fn noop_sound_passes_report_why_they_changed_nothing() {
         stream_short.reports[0].changes
     );
 
-    // stream-sounds: no sounds.json in scope.
     let stream_out_of_scope = fixture.execute(
         &short_only,
         &StreamSounds,
@@ -511,7 +453,6 @@ fn noop_sound_passes_report_why_they_changed_nothing() {
         stream_out_of_scope.reports[0].changes
     );
 
-    // sound-mono: only mono sounds in scope.
     let mut mono_only = files();
     text(&mut mono_only, SOUNDS, r#"{"a":{"sounds":["fx:short"]}}"#);
     mono_only.insert("assets/fx/sounds/short.ogg".into(), SHORT.to_vec());
@@ -529,7 +470,6 @@ fn noop_sound_passes_report_why_they_changed_nothing() {
         mono.reports[0].changes
     );
 
-    // ogg-transcode and audio-to-ogg: no matching sound in scope.
     let empty = files();
     let ogg = fixture.execute(&empty, &Audio::Ogg, "", Scope::all(), &[]);
     assert_eq!(

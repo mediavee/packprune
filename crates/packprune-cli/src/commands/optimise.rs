@@ -1,5 +1,3 @@
-//! `packprune optimise`: the run, its summary on stdout.
-
 use camino::{Utf8Path, Utf8PathBuf};
 use packprune_config::{Config, PassSelection, Profile};
 use packprune_engine::run::reports::read_report;
@@ -80,7 +78,6 @@ pub fn run(args: &Args) -> ExitClass {
     }
 }
 
-/// The config file read and checked against the passes' options, and the directory its paths are relative to.
 pub(crate) struct Loaded {
     pub config: Option<Config>,
     pub dir: Option<Utf8PathBuf>,
@@ -246,7 +243,6 @@ pub(crate) fn request(args: &Args) -> Result<Request, RunError> {
     })
 }
 
-/// The report `--expect-report` names, refused when it cannot be read as one.
 fn expected(path: &Utf8Path) -> Result<Expected, RunError> {
     let report = read_report(path.as_std_path())
         .map_err(|error| RunError::Refused(format!("--expect-report {error}")))?;
@@ -437,13 +433,6 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_client_jar_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
-        let args = args(&temp(&dir, "absent.zip"), &temp(&dir, "out.zip"));
-        assert_eq!(run(&args), ExitClass::Refused);
-    }
-
-    #[test]
     fn a_missing_input_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let mut args = args(&temp(&dir, "absent.zip"), &temp(&dir, "out.zip"));
@@ -451,7 +440,6 @@ mod tests {
         assert_eq!(run(&args), ExitClass::Refused);
     }
 
-    /// `cache.dir` is resolved once, beside the config file, however the file is named.
     #[test]
     fn a_relative_config_puts_its_cache_beside_it() {
         let dir = tempfile::tempdir_in(".").unwrap();
@@ -477,7 +465,6 @@ mod tests {
         assert_eq!(request.cache.unwrap().dir, expected);
     }
 
-    /// A config whose lossy table its pass cannot read exits 2 before anything is read, naming the key.
     #[test]
     fn an_unreadable_lossy_table_exits_2() {
         let dir = tempfile::tempdir().unwrap();

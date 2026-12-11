@@ -1,7 +1,6 @@
-//! The 26.2 client's assembly of a shader source, ported for tests: `ShaderManager.loadShader` runs
-//! `GlslPreprocessor.process` and joins its pieces, then `GlDevice.compileShader` (offsets 42-68) runs `injectDefines`
-//! before `glShaderSource`. Offsets are those of `javap -c` on the 26.2 jar. Relative imports are not ported: their
-//! path goes through `FileUtil.getFullResourcePath`.
+//! 26.2 `ShaderManager.loadShader` runs `GlslPreprocessor.process` and joins its pieces, then `GlDevice.compileShader`
+//! (offsets 42-68, `javap -c` on the 26.2 jar) runs `injectDefines` before `glShaderSource`. Relative imports are not
+//! ported: their path goes through `FileUtil.getFullResourcePath`.
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -39,7 +38,6 @@ pub(crate) fn client_source(
     inject_defines(&process(main, includes).concat(), defines)
 }
 
-/// The tokens of `client_source`, each with its line: what the GLSL compiler reads.
 pub(crate) fn compiled(source: &str) -> Vec<(String, usize)> {
     glsl::tokenize(source.as_bytes())
         .unwrap()
@@ -199,8 +197,6 @@ fn is_blank(text: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// Each case's files minified, then assembled by the client with defines: the compiler reads the same tokens on
-    /// the same lines.
     fn assert_minifying_keeps(main: &str, includes: &[(&str, &str)]) {
         let defines = [("ALPHA_CUTOUT", "0.1")];
         let before: BTreeMap<&str, &str> = includes.iter().copied().collect();
@@ -237,7 +233,6 @@ mod tests {
         );
     }
 
-    /// Imports that number `__LINE__` and `__FILE__`, through the client's own assembly.
     #[test]
     fn imports_assemble_as_they_did() {
         assert_minifying_keeps(

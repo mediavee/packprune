@@ -154,7 +154,6 @@ impl Pass for Audio {
     }
 }
 
-/// A selected sound and how to transcode it; `refused` ones only report why they are kept.
 struct Job<'a> {
     path: &'a PhysPath,
     entry: &'a Entry,
@@ -276,8 +275,6 @@ pub(super) fn transcode(
         });
     }
 
-    // Largest inputs first (LPT scheduling) so a long track never runs alone at the end; outcomes are put back into
-    // `planned` path order so the result does not depend on thread count or schedule.
     let mut order: Vec<usize> = (0..planned.len()).collect();
     order.sort_by_key(|&i| (Reverse(planned[i].entry.blob.len()), planned[i].path));
     let mut indexed: Vec<(usize, Option<Result<Outcome, PassError>>)> = order
@@ -430,7 +427,6 @@ fn encode_outcome(outcome: &Outcome) -> Vec<u8> {
     match outcome {
         Outcome::Kept(why) => {
             out.push(0);
-            // Strip the leading path prefix when present so duplicate sounds at different paths share cache entries.
             put_bytes(&mut out, why.as_bytes());
         }
         Outcome::Transcoded {
@@ -440,7 +436,6 @@ fn encode_outcome(outcome: &Outcome) -> Vec<u8> {
         } => {
             out.push(1);
             put_bytes(&mut out, output);
-            // Store only the suffix after `": "` so the path is filled in on load.
             let suffix = change.split_once(": ").map_or(change.as_str(), |(_, s)| s);
             put_bytes(&mut out, suffix.as_bytes());
             out.extend_from_slice(&(loss.len() as u64).to_le_bytes());
@@ -472,7 +467,6 @@ fn decode_outcome(bytes: &[u8], path: &PhysPath) -> Option<Outcome> {
             if !rest.is_empty() {
                 return None;
             }
-            // Rewrite `"kept <old>: <reason>"` with this job's path if needed.
             let rebuilt = match why.strip_prefix("kept ").and_then(|s| s.split_once(": ")) {
                 Some((_, reason)) => format!("kept {path}: {reason}"),
                 None => why.to_owned(),
@@ -557,9 +551,6 @@ fn run(job: &Job<'_>, name: &'static str) -> Result<Outcome, PassError> {
         && min_q < options.quality
         && (options.max_lsd.is_some() || options.min_snr.is_some())
     {
-        // Perceptual quality search: test `min_q` first; if it passes, we're done with the smallest file!
-        // Otherwise binary-search `[min_q, options.quality]` (5 steps -> ~0.1–0.2 Vorbis quality granularity)
-        // to find the lowest Vorbis quality that meets `max_lsd` and `min_snr`.
         let low_try = match encode_and_measure(min_q)? {
             Ok(v) => v,
             Err(msg) => return Ok(Outcome::Kept(msg)),

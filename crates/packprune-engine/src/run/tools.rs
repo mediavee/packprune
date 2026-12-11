@@ -1,5 +1,3 @@
-//! `diff` (the oracle as a tool) and `self-test` (the graph over the client's own assets).
-
 use std::collections::BTreeMap;
 use std::time::Instant;
 
@@ -77,9 +75,7 @@ pub struct SelfTest {
     pub models: usize,
     pub textures: usize,
     pub code_loaded: usize,
-    /// Models and textures the graph does not reach, by path.
     pub unexplained: Vec<String>,
-    /// Code-loaded patterns that root no file.
     pub stale: Vec<String>,
     pub blockstates: usize,
     /// Vanilla blockstates a pack copy of would not root.

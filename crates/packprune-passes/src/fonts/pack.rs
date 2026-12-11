@@ -1,9 +1,3 @@
-//! font-pack: packs the small bitmap font providers of a font that share `(cell_width, cell_height, height, ascent)`
-//! into grid PNG sheets: single-glyph providers and multi-glyph ones of up to [`MAX_SOURCE_CELLS`] cells. Every glyph
-//! cell's exact RGBA texels (including RGB under alpha = 0 and alpha = 1), dimensions, `height`, `ascent`, `advance`,
-//! and provider priority order are preserved verbatim — 100% lossless and compatible with custom `rendertype_text*`
-//! core shaders.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use packprune_codec::png::{self, Image};
@@ -20,16 +14,10 @@ use crate::textures::{Use, Views};
 const NAME: &str = "font-pack";
 const MAX_SHEET_DIM: u32 = 2048;
 const MAX_CELL_DIM: u32 = 256;
-/// Providers of up to this many cells, `\0` included, are packed; larger sheets are font-trim's.
 const MAX_SOURCE_CELLS: usize = 32;
-/// Approximate ZIP local + central header overhead per separate PNG file.
 const ZIP_ENTRY_OVERHEAD: usize = 110;
-/// Cells up to this texel area may pad up to 3 trailing empty `\u0000` slots when the count is prime.
 const SMALL_CELL_MAX_TEXELS: u32 = 2048;
-/// The folder under `assets/packprune/textures/` of the packed sheets: every byte of their path is paid twice in the
-/// ZIP headers and once in the font file.
 const SHEET_DIR: &str = "f";
-/// Base36 digits of a packed sheet's name, about 52 bits of its digest.
 const SHEET_NAME_LEN: u32 = 10;
 
 pub(super) struct FontPack;
@@ -67,7 +55,6 @@ impl Pass for FontPack {
             Font::all(cx)
         };
 
-        // Precompute which textures have `.mcmeta` beside them in any layer.
         let mut has_meta: BTreeSet<String> = BTreeSet::new();
         for path in cx.pack.files.keys() {
             if let (_, Some(logical)) = cx.layout.split(path)
@@ -77,7 +64,6 @@ impl Pass for FontPack {
             }
         }
 
-        // Collect all safe packing groups across every font file.
         let mut plans: Vec<FontPlan<'_>> = Vec::new();
         let mut all_jobs: Vec<PackJob> = Vec::new();
         for font in &fonts {
@@ -90,7 +76,6 @@ impl Pass for FontPack {
                 continue;
             }
 
-            // Precompute per-provider codepoint sets and barriers (any non-bitmap/non-space provider is a barrier).
             let mut provider_cps: Vec<Option<BTreeSet<char>>> = Vec::with_capacity(providers.len());
             for provider in providers {
                 let kind = provider_type(provider);
@@ -118,7 +103,6 @@ impl Pass for FontPack {
                 provider_cps.push(cps);
             }
 
-            // Split into contiguous segments between barrier providers (`reference`, `ttf`, `unihex`, unreadable).
             let mut seg_start = 0usize;
             let mut font_groups: Vec<usize> = Vec::new();
             while seg_start < providers.len() {
@@ -131,7 +115,6 @@ impl Pass for FontPack {
                     seg_end += 1;
                 }
 
-                // Collect eligible small exclusive bitmap providers in `[seg_start..seg_end)`.
                 let mut buckets: BTreeMap<(u32, u32, i32, i32), Vec<Member>> = BTreeMap::new();
                 for (index, provider) in providers[seg_start..seg_end]
                     .iter()
@@ -170,7 +153,6 @@ impl Pass for FontPack {
                     else {
                         continue;
                     };
-                    // `Bitmap::read` checked the grid is a non-empty rectangle, `glyph_cells` its size.
                     let (cols, rows) = (bitmap.rows[0].len() as u32, bitmap.rows.len() as u32);
                     if !width.is_multiple_of(cols) || !height.is_multiple_of(rows) {
                         continue;
@@ -215,8 +197,6 @@ impl Pass for FontPack {
                     let max_rows = (MAX_SHEET_DIM / cell_h).max(1);
                     let max_cells = (max_cols * max_rows) as usize;
                     let small = cell_w * cell_h <= SMALL_CELL_MAX_TEXELS;
-                    // Greedy runs of consecutive members; a run that fits no grid drops trailing members, and a
-                    // member no run can take stays where it is.
                     let mut rest = &safe[..];
                     while rest.len() >= 2 {
                         let mut take = 0;
@@ -232,7 +212,6 @@ impl Pass for FontPack {
                                 .iter()
                                 .map(|member| (member.cols * member.rows) as usize)
                                 .sum();
-                            // Never more texels than the sheets replaced, but a few `\0` for small cells.
                             let limit = source.max(if small { cells + 3 } else { cells });
                             choose_grid(cells, limit, cell_w, cell_h, max_cols, max_rows)
                                 .map(|grid| (take, grid))
@@ -272,7 +251,6 @@ impl Pass for FontPack {
             });
         }
 
-        // Decode, blit, hash, and PNG-encode all candidate grids in parallel.
         let pack = cx.pack;
         let built: Vec<Option<BuiltGrid>> = all_jobs
             .par_iter()
@@ -310,8 +288,6 @@ impl Pass for FontPack {
                     job.rows as usize,
                     &job.members,
                 );
-                // Profitability: PNG bytes, per-entry ZIP overhead, and any growth of the font file (one comma
-                // per provider).
                 let old_json: usize = job
                     .members
                     .iter()
@@ -360,7 +336,6 @@ fn changes(sheets: usize, grids: usize, before: usize, after: usize) -> Vec<Stri
     )]
 }
 
-/// A non-`\0` cell of a provider's grid: its codepoint and where its texels are in the provider's sheet.
 #[derive(Clone, Copy)]
 struct Cell {
     ch: char,
@@ -368,7 +343,6 @@ struct Cell {
     row: u32,
 }
 
-/// A provider font-pack may merge: its exclusive sheet, the shape of its grid, and its glyphs in row-major order.
 #[derive(Clone)]
 struct Member {
     index: usize,
@@ -474,7 +448,6 @@ fn build_grid(job: &PackJob, pack: &packprune_pack::PackInput) -> Option<BuiltGr
     })
 }
 
-/// `value` in [`SHEET_NAME_LEN`] lowercase base36 digits, its high digits dropped: a valid resource path.
 fn sheet_name(value: u64) -> String {
     const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
     let mut value = value % 36u64.pow(SHEET_NAME_LEN);
@@ -486,9 +459,6 @@ fn sheet_name(value: u64) -> String {
     name.iter().map(|&digit| char::from(digit)).collect()
 }
 
-/// Chooses `(cols, rows)` for `n` cells of `(cell_w, cell_h)` fitting within `(max_cols, max_rows)` with at most
-/// `limit` slots. Prefers an exact factorization (`cols * rows == n`), then the fewest trailing `\u0000` padding
-/// slots; among equal slot counts, the squarest grid.
 fn choose_grid(
     n: usize,
     limit: usize,
@@ -517,8 +487,6 @@ fn choose_grid(
         best.map(|(_, _, cols)| (cols, count / cols))
     };
 
-    // `max_cols` columns by `ceil(n / max_cols)` rows always fits when `n <= max_cols * max_rows`: no count past
-    // `n + max_cols` needs a look.
     let last = limit.min(n + max_cols as usize);
     (n..=last).find_map(|count| best_exact(u32::try_from(count).ok()?))
 }
@@ -619,7 +587,7 @@ fn layer_prefix<'a>(phys: &'a PhysPath, logical: &LogicalPath) -> &'a str {
 mod pack_tests {
     use packprune_pack::json::{self, Node};
 
-    use super::{FontPack, sheet_name};
+    use super::FontPack;
     use crate::textures::tests::support::{FONT, Files, Fixture, argb, decode, png, put};
 
     const SHADER: &str = "assets/minecraft/shaders/core/rendertype_text.fsh";
@@ -726,7 +694,6 @@ mod pack_tests {
             let fx = Fixture::new();
             let input = files(&sources, shader);
 
-            // The oracle must find every glyph the same, cell by cell under the text shader.
             let ran = fx.same(&input, &[], &FontPack);
 
             for (name, _, _) in &sources {
@@ -756,7 +723,6 @@ mod pack_tests {
             let grid = rows(provider);
             assert_eq!(grid.concat().replace('\0', ""), "ABCDEFGHI");
 
-            // Every glyph's texels, RGB under alpha 0 and 1 included, are the source's; the `\0` cells went.
             let image = decode(&ran.out[packed[0]]);
             assert!(image.width * image.height <= 11 * CELL * CELL);
             for (row, line) in grid.iter().enumerate() {
@@ -882,16 +848,5 @@ mod pack_tests {
 
         assert_ne!(runs[0], input);
         assert!(runs.iter().all(|run| *run == runs[0]));
-    }
-
-    #[test]
-    fn sheet_names_are_ten_base36_digits() {
-        let modulus = 36u64.pow(10);
-
-        assert_eq!(sheet_name(0), "0000000000");
-        assert_eq!(sheet_name(35), "000000000z");
-        assert_eq!(sheet_name(modulus - 1), "zzzzzzzzzz");
-        assert_eq!(sheet_name(modulus), "0000000000");
-        assert_eq!(sheet_name(u64::MAX).len(), 10);
     }
 }

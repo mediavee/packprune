@@ -5,7 +5,6 @@ use globset::GlobMatcher;
 use crate::{Config, Options, Profile, Zip, schema_types, validation::glob};
 
 impl Config {
-    /// Resolves scalar overrides, inherited lossy options, and child list replacements.
     pub fn resolve_profile(&self, name: &str) -> Result<Profile, String> {
         let mut chain = Vec::new();
         let mut seen = BTreeSet::new();
@@ -75,7 +74,6 @@ impl Profile {
         }
     }
 
-    /// [`Overrides::options_for`] without keeping the compiled globs.
     #[cfg(test)]
     pub fn options_for(&self, kind: &str, path: &str) -> Result<Options, globset::Error> {
         Ok(self.overrides()?.options_for(kind, path))
@@ -91,7 +89,6 @@ impl Profile {
                 .any(|name| name == schema_types::MOD_OPTIFINE)
     }
 
-    /// The override globs compiled once, for a caller that asks [`Overrides::options_for`] of every file.
     pub fn overrides(&self) -> Result<Overrides<'_>, globset::Error> {
         let matchers = self
             .overrides
@@ -105,7 +102,6 @@ impl Profile {
     }
 }
 
-/// A profile's overrides with their globs compiled.
 pub struct Overrides<'a> {
     profile: &'a Profile,
     matchers: Vec<GlobMatcher>,

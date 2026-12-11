@@ -12,7 +12,6 @@ use packprune_engine::run::{self, Artefact, DropIn, Quirks, Request, RunError, S
 use crate::ExitClass;
 use crate::commands::optimise;
 
-/// packprune's own config, when not `packprune.toml` beside the executable.
 const CONFIG_VARIABLE: &str = "PACKPRUNE_CONFIG";
 const CONFIG_NAME: &str = "packprune.toml";
 
@@ -100,7 +99,6 @@ fn squash(
 
 type OwnConfig = Result<(Utf8PathBuf, optimise::Loaded, Vec<String>), String>;
 
-/// packprune's config read, with the zip modes its profile allows.
 fn own_config(path: Utf8PathBuf) -> OwnConfig {
     let loaded = optimise::load(Some(&path)).map_err(|error| error.to_string())?;
     let profile =
@@ -109,7 +107,6 @@ fn own_config(path: Utf8PathBuf) -> OwnConfig {
     Ok((path, loaded, allow))
 }
 
-/// The settings' `balanced` level maps to `lean` only when packprune's config allows it.
 fn read_settings(path: &Utf8Path, config: &OwnConfig) -> Result<Settings, ConfigError> {
     let allow = match config {
         Ok((_, _, allow)) => allow.as_slice(),

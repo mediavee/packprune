@@ -1,5 +1,3 @@
-//! What a run reads besides the pack: the client jar and asset index, and the usage sources.
-
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
@@ -13,7 +11,6 @@ use packprune_report::reports::{SourceFacts, SourceInput};
 use super::RunError;
 use super::cache::Cache;
 
-/// The client the views resolve over.
 #[derive(Clone, Debug)]
 pub struct VanillaInputs {
     pub client_jar: Utf8PathBuf,
@@ -205,7 +202,6 @@ mod tests {
     use super::super::{optimise, report_dir};
     use super::SourceRequest;
 
-    /// A Nexo mappings file that matches no file of the input pack: the warning `bind_pack` gives is in the report.
     #[test]
     fn a_nexo_mappings_warning_reaches_the_report() {
         let fixture = Fixture::new();

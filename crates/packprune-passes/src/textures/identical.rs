@@ -14,10 +14,6 @@ use crate::no_options;
 
 const NAME: &str = "identical-sprites";
 
-/// Textures with identical pixels and identical `.mcmeta` in every layer of the pack keep
-/// one file, and the models that named the others name it. Only sprites the pack's models name and nothing else does:
-/// a sprite id a usage source names, a font sheet, an equipment texture or a vanilla path stays, because something
-/// outside the pack's files knows it by name.
 pub(crate) struct IdenticalSprites;
 
 impl Pass for IdenticalSprites {
@@ -93,11 +89,8 @@ fn logical(texture: &str) -> LogicalPath {
     LogicalPath::new(texture).expect("a texture of a view is a logical path")
 }
 
-/// One layer of a texture as the client draws it: the layer, SHA-256 of `(w, h, RGBA)`, and `.mcmeta` digest.
 type Signature = Vec<(String, [u8; 32], Option<Digest>)>;
 
-/// The groups of two or more textures that draw the same everywhere: the same pixels and metadata bytes in the same
-/// layers, each the sole input of one sprite id, in the same atlases of the same views. Each group is sorted.
 fn identical<'v>(cx: &PassCx<'_>, usage: &Use<'v>) -> Vec<Vec<&'v str>> {
     let mut by_size: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     for texture in usage.stitched() {
@@ -146,8 +139,6 @@ fn identical<'v>(cx: &PassCx<'_>, usage: &Use<'v>) -> Vec<Vec<&'v str>> {
     groups
 }
 
-/// Per layer, the SHA-256 of `(width, height, RGBA)` (cached by blob digest) and the metadata digest; `None` when a
-/// PNG does not decode.
 fn signature(cx: &PassCx<'_>, usage: &Use<'_>, texture: &str) -> Option<Signature> {
     usage
         .layers(texture)
@@ -181,8 +172,6 @@ pub(crate) fn rgba_sha256(cx: &PassCx<'_>, entry: &Entry) -> Option<[u8; 32]> {
     Some(digest)
 }
 
-/// True when `texture` may be replaced by an identical one: nothing names it but the pack's models and atlas sources,
-/// it is not vanilla's, and every atlas source that defines its sprite id reads this texture.
 fn removable(
     cx: &PassCx<'_>,
     usage: &Use<'_>,
@@ -208,10 +197,8 @@ fn removable(
             .all(|reference| reads_texture(cx, atlases, reference, texture))
 }
 
-/// Atlas files parsed once for the pass, by path; `None` when one does not parse.
 type Atlases = RefCell<BTreeMap<PhysPath, Option<Node>>>;
 
-/// The atlas source behind a sprite name is a `single` of `texture`, so renaming the sprite renames nothing else.
 fn reads_texture(cx: &PassCx<'_>, atlases: &Atlases, reference: &Reference, texture: &str) -> bool {
     let mut atlases = atlases.borrow_mut();
     let parsed = atlases.entry(reference.file.clone()).or_insert_with(|| {

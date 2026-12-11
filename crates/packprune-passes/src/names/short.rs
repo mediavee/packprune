@@ -386,8 +386,6 @@ impl Filter {
     }
 }
 
-/// An atlas file's sources as `filters_after` reads them: where each resource is first defined, and each filter
-/// source with its position, its pattern error kept until a sprite defined at or before it reads it.
 struct Sources {
     defined: BTreeMap<ResourceId, usize>,
     filters: Vec<(usize, Result<Filter, String>)>,
@@ -427,8 +425,6 @@ impl Sources {
     }
 }
 
-/// The filter sources of each texture's atlas files from the source defining its sprite on (from the first source
-/// when none does), each file parsed once.
 fn filters_after(
     cx: &PassCx<'_>,
     sprites: &Sprites,

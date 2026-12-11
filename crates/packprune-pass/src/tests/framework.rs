@@ -69,7 +69,6 @@ fn files() -> Files {
     files
 }
 
-/// `files()` with an overlay every view applies.
 fn with_overlay() -> Files {
     let mut files = files();
     put(
@@ -279,8 +278,6 @@ fn no_pass_and_an_empty_pass_leave_every_entry_as_it_was() {
     assert!(empty.reports[0].changed.is_empty());
 }
 
-/// Moves, renames (models picked by the pass, a texture with its sprite) and their re-prune, at one thread and at
-/// eight: the same edits, bytes, index and reports.
 #[test]
 fn the_output_does_not_depend_on_the_thread_count() {
     let at = |threads| {

@@ -1,6 +1,3 @@
-//! Usages and notes as they cross runs in the memo: with their ids as text, interned again on load
-//! (`packprune-cache`).
-
 use packprune_graph::{Collected, IdGlob, Usage, UsageKind};
 use packprune_pack::{ResourceId, RunCx};
 use serde_json::{Value, json};
@@ -44,7 +41,6 @@ pub(crate) fn encode(collected: &Collected, cx: &RunCx) -> Vec<u8> {
         .expect("JSON values serialise")
 }
 
-/// `None` for bytes [`encode`] did not write: the memo treats it as a miss.
 pub(crate) fn decode(bytes: &[u8], cx: &RunCx) -> Option<Collected> {
     let interner = &cx.interner;
     let text = |value: &Value| value.as_str().map(str::to_owned);

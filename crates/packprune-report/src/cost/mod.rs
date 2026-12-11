@@ -1,5 +1,3 @@
-//! Atlas GPU and font memory calculator: what the client allocates for a pack, per view.
-//!
 //! The atlas model is the 26.2 client's `SpriteLoader` and `Stitcher` and the font model its glyph pages and
 //! staging copies. The pack's view is stacked over the client jar as the client's resource manager does; the jar's
 //! texture sizes and `.mcmeta` files come from [`packprune_pack::VanillaIndex`].
@@ -50,7 +48,6 @@ pub struct Cost {
 }
 
 impl Cost {
-    /// Whether every font provider, sprite source and texture was modelled.
     pub fn complete(&self) -> bool {
         self.exclusions.is_empty()
     }
@@ -68,7 +65,6 @@ impl Cost {
         )
     }
 
-    /// GPU bytes of the animated sprites' frame textures across all atlases.
     pub fn animation_gpu_bytes(&self) -> u64 {
         self.atlases.iter().map(|atlas| atlas.animation_gpu).sum()
     }
@@ -105,7 +101,6 @@ impl Cost {
     }
 }
 
-/// The findings of a cost, `(kind, text)`: [`Cost::findings`] and `report.md` read back from `run.json`.
 pub(crate) fn findings<'a>(
     atlases: impl IntoIterator<Item = (&'a str, &'a [MipLimit])>,
     unplayable: &[Unplayable],
@@ -140,7 +135,6 @@ pub(crate) fn findings<'a>(
     findings
 }
 
-/// The sum of the atlases' GPU bytes at an anisotropic filtering `level`: `None` when an atlas has no texture at it.
 pub(crate) fn anisotropic_total<'a>(
     atlases: impl IntoIterator<Item = &'a [AnisotropicCost]>,
     level: u32,
@@ -151,7 +145,6 @@ pub(crate) fn anisotropic_total<'a>(
     })
 }
 
-/// Insertion-ordered, without repeats.
 #[derive(Default)]
 pub(crate) struct Exclusions(Vec<String>);
 
@@ -163,7 +156,6 @@ impl Exclusions {
     }
 }
 
-/// The inputs of a cost: the pack and its layout, and the vanilla index of the client jar.
 pub struct Calculator<'a> {
     pub pack: &'a PackInput,
     pub layout: &'a Layout,

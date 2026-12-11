@@ -16,7 +16,6 @@ struct Options {
     oldest_format: u32,
 }
 
-/// The floor of `options`, as the config is checked and as the pass reads it.
 fn oldest_format(options: &toml::Table) -> Result<u32, String> {
     let options: Options = read_options(options)?;
     if options.oldest_format > i32::MAX as u32 {

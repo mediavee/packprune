@@ -49,7 +49,6 @@ impl Server {
     }
 }
 
-/// Settings refused by key ship nothing and exit 2.
 #[test]
 fn invalid_settings_exit_2_and_write_nothing() {
     let server = Server::new();
@@ -70,7 +69,6 @@ fn invalid_settings_exit_2_and_write_nothing() {
     }
 }
 
-/// A pack directory that is missing, or not a directory, or an unreadable settings file.
 #[test]
 fn a_missing_pack_directory_or_settings_file_exits_2() {
     let server = Server::new();
@@ -89,7 +87,6 @@ fn a_missing_pack_directory_or_settings_file_exits_2() {
     }
 }
 
-/// Without packprune's config, or with one it refuses, the original ships and the drop-in exits 0.
 #[test]
 fn no_config_or_a_refused_one_ships_the_original() {
     let server = Server::new();
@@ -109,8 +106,6 @@ fn no_config_or_a_refused_one_ships_the_original() {
     }
 }
 
-/// The config's profile over the settings': what it sets wins, its overrides come first, the settings' glob tables
-/// after with the mapped defaults last; what it leaves unset keeps the settings' value.
 #[test]
 fn the_config_profile_is_layered_over_the_settings() {
     let server = Server::new();
@@ -138,7 +133,6 @@ fn the_config_profile_is_layered_over_the_settings() {
     assert_eq!(globs, ["assets/fx/**", "assets/**/*.png", "**"]);
 }
 
-/// `balanced` becomes `lean` only when the config's profile allows it and no Java 8 client is declared.
 #[test]
 fn balanced_is_lean_only_when_the_config_allows_it() {
     let server = Server::new();
@@ -210,8 +204,6 @@ fn every_mapped_file_option_is_read_by_its_optimiser() {
     }
 }
 
-/// A lossy file optimiser's measured loss reaches the log Nexo shows, one `*` line per file, as `optimise`
-/// prints it.
 #[test]
 fn a_lossy_optimiser_s_measured_loss_is_logged() {
     let server = Server::new();
@@ -250,8 +242,6 @@ fn a_lossy_optimiser_s_measured_loss_is_logged() {
     assert!(ssim < 1.0, "{loss}");
 }
 
-/// A known-kind file the settings' `force_include` covers and the prune removes is told to the console, one `*` line
-/// per file, with how to keep it.
 #[test]
 fn a_force_included_file_the_prune_removes_is_logged() {
     let server = Server::new();

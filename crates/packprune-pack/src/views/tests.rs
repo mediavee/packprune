@@ -115,7 +115,6 @@ fn later_overlays_win_and_views_are_named_by_their_overlays() {
             )
         })
         .collect();
-    // The views of META at the 26.2 jar's format.
     let row = |name: &str, format: &str, verified| (name.to_owned(), format.to_owned(), verified);
     assert_eq!(
         names,
@@ -158,14 +157,11 @@ fn later_overlays_win_and_views_are_named_by_their_overlays() {
     );
     let at = layout.view_at((95, 0));
     assert_eq!(at.id, ViewId(4));
-    // A view at a format is named by its overlays alone.
     assert_eq!(at.name, "a");
     assert_eq!(layout.view_at((70, 0)).name, "base");
     assert_eq!(at.files, layout.views[1].files);
 }
 
-/// An overlay directory named `assets`: the layer is the first segment when `pack.mcmeta` lists it, whatever its
-/// name, so the root's `assets/x/...` files become that overlay's non-`assets/` files and no view shows them.
 #[test]
 fn an_overlay_named_assets_takes_the_root_files() {
     let layout = layout(
@@ -246,7 +242,6 @@ fn view_set_has_no_cap() {
     assert_eq!(emptied, ViewSet::new());
 }
 
-/// A pack's layout as lines: its views with their files, then every file's kind, layer and logical path.
 fn dump(layout: &Layout) -> String {
     let mut out = String::new();
     for view in &layout.views {
@@ -269,7 +264,6 @@ fn dump(layout: &Layout) -> String {
         let (layer, logical) = layout.split(path);
         let layer = overlay_name(&layer).unwrap_or("");
         let logical = logical.as_ref().map_or("-", LogicalPath::as_str);
-        // `pack.mcmeta` and `pack.png` have no logical path.
         writeln!(out, "kind\t{path}\t{}\t{layer}\t{logical}", kind.id()).unwrap();
     }
     out

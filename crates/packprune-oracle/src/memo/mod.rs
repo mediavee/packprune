@@ -1,10 +1,6 @@
-//! Cross-run memo keyed on resolution queries, on rustc's incremental red-green model
-//! (<https://rustc-dev-guide.rust-lang.org/queries/incremental-compilation.html>).
-//!
-//! A resolution is a pure function of the answers to the [`Query`]s it asks its view and of its environment, so each
-//! is recorded as a node: the facts it asked, and the nodes of the models and fonts it reused. A memoised digest is
-//! reused only when every fact of its node, and of each node below, has the same answer in the new view; a lookup
-//! that found nothing is a fact like any other.
+//! Cross-run memo on rustc's red-green model
+//! (<https://rustc-dev-guide.rust-lang.org/queries/incremental-compilation.html>): a memoised digest is reused only
+//! when every [`Query`] its resolution, and each resolution it reused, asked has the same answer in the new view.
 
 #[cfg(test)]
 mod tests;
@@ -28,26 +24,18 @@ const CANDIDATES: usize = 4;
 // Bumped when a resolution starts asking a query it read unrecorded before: older nodes miss that fact.
 const MAGIC: &[u8; 8] = b"PPOMEMO3";
 
-/// One question a resolution asks its view.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Query {
     /// The pack file a logical path resolves to in the view: its layer, content and kind.
     File(Box<str>),
     /// Whether vanilla has the path under the pack's `filter.block`.
     Vanilla(Box<str>),
-    /// The client jar's bytes at the path.
     VanillaFile(Box<str>),
-    /// Whether something outside the pack names the path.
     Named(Box<str>),
-    /// What a sprite of an atlas is built from.
     Sprite(Box<str>, Box<str>),
-    /// A file at the pack's root, outside every view.
     Root(Box<str>),
-    /// Every file of the view with its layer and kind.
     Listing,
-    /// Every sprite of every atlas of the view.
     Sprites,
-    /// Whether the view replaces a `rendertype_text*` core shader.
     TextShader,
 }
 
@@ -79,20 +67,16 @@ impl Answer {
 
 type Fact = (Query, Answer);
 
-/// What one resolution asked, and the resolutions it reused.
 #[derive(Clone)]
 pub(crate) struct Trace(Rc<Frame>);
 
 #[derive(Default)]
 struct Frame {
-    /// Numbers in the recorder's facts.
     facts: Vec<u32>,
     children: Vec<Trace>,
-    /// The result depends on the order the resolver met things in: never memoised.
     poisoned: bool,
 }
 
-/// The facts one resolver met, each once, and the frames of the resolutions in progress, innermost last.
 #[derive(Default)]
 pub(crate) struct Recorder {
     stack: RefCell<Vec<Frame>>,
@@ -144,24 +128,19 @@ impl Recorder {
     }
 }
 
-/// The nodes one resolver recorded, over its recorder's facts, to be merged into the memo.
 struct Recorded {
     facts: Vec<Fact>,
     nodes: Vec<(Vec<u32>, Vec<u32>)>,
 }
 
-/// Numbers the traces of one resolver, each frame once, children first.
 #[derive(Default)]
 struct Numbering {
     nodes: Vec<(Vec<u32>, Vec<u32>)>,
     by_frame: HashMap<usize, u32>,
-    /// Every trace numbered stays alive until [`Self::seal`]: a frame freed earlier could leave its address, and so
-    /// its number, to another.
     alive: Vec<Trace>,
 }
 
 impl Numbering {
-    /// The local number of `trace`'s node; `None` when poisoned.
     fn add(&mut self, trace: &Trace) -> Option<u32> {
         if trace.0.poisoned {
             return None;
@@ -200,7 +179,6 @@ struct Node {
 struct Candidate {
     node: u32,
     digest: Option<Digest>,
-    /// Reused or recorded by this process: saved for the next.
     used: AtomicBool,
 }
 
@@ -210,19 +188,16 @@ struct KeySet {
     used: AtomicBool,
 }
 
-/// `(environment, key)`: the environment is what a resolution reads outside its facts.
 type Slot = (Digest, u32);
 
 #[derive(Default)]
 struct Tables {
     facts: Vec<Arc<Fact>>,
     fact_ids: HashMap<Arc<Fact>, u32>,
-    /// Children always before their parents.
     nodes: Vec<Arc<Node>>,
     node_ids: HashMap<Arc<Node>, u32>,
     keys: Vec<Arc<str>>,
     key_ids: HashMap<Arc<str>, u32>,
-    /// Most recently used first.
     entries: HashMap<Slot, Vec<Candidate>>,
     key_sets: HashMap<Digest, Vec<KeySet>>,
 }
@@ -261,7 +236,6 @@ impl Tables {
         id
     }
 
-    /// The global number of each node `recorded` holds.
     fn merge(&mut self, recorded: &Recorded) -> Vec<u32> {
         let facts: Vec<u32> = recorded.facts.iter().map(|fact| self.fact(fact)).collect();
         let mut nodes = Vec::with_capacity(recorded.nodes.len());
@@ -288,14 +262,10 @@ pub struct Memo {
     tables: RwLock<Tables>,
     hits: AtomicU64,
     misses: AtomicU64,
-    /// Loaded from disk on start; when true and no new entries were recorded and all loaded entries were used,
-    /// [`Self::to_bytes_if_changed`] skips redundant serialization and disk writes.
     loaded: bool,
     mutated: AtomicBool,
-    /// Keys on the files a resolution read only, a design tests show reuses wrong digests.
     #[cfg(test)]
     files_read: bool,
-    /// Every hit resolved again and checked against its digest, for tests.
     #[cfg(test)]
     pub(crate) stale: Mutex<Vec<String>>,
 }
@@ -333,9 +303,6 @@ impl Memo {
         )
     }
 
-    /// Records the digest of each key in each view of `side`, reusing every memoised one whose facts still hold.
-    /// Each view checks the memo under a read lock, then resolves what missed and merges it at once, so only the
-    /// views in progress hold recordings.
     pub(crate) fn digests(
         &self,
         ctx: &Ctx<'_>,
@@ -386,7 +353,6 @@ impl Memo {
         (keys, values)
     }
 
-    /// The keys of a view as a memoised enumeration whose facts hold, marked used.
     fn memoised_keys(
         &self,
         tables: &Tables,
@@ -411,7 +377,6 @@ impl Memo {
         )
     }
 
-    /// The keys of a view enumerated again, the enumeration recorded.
     fn enumerate(
         &self,
         ctx: &Ctx<'_>,
@@ -449,7 +414,6 @@ impl Memo {
         keys
     }
 
-    /// The digest of each key whose memoised candidate holds in the view, marked used, and the keys that missed.
     fn memoised(
         &self,
         tables: &Tables,
@@ -491,7 +455,6 @@ impl Memo {
         (values, missed)
     }
 
-    /// `values` with the keys that missed resolved, their resolutions recorded.
     #[expect(
         clippy::too_many_arguments,
         reason = "one view's lookup state, passed down from `digests`"
@@ -602,7 +565,6 @@ impl Memo {
     }
 }
 
-/// At most [`CANDIDATES`], the oldest unused out first: what this process used is kept for the next.
 fn bound<T>(candidates: &mut Vec<T>, used: impl Fn(&T) -> bool) {
     while candidates.len() > CANDIDATES {
         let at = candidates
@@ -613,9 +575,6 @@ fn bound<T>(candidates: &mut Vec<T>, used: impl Fn(&T) -> bool) {
     }
 }
 
-/// What a resolution reads beside its facts: the view's format (atlas files or stitched model textures), whether
-/// its client is the jar's (which versions' rules it reads), the vanilla client's version (its rules) and whether its
-/// sound files are known.
 fn environment(ctx: &Ctx<'_>, state: &ViewState) -> Digest {
     let mut hasher = blake3::Hasher::new_derive_key("packprune oracle memo environment v2");
     hasher.update(&state.format.0.to_le_bytes());
@@ -626,7 +585,6 @@ fn environment(ctx: &Ctx<'_>, state: &ViewState) -> Digest {
     canon::truncate(hasher.finalize())
 }
 
-/// Which memoised nodes still hold in one view: each fact and node checked once.
 struct Check<'a> {
     #[cfg_attr(
         not(test),
@@ -691,8 +649,6 @@ impl<'a> Check<'a> {
             assert_eq!(holds, self.resolver.answer(query) == *answer, "{query:?}");
             return holds;
         }
-        // Only the files read count, by their own path and content: lookups that found nothing, layer choices,
-        // vanilla's presence, names and sprites are not inputs.
         match (query, answer) {
             (
                 Query::File(_),
@@ -708,7 +664,6 @@ impl<'a> Check<'a> {
     }
 }
 
-/// Serialisation: what this process used or recorded, with the nodes and facts they reach, renumbered.
 impl Memo {
     /// Like [`Self::to_bytes`], but returns `None` when the memo was loaded from disk, no new entries were recorded,
     /// and every loaded candidate and key set was reused (so the bytes on disk are already identical).
@@ -1013,7 +968,6 @@ impl Reader<'_> {
 
     fn ids(&mut self, below: usize) -> Option<Vec<u32>> {
         let len = self.u32()? as usize;
-        // Every id takes four bytes: a length past the end is refused before allocating.
         if len > (self.bytes.len() - self.at) / 4 {
             return None;
         }
@@ -1070,7 +1024,6 @@ impl Reader<'_> {
     }
 }
 
-/// Every [`FileKind`], read back by its discriminant.
 const KINDS: [FileKind; 21] = [
     FileKind::PackMeta,
     FileKind::ItemDefinition,

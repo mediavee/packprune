@@ -1,18 +1,13 @@
-//! Deterministic guillotine packing of disjoint model-face UV islands into the smallest power-of-two (mip-aligned)
-//! texture that keeps every rescaled UV coordinate exact in f32 (matching the oracle's 1/4096 texel quantization).
-
 use std::cmp::Reverse;
 
 use packprune_codec::png::Image;
 
-/// Matches `packprune-oracle`: texel coordinates are compared to 1/4096 of a texel.
 const TEXEL_STEP: f64 = 4096.0;
 
 fn quantize(texels: f64) -> f64 {
     (texels * TEXEL_STEP).round_ties_even() / TEXEL_STEP
 }
 
-/// One axis-aligned texel rectangle `[x0..x1, y0..y1]` sampled by a group of faces.
 #[derive(Clone, Debug)]
 struct Island {
     x0: i32,
@@ -36,7 +31,6 @@ impl Island {
     }
 }
 
-/// A verified repack plan computed purely from dimensions and face UVs (before decoding the PNG).
 pub(super) struct Plan {
     pub width: i32,
     pub height: i32,
@@ -46,7 +40,6 @@ pub(super) struct Plan {
 }
 
 impl Plan {
-    /// Blits the planned islands from `image` into the new canvas.
     pub(super) fn apply(&self, image: &Image) -> Image {
         let orig_w = image.width as usize;
         let cw = self.width as usize;
@@ -68,22 +61,17 @@ impl Plan {
     }
 }
 
-/// Attempts to plan a deterministic repack of all faces' sampled texel boxes from a static `(width, height)` texture
-/// into a strictly smaller power-of-two `(new_w, new_h)` texture (aligned to `align`), verifying exact f32 UV
-/// roundtrip under the oracle's 1/4096 texel quantization for every face coordinate.
 pub(super) fn plan(width: i32, height: i32, faces_uv: &[[f32; 4]], align: i32) -> Option<Plan> {
     if faces_uv.is_empty() || align <= 0 || width <= 0 || height <= 0 {
         return None;
     }
 
-    // Build initial per-face texel boxes aligned to `align`.
     let mut islands: Vec<Island> = Vec::with_capacity(faces_uv.len());
     for (idx, uv) in faces_uv.iter().enumerate() {
         let u_min = uv[0].min(uv[2]);
         let u_max = uv[0].max(uv[2]);
         let v_min = uv[1].min(uv[3]);
         let v_max = uv[1].max(uv[3]);
-        // Reject out-of-range UVs and right/bottom-edge degenerate UVs (which clip differently when moved).
         if u_min < 0.0
             || v_min < 0.0
             || u_max > 16.0
@@ -117,7 +105,6 @@ pub(super) fn plan(width: i32, height: i32, faces_uv: &[[f32; 4]], align: i32) -
         });
     }
 
-    // Merge overlapping islands into disjoint axis-aligned rectangles.
     let mut merged = true;
     while merged {
         merged = false;
@@ -138,7 +125,6 @@ pub(super) fn plan(width: i32, height: i32, faces_uv: &[[f32; 4]], align: i32) -
         }
     }
 
-    // Sort deterministically: largest height, largest width, then original coordinates.
     islands.sort_by_key(|isle| {
         (
             Reverse(isle.height()),
@@ -161,7 +147,6 @@ pub(super) fn plan(width: i32, height: i32, faces_uv: &[[f32; 4]], align: i32) -
     let max_isle_h = islands.iter().map(Island::height).max().unwrap_or(1);
     let min_side = align.max(1);
 
-    // Enumerate power-of-two candidate canvases `(cw, ch)` strictly smaller in area than `(width, height)`.
     let mut candidates: Vec<(i32, i32)> = Vec::new();
     let next_pow2 = |v: i32| (v.max(1) as u32).next_power_of_two() as i32;
     let max_dim = next_pow2(width.max(height));
@@ -210,8 +195,6 @@ pub(super) fn plan(width: i32, height: i32, faces_uv: &[[f32; 4]], align: i32) -
     None
 }
 
-/// Exact f32 UV remapping check: guarantees every remapped corner matches the oracle's exact 1/4096 quantized
-/// texel offset and stays within `[0, 16]`.
 fn remap_uvs(
     faces_uv: &[[f32; 4]],
     islands: &[Island],
@@ -232,7 +215,6 @@ fn remap_uvs(
         }
         let check_texel = f64::from(new_uv) * f64::from(new_dim) / 16.0;
         let check_rel = check_texel - f64::from(dst0);
-        // Verify exact oracle quantization equality for both floor/ceil bounds and sub-texel corners.
         if quantize(check_rel) != quantize(rel) {
             return None;
         }
@@ -266,7 +248,6 @@ struct Rect {
     h: i32,
 }
 
-/// Deterministic guillotine bin packer (Best Short Side Fit).
 fn pack_guillotine(islands: &[Island], canvas_w: i32, canvas_h: i32) -> Option<Vec<(i32, i32)>> {
     let mut free = vec![Rect {
         x: 0,

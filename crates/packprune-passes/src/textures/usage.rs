@@ -10,7 +10,6 @@ use super::Views;
 const MODEL_TEXTURE: &str = "model.texture";
 const ATLAS_SINGLE: &str = "atlas.single";
 
-/// A sprite of one atlas in one view, built from the texture or from several.
 #[derive(Clone, Copy)]
 pub(crate) struct Placement<'v> {
     pub view: usize,
@@ -27,9 +26,6 @@ impl Placement<'_> {
     }
 }
 
-/// Where the pack's textures are drawn from (the atlas sprites each is an input of, in every view)
-/// and the references that name one other than an atlas `single` source or a model's texture slot. A pass that
-/// rewrites a texture or merges it into another asks here whether anything else could see the change.
 pub(crate) struct Use<'v> {
     cx: &'v PassCx<'v>,
     views: &'v Views<'v>,
@@ -108,7 +104,6 @@ impl<'v> Use<'v> {
         }
     }
 
-    /// The physical files of a logical path by layer folder prefix: `""` for the root, `<overlay>/` for an overlay.
     pub(crate) fn layers(&self, logical: &str) -> BTreeMap<&str, PhysPath> {
         self.layers
             .iter()
@@ -123,7 +118,6 @@ impl<'v> Use<'v> {
             .collect()
     }
 
-    /// Every texture an atlas of a view loads, by logical path.
     pub(crate) fn stitched(&self) -> impl Iterator<Item = &'v str> + '_ {
         self.by_texture.keys().copied()
     }
@@ -145,7 +139,6 @@ impl<'v> Use<'v> {
         one.then_some(id)
     }
 
-    /// Each view and atlas that loads `texture`.
     pub(crate) fn slots(&self, texture: &str) -> BTreeSet<(usize, &'v str)> {
         self.placements(texture)
             .iter()
@@ -159,12 +152,10 @@ impl<'v> Use<'v> {
         self.pinned_textures.contains(texture)
     }
 
-    /// The vanilla client has the path, so the client or a shader may read it by name.
     pub(crate) fn vanilla(&self, logical: &str) -> bool {
         !self.views.list.is_empty() && self.views.vanilla(logical)
     }
 
-    /// Something other than an atlas `single` source or a model slot names the texture or its sprite.
     pub(crate) fn pinned(&self, texture: &str) -> bool {
         self.pinned_textures.contains(texture)
             || self

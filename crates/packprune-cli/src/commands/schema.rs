@@ -1,5 +1,3 @@
-//! Print the generated configuration schema, with each pass's and optimiser's options.
-
 use std::io::{self, Write};
 
 use packprune_engine::run::Registry;

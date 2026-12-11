@@ -4,7 +4,6 @@ use packprune_pack::{Entry, FileKind, PhysPath};
 use super::support::open;
 use crate::{Computed, TokenMemo, TokenSource};
 
-/// The entries a pack directory holding `files` reads as, with their content digests.
 fn entries(files: &[(&str, &str)]) -> Vec<Entry> {
     let dir = tempfile::tempdir().unwrap();
     let root = Utf8Path::from_path(dir.path()).unwrap();
@@ -20,7 +19,6 @@ fn entries(files: &[(&str, &str)]) -> Vec<Entry> {
         .collect()
 }
 
-/// A memo as the next run reads it.
 fn saved(memo: &TokenMemo) -> TokenMemo {
     TokenMemo::from_bytes(&memo.to_bytes()).expect("the bytes this build wrote")
 }
@@ -36,7 +34,6 @@ fn memoised_tokens_follow_an_edited_file() {
         memo.tokens(&before, FileKind::Model),
         Computed.tokens(&before, FileKind::Model)
     );
-    // The same path edited, in this run and in the next.
     for memo in [&memo, &saved(&memo)] {
         assert_eq!(
             memo.tokens(&after, FileKind::Model),

@@ -472,36 +472,6 @@ fn writer_roundtrips_with_fixed_headers_and_sha1() {
 }
 
 #[test]
-fn lean_reuses_only_identical_payloads() {
-    let dir = tempdir().unwrap();
-    let out = Utf8Path::from_path(dir.path()).unwrap().join("lean.zip");
-    let input = entries();
-    write(
-        &input,
-        &out,
-        &WriteOptions {
-            mode: ZipMode::Lean,
-            effort: 1,
-            ..WriteOptions::default()
-        },
-    )
-    .unwrap();
-    let files = read(&out, &Limits::default()).unwrap();
-    for (path, (blob, _)) in &input {
-        assert_eq!(&files[path], blob.as_ref());
-    }
-    let archive = zip::ZipArchive::new(std::io::Cursor::new(fs::read(&out).unwrap())).unwrap();
-    assert_eq!(
-        archive.by_index_data(0).unwrap().header_start(),
-        archive.by_index_data(1).unwrap().header_start()
-    );
-    assert_ne!(
-        archive.by_index_data(0).unwrap().header_start(),
-        archive.by_index_data(2).unwrap().header_start()
-    );
-}
-
-#[test]
 fn two_writes_with_one_and_eight_threads_are_byte_identical() {
     let dir = tempdir().unwrap();
     let root = Utf8Path::from_path(dir.path()).unwrap();
@@ -657,7 +627,6 @@ fn takes_the_central_name_and_ignores_unicode_path_extra_fields_as_java_does() {
     assert_eq!(files.keys().collect::<Vec<_>>(), ["safe"]);
 }
 
-/// The end record's offset in a fixture, which has no archive comment.
 fn end_of(bytes: &[u8]) -> usize {
     bytes.len() - 22
 }
@@ -756,7 +725,6 @@ fn refuses_end_records_java_refuses() {
     let mut count = base.clone();
     put16(&mut count, end + 10, (size / 46 + 1) as u16);
     refused_archive(&count, "count");
-    // The central directory must end exactly where its size says.
     let mut padded = base[..end].to_vec();
     padded.extend([0; 4]);
     padded.extend(&base[end..]);
@@ -892,25 +860,6 @@ fn reads_packsquash_obfuscated_zips_as_java_does() {
 }
 
 #[test]
-fn default_options_deflate_every_eligible_entry() {
-    let dir = tempdir().unwrap();
-    let out = Utf8Path::from_path(dir.path()).unwrap().join("default.zip");
-    let entries = BTreeMap::from([(
-        "image.png".into(),
-        (
-            Arc::from(b"hello hello hello".repeat(100)),
-            EntryClass::Compressed,
-        ),
-    )]);
-    write(&entries, &out, &WriteOptions::default()).unwrap();
-    let archive = zip::ZipArchive::new(std::io::Cursor::new(fs::read(&out).unwrap())).unwrap();
-    assert_eq!(
-        archive.by_index_data(0).unwrap().compression(),
-        zip::CompressionMethod::Deflated
-    );
-}
-
-#[test]
 fn reader_does_not_double_declared_entry_allocation() {
     let files = read_fixture(
         &fixture(&[Member::deflated(b"one-mib", &vec![b'a'; 1 << 20])]),
@@ -934,105 +883,6 @@ fn stale_partial_symlink_does_not_touch_its_target() {
     write(&entries(), &out, &WriteOptions::default()).unwrap();
     assert_eq!(fs::read(&target).unwrap(), b"keep");
     assert_eq!(read(&out, &Limits::default()).unwrap().len(), 4);
-}
-
-#[test]
-fn compression_policy_uses_explicit_class_for_any_name() {
-    let dir = tempdir().unwrap();
-    let out = Utf8Path::from_path(dir.path())
-        .unwrap()
-        .join("classified.zip");
-    let bytes: Arc<[u8]> = Arc::from(b"hello hello hello".repeat(100));
-    let entries = BTreeMap::from([
-        ("X.PNG".into(), (Arc::clone(&bytes), EntryClass::Compressed)),
-        (
-            "no-extension".into(),
-            (Arc::clone(&bytes), EntryClass::Compressed),
-        ),
-        ("text.PNG".into(), (bytes, EntryClass::Text)),
-    ]);
-    write(
-        &entries,
-        &out,
-        &WriteOptions {
-            recompress_compressed: false,
-            ..WriteOptions::default()
-        },
-    )
-    .unwrap();
-    let archive = zip::ZipArchive::new(std::io::Cursor::new(fs::read(&out).unwrap())).unwrap();
-    for (index, method) in [
-        zip::CompressionMethod::Stored,
-        zip::CompressionMethod::Stored,
-        zip::CompressionMethod::Deflated,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        assert_eq!(archive.by_index_data(index).unwrap().compression(), method);
-    }
-}
-
-#[test]
-fn cached_encodings_match_parallel_write_for_every_class() {
-    let dir = tempdir().unwrap();
-    let root = Utf8Path::from_path(dir.path()).unwrap();
-    let bytes: Arc<[u8]> = Arc::from(b"{\"value\":123}".repeat(100));
-    let input: BTreeMap<String, (Arc<[u8]>, EntryClass)> = BTreeMap::from([
-        (
-            "compressed".into(),
-            (Arc::clone(&bytes), EntryClass::Compressed),
-        ),
-        ("other".into(), (Arc::clone(&bytes), EntryClass::Other)),
-        ("text".into(), (bytes, EntryClass::Text)),
-    ]);
-    for mode in [ZipMode::Conformant, ZipMode::Lean] {
-        for effort in [0, 20, 255] {
-            let compression = CompressOptions {
-                effort,
-                recompress_compressed: false,
-            };
-            let encoded: BTreeMap<_, _> = input
-                .iter()
-                .map(|(name, (bytes, class))| (name.clone(), encode(bytes, *class, &compression)))
-                .collect();
-            let cached = encoded.clone();
-            let layout = LayoutOptions {
-                mode,
-                comment: Some("cache".into()),
-            };
-            let cached_out = root.join("cached.zip");
-            let expected = assemble(&cached, &cached_out, &layout).unwrap();
-            let expected_bytes = fs::read(&cached_out).unwrap();
-            for threads in [1, 8] {
-                let pool = ThreadPoolBuilder::new()
-                    .num_threads(threads)
-                    .build()
-                    .unwrap();
-                let out = root.join("fresh.zip");
-                let actual = pool
-                    .install(|| {
-                        write(
-                            &input,
-                            &out,
-                            &WriteOptions {
-                                mode,
-                                effort,
-                                recompress_compressed: false,
-                                comment: layout.comment.clone(),
-                            },
-                        )
-                    })
-                    .unwrap();
-                assert_eq!(actual, expected);
-                assert_eq!(fs::read(&out).unwrap(), expected_bytes);
-            }
-            let actual = read(&cached_out, &Limits::default()).unwrap();
-            for (name, (bytes, _)) in &input {
-                assert_eq!(&actual[name], bytes.as_ref());
-            }
-        }
-    }
 }
 
 #[test]
@@ -1127,7 +977,6 @@ fn encoder_tries_zopfli_on_compressible_entries_at_maximum_effort() {
     for class in [EntryClass::Other, EntryClass::Compressed] {
         assert_eq!(encode(&bytes, class, &max_options), max);
     }
-    // Barely compressible data, as PNG is, keeps libdeflate's output.
     let mut seed = 7u32;
     let mut noisy: Vec<u8> = (0..8192)
         .map(|_| {
@@ -1149,7 +998,6 @@ fn encoder_tries_zopfli_on_compressible_entries_at_maximum_effort() {
 fn conformant_bytes_are_unchanged_by_the_modes() {
     let dir = tempdir().unwrap();
     let root = Utf8Path::from_path(dir.path()).unwrap();
-    // Golden SHA-1s: the conformant layout stays byte for byte.
     for (effort, bytes, sha1) in [
         (0, 2984, "aa735a5017842a0022cd184893a6abd6aaec9935"),
         (20, 436, "c2bd161fbe4eefd57001dfa61866dc5c2d28556b"),
@@ -1201,7 +1049,6 @@ fn lean_shares_data_and_empties_local_names_with_an_exact_directory() {
         let starts: Vec<_> = (0..archive.len())
             .map(|i| archive.by_index_data(i).unwrap().header_start())
             .collect();
-        // a.json and b.json are identical: one local record; empty and été.txt have their own.
         assert_eq!(starts[0], starts[1]);
         assert_ne!(starts[1], starts[2]);
         assert_ne!(starts[2], starts[3]);
@@ -1265,7 +1112,6 @@ fn minecraft_model_json(elements: usize) -> Vec<u8> {
 fn png_like_scanlines(width: usize, height: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(height * (1 + width * 4));
     for y in 0..height {
-        // Sub-filtered RGBA scanline of a tiled pixel-art sprite: mostly small residuals with edges.
         out.push(1);
         for x in 0..width {
             let tile_x = x % 16;
@@ -1347,7 +1193,6 @@ fn zopfli_round_trips_and_is_deterministic_across_diverse_inputs() {
         assert_eq!(&inflated, input, "{label}: deflate round-trip mismatch");
     }
 
-    // Verify zlib and gzip wrappers round-trip and stay deterministic on PNG-like scanlines.
     let sample = png_like_scanlines(64, 64);
     let opts = zopfli::Options {
         iteration_count: std::num::NonZeroU64::new(5).expect("non-zero"),

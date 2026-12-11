@@ -9,9 +9,7 @@ use super::{Node, Value, java_double, java_float};
 /// Jackson's `JsonGenerator` in compact mode: each value or member name written in order, separators added.
 pub struct Writer<'a> {
     out: &'a mut Vec<u8>,
-    /// Per open container: whether a value was written in it.
     filled: Vec<bool>,
-    /// A member name was written and its value is next.
     named: bool,
 }
 

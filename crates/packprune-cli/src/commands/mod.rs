@@ -1,5 +1,3 @@
-//! One module per command: its arguments and its body.
-
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use packprune_engine::run::RunError;
@@ -13,8 +11,6 @@ pub mod report;
 pub mod schema;
 pub mod self_test;
 
-/// `work` with its error printed as `refused: ...` or `error: ...` and mapped to its exit class; a panic is a bug of
-/// the tool, exit 3 (the panic hook printed where).
 pub(crate) fn guarded<T>(work: impl FnOnce() -> Result<T, RunError>) -> Result<T, ExitClass> {
     match catch_unwind(AssertUnwindSafe(work)) {
         Ok(Ok(value)) => Ok(value),

@@ -1,5 +1,3 @@
-//! The text scan names at least every usage the parsed file names, quietly, within bounded time and memory.
-
 use std::collections::HashSet;
 use std::fs;
 use std::time::{Duration, Instant};
@@ -12,7 +10,6 @@ use crate::tests::format;
 
 type Key = (UsageKind, String, Option<ResourceId>);
 
-/// What a usage roots. A placeholder's report names text that is no id, which roots no loadable file.
 fn keys(usages: &[Usage]) -> HashSet<Key> {
     usages
         .iter()
@@ -59,8 +56,6 @@ fn the_text_scan_keeps_every_usage_of_the_config_fixtures() {
     assert!(cases >= 8, "{cases} fixtures");
 }
 
-/// Writes `valid` as `name`, then breaks it: the text scan of the broken file keeps what the valid one names, and
-/// says once that it read the file as text.
 fn assert_text_scan_keeps(name: &str, valid: &str) {
     let temp = tempfile::tempdir().unwrap();
     let root = Utf8Path::from_path(temp.path()).unwrap();
@@ -141,7 +136,6 @@ fn properties_unquoted_json_component() {
     );
 }
 
-/// A `"` or `'` that opens no string on its line hides nothing after it.
 #[test]
 fn unbalanced_quotes() {
     assert_text_scan_keeps(
@@ -178,8 +172,6 @@ fn minimessage_sprites() {
     );
 }
 
-/// A file past the YAML size limit, minified or one entry a line, with every word repeated: it is read once, each
-/// usage once.
 #[test]
 fn a_large_broken_file_is_scanned_in_bounded_time_and_usages() {
     let temp = tempfile::tempdir().unwrap();
@@ -231,8 +223,6 @@ fn a_line_of_angle_brackets_is_scanned_in_linear_time() {
     );
 }
 
-/// A broken file with at most `MAX_VALUES` distinct words is read as text; one more refuses it, as before text
-/// scans.
 #[test]
 fn a_broken_file_past_the_word_limit_is_refused() {
     let temp = tempfile::tempdir().unwrap();

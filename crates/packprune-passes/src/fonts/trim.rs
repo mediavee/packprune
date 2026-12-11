@@ -1,7 +1,3 @@
-//! font-trim: removes the bitmap providers no glyph is drawn from, and crops each sheet only one provider loads to
-//! the texels its glyphs draw, with `height` and `ascent` moved so that every glyph keeps its advance, its scale and
-//! the GUI rectangle of each texel.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use packprune_codec::png::{self, Image};
@@ -20,7 +16,6 @@ use crate::textures::{Use, Views};
 
 const NAME: &str = "font-trim";
 
-/// The widest advance a shadowing glyph may have for the provider it shadows to be removed.
 const MAX_SHADOW_ADVANCE: f32 = 32.0;
 
 pub(super) struct FontTrim;
@@ -184,7 +179,6 @@ impl Pass for FontTrim {
     }
 }
 
-/// One font's removed providers and the sheets of its other bitmap providers that may be trimmed.
 struct Plan<'f, 'a> {
     font: &'f Font<'a>,
     removed: BTreeMap<usize, Removal>,
@@ -193,7 +187,6 @@ struct Plan<'f, 'a> {
 
 enum Outcome {
     Kept(&'static str),
-    /// The sheet's size before and after, the provider's new fields and the sheet's new bytes.
     Trimmed {
         before: (u32, u32),
         after: (u32, u32),
@@ -202,7 +195,6 @@ enum Outcome {
     },
 }
 
-/// Why a provider draws no glyph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Removal {
     /// Its grid holds only `\0`, which the client skips.
@@ -235,15 +227,9 @@ fn inlined(cx: &PassCx<'_>) -> BTreeSet<LogicalPath> {
         .collect()
 }
 
-/// The providers of `font` no glyph is drawn from: bitmap providers whose grid holds only `\0`; and, in a font no
-/// reference provider inlines, always-active bitmap providers each of whose codepoints an earlier always-active
-/// bitmap or space provider draws, with an advance in `0..=32` and no provider of another type between them. One
-/// provider always stays, so the font is still defined.
 fn removable(cx: &PassCx<'_>, font: &Font<'_>, inlined: bool) -> BTreeMap<usize, Removal> {
     let providers = font.providers();
     let mut removed = BTreeMap::new();
-    // The first provider drawing each codepoint since the last provider of another type, and what each draws once
-    // read.
     let mut drawn: BTreeMap<char, usize> = BTreeMap::new();
     let mut loaded: BTreeMap<usize, Option<BTreeMap<char, f32>>> = BTreeMap::new();
     for (index, provider) in providers.iter().enumerate() {
@@ -308,8 +294,6 @@ fn one_char(text: &str) -> Option<char> {
     chars.next().is_none().then_some(c)
 }
 
-/// The advance of each codepoint provider `index` of `font` draws, when it is a space provider the client's codec
-/// reads or a bitmap provider whose sheet is the same pack file in every view that shows the font.
 fn advances(
     cx: &PassCx<'_>,
     font: &Font<'_>,
@@ -358,8 +342,6 @@ fn advances(
     }
 }
 
-/// The sheet of `bitmap` when this pass may rewrite it: the same pack file in every view that shows the font, in the
-/// scope, not pinned, and read by nothing but this provider.
 fn candidate<'a>(
     cx: &PassCx<'a>,
     readers: &Readers<'_>,
@@ -381,19 +363,15 @@ fn candidate<'a>(
     }
 }
 
-/// A sheet cropped to what its glyphs draw, and the provider fields that keep each glyph in place.
 #[derive(Debug)]
 pub(super) struct Trimmed {
     pub image: Image,
     pub fields: Fields,
 }
 
-/// What a trim writes into its provider, and the cell sizes and grid lines it cut for the report.
 #[derive(Debug)]
 pub(super) struct Fields {
-    /// The new `chars`, when rows or columns of `\0` went.
     pub rows: Option<Vec<String>>,
-    /// The new `height` and `ascent`, when texel rows of the cells went.
     pub metrics: Option<(i32, i32)>,
     cells: ((u32, u32), (u32, u32)),
     cut: (usize, usize),
@@ -421,11 +399,9 @@ impl Fields {
     }
 }
 
-/// `image`, the sheet of `bitmap`, without what no glyph draws: the grid rows and columns of `\0`, then the cells'
-/// fully transparent black (`[0, 0, 0, 0]`) right, top and bottom margins. A top or bottom cut must keep the scale
-/// (`height` over the cell height) and give integer `height` and `ascent`, `ascent` not above `height`, and every
-/// texel the same GUI rectangle in `f32`. Every glyph is then compared with the oracle's description of it: `None`
-/// when one differs or when nothing would change.
+/// Crops `\0` grid lines and the cells' transparent black margins. A top or bottom cut keeps the scale, integer
+/// `height` and `ascent` (`ascent <= height`) and each texel's GUI rectangle in `f32`; `None` when a glyph's oracle
+/// description differs or nothing changes.
 pub(super) fn trim(image: &Image, bitmap: &Bitmap) -> Option<Trimmed> {
     let grid = Grid::of(image, bitmap)?;
     let (cell_w, cell_h) = (grid.cell_w, grid.cell_h);
@@ -571,8 +547,6 @@ pub(super) fn trim(image: &Image, bitmap: &Bitmap) -> Option<Trimmed> {
     })
 }
 
-/// The most texel rows to cut from the top and bottom of the cells, at most `top_free` and `bottom_free`, with the
-/// `height` and `ascent` that keep every `active` row's GUI edges in `f32`: `(top, bottom, height, ascent)`.
 fn vertical(
     bitmap: &Bitmap,
     cell_h: u32,
@@ -620,8 +594,6 @@ fn vertical(
     None
 }
 
-/// The font's bytes without the providers of `removed`, and each provider of `changed` with its new fields; every
-/// other byte stays as it was.
 fn rewrite(
     font: &Font<'_>,
     removed: &BTreeMap<usize, Removal>,
@@ -661,7 +633,6 @@ fn rewrite(
     )
 }
 
-/// The splices that write `changed`'s `chars`, `height` and `ascent` into `provider`, ranges counted from `offset`.
 fn fields(provider: &Node, changed: &Fields, offset: usize) -> Vec<Splice> {
     let range = |node: &Node| node.span.start as usize - offset..node.span.end as usize - offset;
     let mut splices = Vec::new();

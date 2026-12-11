@@ -20,7 +20,6 @@ pub use location::{ENV_VAR, env_override};
 const LEGACY_VERSION_DIR: &str = "v1";
 const VERSION_DIR: &str = "v2";
 const TEMP_PREFIX: &str = ".tmp-";
-/// A temporary file older than this belongs to a writer that crashed.
 const STALE_TEMP: Duration = Duration::from_secs(3600);
 /// Fallback allocation granularity on platforms without `st_blocks` or filesystems reporting zero blocks.
 const FALLBACK_BLOCK_BYTES: u64 = 4096;
@@ -94,7 +93,6 @@ impl Store {
         let current = build_dir(build);
 
         // A tree that cannot be swept must not stop the current build's eviction: report its error afterwards.
-        // Legacy v1 entries are never read by v2; sweep them like another build's tree.
         let mut swept = sweep_build_tree(self.dir.join(LEGACY_VERSION_DIR).as_std_path(), now);
 
         let v2_root = self.dir.join(VERSION_DIR).into_std_path_buf();
@@ -227,8 +225,6 @@ fn create_temp(shard: &Path) -> io::Result<tempfile::NamedTempFile> {
     }
 }
 
-/// Removes completed entries and stale temp files from another build's (or legacy `v1`) shard tree without
-/// touching in-flight temp files or non-empty directories belonging to concurrent writers.
 fn sweep_build_tree(root: &Path, now: SystemTime) -> io::Result<()> {
     // Only a real directory is a cache tree: a link or a file named `v1` is left alone, never followed.
     if fs::symlink_metadata(root).is_ok_and(|meta| !meta.is_dir()) {
@@ -341,7 +337,6 @@ fn read_dir_sorted(path: &Path) -> io::Result<Option<Vec<fs::DirEntry>>> {
     }
 }
 
-/// A file another process removed first is gone all the same.
 fn remove(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
@@ -349,7 +344,6 @@ fn remove(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Removes a directory only if it is empty; a missing or concurrently populated directory is ignored.
 fn remove_empty_dir(path: &Path) -> io::Result<()> {
     match fs::remove_dir(path) {
         Err(e)

@@ -1,7 +1,3 @@
-//! font-downscale: resamples the cells of bitmap font sheets that hold more texels per GUI pixel than
-//! `max_oversample`, by area in premultiplied linear light, when every glyph keeps its advance. The provider's
-//! `height` stays, so each glyph keeps its size on screen with fewer texels.
-
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
@@ -98,7 +94,6 @@ impl Pass for FontDownscale {
                     continue;
                 };
                 let why = if !cx.scope.contains(sheet) {
-                    // Out of the globs: not this pass's file, not counted in `kept`.
                     out_of_scope += 1;
                     continue;
                 } else if cx.pinned.contains(sheet) {
@@ -265,7 +260,6 @@ pub(super) fn shrink(
     if f64::from(grid.cell_h) <= target {
         return Err("at most max_oversample texels per GUI pixel");
     }
-    // Below the cell height, so it fits.
     let cell_h = target.max(1.0) as u32;
     let cell_w = ((f64::from(grid.cell_w) * f64::from(cell_h) / f64::from(grid.cell_h))
         .round()
@@ -350,7 +344,6 @@ pub(super) fn resample(image: &Image, grid: &Grid, width: u32, height: u32) -> I
     }
 }
 
-/// For each of `to` output texels, the source texels of `from` it covers and how much of each.
 fn weights(from: u32, to: u32) -> Vec<Vec<(u32, f64)>> {
     let ratio = f64::from(from) / f64::from(to);
     (0..to)

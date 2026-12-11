@@ -1,6 +1,3 @@
-//! Oracle and remap cases over an in-memory pack and vanilla client, then planted faults that must come out as
-//! located differences.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
@@ -22,7 +19,6 @@ const ASCII: &str = "assets/minecraft/textures/font/ascii.png";
 
 type Files = BTreeMap<String, Vec<u8>>;
 
-/// A minimal vanilla client: its atlases, and the other files by name only, all empty but `paper.json`.
 fn client(extra: &Files) -> Files {
     let mut files = Files::new();
     let directory = |source: &str, prefix: &str| {
@@ -134,7 +130,6 @@ fn with_pixel(bytes: &[u8], x: u32, y: u32, argb: u32) -> Vec<u8> {
     encode(image.width, image.height, image.rgba)
 }
 
-/// The top-left `width` by `height` block of `bytes`.
 fn cropped(bytes: &[u8], width: u32, height: u32) -> Vec<u8> {
     let image = png::decode(bytes).expect("decodes");
     let mut rgba = Vec::new();
@@ -145,8 +140,6 @@ fn cropped(bytes: &[u8], width: u32, height: u32) -> Vec<u8> {
     encode(width, height, rgba)
 }
 
-/// An item whose model samples part of a texture through a parent with a display transform,
-/// a font, a sound event.
 fn files() -> Files {
     let mut files = Files::new();
     text(
@@ -217,7 +210,6 @@ fn pack(files: &Files) -> PackInput {
     }
 }
 
-/// One comparison's result, one line per difference: `view <format> (<overlays>): <key> <detail>`.
 struct Result {
     comparison: Comparison,
     lines: Vec<String>,
@@ -336,8 +328,6 @@ fn rgb_under_alpha_0_differs() {
     assert_eq!(result.comparison.differing_keys, 2, "{:?}", result.lines);
 }
 
-/// A shader and a JSON text compare as their lossless minifiers prove them: comments and whitespace between tokens
-/// are free, a token and a shader token's line are not.
 #[test]
 fn shaders_and_json_texts_compare_by_tokens() {
     const SHADER: &str = "assets/fx/shaders/core/glow.fsh";
@@ -491,7 +481,6 @@ fn a_texel_no_face_samples_is_the_same_unless_its_sprite_is_named() {
     let named = compare_over(&Files::new(), &files(), &after, &Remap::default(), true);
 
     assert!(drawn.same(), "{:?}", drawn.lines);
-    // A named texture is read by path as well: its file and its sprite both differ.
     assert_eq!(named.comparison.differing_keys, 2, "{:?}", named.lines);
     assert!(
         named
@@ -838,7 +827,6 @@ fn physical(path: &str) -> PhysPath {
     PhysPath::new(path).expect("a valid path")
 }
 
-/// `compare_over` with a remap built on the comparison's own interner.
 fn compare_renamed(after: &Files, remap: impl Fn(&RunCx) -> Remap) -> Result {
     let cx = RunCx::default();
     let remap = remap(&cx);
@@ -915,12 +903,9 @@ fn a_renamed_sprite_is_compared_under_its_new_name() {
     );
 }
 
-// ---- each planted fault is a located difference
-
 #[test]
 fn a_wrong_remap_is_a_located_difference() {
     let after = renamed_texture();
-    // The sprite is said to have become b, which the output draws differently from what a was.
     let wrong = |cx: &RunCx| {
         Remap::step(
             BTreeMap::from([(logical(TEXTURE_A), logical("assets/fx/textures/item/c.png"))]),
@@ -984,7 +969,6 @@ fn ogg(pcm: &audio::Pcm) -> Vec<u8> {
     audio::encode(pcm, 0.3).expect("encodes")
 }
 
-/// `files()` with the boom sound replaced by `ogg`, streamed or loaded whole.
 fn with_sound(ogg: &[u8], stream: bool) -> Files {
     let mut files = files();
     text(
@@ -1007,7 +991,6 @@ fn a_lossless_ogg_rewrite_sounds_the_same_streamed_or_loaded() {
     );
 
     for stream in [false, true] {
-        // Named: the sound file is also compared whole, as a file the server may play by path.
         let result = compare_over(
             &Files::new(),
             &with_sound(&original, stream),
@@ -1242,8 +1225,6 @@ fn only_the_first_fifty_differing_keys_are_located() {
     assert_eq!((result.comparison.differences.len(), bare), (60, 10));
 }
 
-// ---- remaps
-
 const M: &str = "assets/fx/models/item/m.json";
 const N: &str = "assets/fx/models/item/n.json";
 
@@ -1372,8 +1353,6 @@ fn a_glyph_reached_through_a_font_reference_is_compared() {
     );
 }
 
-/// An overlay file that appears, every file the old resolution read unchanged, turns the
-/// item's GUI light from `side` to `front`.
 #[test]
 fn an_overlay_override_that_appears_is_a_difference() {
     let mut before = Files::new();
@@ -1477,7 +1456,6 @@ fn verify_env() {
     eprintln!("compare ms {}", elapsed.as_millis());
 }
 
-/// A finite UV far outside the texture wraps instead of overflowing.
 #[test]
 fn an_extreme_face_uv_compares_without_overflow() {
     let mut files = Files::new();
@@ -1498,7 +1476,6 @@ fn an_extreme_face_uv_compares_without_overflow() {
     );
     files.insert(TEXTURE_A.into(), png(4, 4, 0xFF00_0000));
 
-    // Every file named: the item, the texture's file and its sprite, the named model and the pack's description.
     let result = compare_over(&Files::new(), &files, &files, &Remap::default(), true);
 
     assert!(result.same(), "{:?}", result.lines);
@@ -1655,8 +1632,6 @@ fn the_pack_description_compares_as_a_text_component() {
     }
 }
 
-/// A pack whose blocks atlas makes `fx:trim/base_gold` with `PalettedPermutations`, from a texture of two colours,
-/// a two-entry palette key and a gold palette.
 fn with_palette_permutations() -> Files {
     let mut files = files();
     text(
@@ -1741,8 +1716,6 @@ fn metadata_the_client_rejects_differs_from_none() {
     }
 }
 
-/// Metadata whose numbers are not all `int` literals is kept as written: numbers the client's codecs read differently
-/// stay apart.
 #[test]
 fn unmodelled_metadata_keeps_numeric_distinctions() {
     let pairs = [

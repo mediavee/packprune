@@ -1,5 +1,3 @@
-//! `--expect`: a run applies the plan an operator reviewed, or nothing.
-
 use std::collections::BTreeSet;
 
 use camino::Utf8PathBuf;
@@ -7,7 +5,6 @@ use packprune_report::reports::{Input, Report};
 
 use super::{RunError, bullets};
 
-/// The report an operator reviewed, and where it was read from.
 #[derive(Clone, Debug)]
 pub struct Expected {
     pub path: Utf8PathBuf,
@@ -79,7 +76,6 @@ fn differences(expected: &Report, actual: &Report) -> Vec<String> {
     differences
 }
 
-/// One line per input of every source: the id, the input's name and its digest.
 fn source_inputs(report: &Report) -> BTreeSet<String> {
     report
         .sources

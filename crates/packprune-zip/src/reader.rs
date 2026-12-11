@@ -1,7 +1,6 @@
-//! Reads a zip as the client's `java.util.zip.ZipFile` (OpenJDK 25, `ZipFile.Source`) does: the end record and the
-//! central directory decide everything, and the fields Java never reads (disk numbers, entry counts, CRCs, declared
-//! sizes, local header contents) may hold anything. What Java refuses is refused, and the input limits apply to the
-//! bytes actually inflated.
+//! Reads a zip as the client's `java.util.zip.ZipFile` (OpenJDK 25) does: the end record and central directory
+//! decide everything; fields Java never reads (disk numbers, entry counts, CRCs, declared sizes, local header
+//! contents) may hold anything. What Java refuses is refused; limits apply to the bytes actually inflated.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -31,7 +30,6 @@ struct Job {
 
 enum Failure {
     Refused(ZipError),
-    /// The archive inflates past `max_total_bytes`; which entry crosses it is found again in order.
     Budget,
 }
 
@@ -41,7 +39,6 @@ impl From<ZipError> for Failure {
     }
 }
 
-/// `inflated` counts every byte extracted, through both passes.
 pub(crate) fn read(
     path: &Utf8Path,
     limits: &Limits,
@@ -181,7 +178,6 @@ fn central_directory(raw: &[u8]) -> Result<(&[u8], u64), &'static str> {
     if end.total > end.size / CENTRAL_HEADER as u64 {
         return Err("invalid end record: entry count exceeds the central directory");
     }
-    // Both bounds are at most the end record's position, which lies inside `raw`.
     let central = &raw[central_start as usize..end.position as usize];
     Ok((central, local_start))
 }
@@ -347,8 +343,6 @@ impl Budget<'_> {
     }
 }
 
-/// The refusal a sequential, in-order read meets first: the same entry whatever the thread timing. It stops at the
-/// entry that crosses the total, so it inflates at most the total limit again.
 fn first_failure(raw: &[u8], jobs: &[Job], limits: &Limits, inflated: &AtomicU64) -> ZipError {
     let used = AtomicU64::new(0);
     let budget = Budget {
@@ -394,7 +388,6 @@ fn extract(
         .and_then(|size| raw.get(data_start..data_start.checked_add(size)?))
         .ok_or_else(|| refuse(&job.name, "truncated entry payload"))?;
 
-    // The most this entry may inflate to: past it, the entry or ratio limit refuses it.
     let ratio_cap = (u128::from(job.compressed_size) * u128::from(limits.max_ratio))
         .max(u128::from(limits.ratio_min_entry_bytes));
     let cap = u64::try_from(ratio_cap.min(u128::from(limits.max_entry_bytes))).unwrap_or(u64::MAX);
@@ -426,8 +419,6 @@ fn extract(
     Ok((size, bytes))
 }
 
-/// Inflates at most `CHUNK` bytes per step and charges each step to the budget, so an archive past its total stops
-/// within a step per thread, whatever sizes it declares.
 fn inflate(
     payload: &[u8],
     job: &Job,
@@ -465,7 +456,6 @@ fn inflate(
             out.truncate(len + (inflater.total_out() - produced_before) as usize);
             status
         } else {
-            // Look for the stream end before growing, so an exact hint never reallocates.
             let status = inflater.decompress(input, &mut probe, FlushDecompress::None);
             let probed = (inflater.total_out() - produced_before) as usize;
             if probed > 0 {

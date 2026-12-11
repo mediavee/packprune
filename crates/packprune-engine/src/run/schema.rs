@@ -1,6 +1,3 @@
-//! The published config schema: the config's own, with each pass's and optimiser's options at the table that
-//! carries them.
-
 use std::collections::BTreeMap;
 
 use packprune_pass::Loss;

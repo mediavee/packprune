@@ -51,7 +51,6 @@ pub fn open(path: &Utf8Path, cx: &RunCx) -> Result<Box<dyn UsageSource>, SourceE
 
 struct Nexo {
     base: Source,
-    /// Set when the pack is one Nexo obfuscated and kept the mappings of.
     mapping: Option<mappings::Mapping>,
 }
 
@@ -250,7 +249,6 @@ fn usages(
     Ok(claims.out)
 }
 
-/// How Nexo shows a `gif` glyph.
 #[derive(Clone, Copy)]
 enum Animation {
     /// The frames drawn by a font and a core shader.
@@ -524,7 +522,6 @@ impl Claims<'_> {
     }
 }
 
-/// Collects Nexo usages from one in-memory document for parser fuzzing.
 pub fn yaml_usages(bytes: &[u8], cx: &RunCx) -> Result<Vec<Usage>, SourceError> {
     let docs = document::parse("input.yml", bytes, true)?;
     if docs.len() > 1 {

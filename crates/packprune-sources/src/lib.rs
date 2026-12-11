@@ -1,5 +1,3 @@
-//! Usage sources, one module each, and the registry that opens them by id.
-
 pub mod configs;
 pub mod datapacks;
 pub mod keep;
@@ -9,7 +7,7 @@ use camino::Utf8Path;
 use packprune_graph::{SourceError, UsageSource};
 use packprune_pack::RunCx;
 
-/// Opens a source on its input; a source interns the ids it reads in the run's interner.
+/// A source interns the ids it reads in the run's interner.
 pub type Open = fn(&Utf8Path, &RunCx) -> Result<Box<dyn UsageSource>, SourceError>;
 
 pub struct SourceProvider {
@@ -129,7 +127,6 @@ fn files(
     Ok(out)
 }
 
-/// The path of `file` under `root`, which it was found under.
 fn relative<'a>(file: &'a Utf8Path, root: &Utf8Path) -> &'a str {
     file.strip_prefix(root)
         .expect("a file found under the root lies under it")

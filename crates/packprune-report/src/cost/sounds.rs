@@ -1,9 +1,6 @@
-//! OpenAL PCM memory audit for the pack's sounds, and the sounds the client can never play.
-//!
-//! Minecraft's `SoundBufferLibrary.getCompleteBuffer` caches each non-streamed sound by path as decoded 16-bit PCM
-//! (`2 * channels * frames` bytes). Streamed sounds (`"stream": true`) are decoded in small chunks on demand and do
-//! not stay resident in OpenAL RAM. `SoundManager` reads every pack's `sounds.json` from the jar's up: an event a pack
-//! defines adds its sounds to vanilla's, unless it sets `replace`.
+//! `SoundBufferLibrary.getCompleteBuffer` caches each non-streamed sound as 16-bit PCM (`2 * channels * frames`
+//! bytes); streamed sounds are decoded in chunks. `SoundManager` reads each pack's `sounds.json` from the jar's up:
+//! an event adds its sounds to vanilla's unless it sets `replace`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -29,14 +26,12 @@ pub struct SoundCost {
     pub unplayable: Vec<Unplayable>,
 }
 
-/// A sound the client can never play.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unplayable {
     pub file: String,
     pub channels: u64,
 }
 
-/// One file sound of an event: its name as written and whether it is streamed.
 type Entry = (String, bool);
 
 /// The sound events the client registers, by `(namespace, event)`: vanilla's, then each pack `sounds.json` in path
@@ -84,8 +79,6 @@ fn events(stack: &Stack<'_>) -> BTreeMap<(String, String), Vec<Entry>> {
     events
 }
 
-/// The 16-bit PCM memory of every pack `.ogg` an event references without `"stream": true` (from Ogg headers and the
-/// final page granule, without a full PCM decode), and the referenced ones the client cannot play.
 pub(super) fn audit(stack: &Stack<'_>) -> SoundCost {
     let mut buffered_paths: BTreeSet<String> = BTreeSet::new();
     let mut streamed_paths: BTreeSet<String> = BTreeSet::new();
@@ -142,7 +135,6 @@ fn parse_id(text: &str) -> Option<(&str, &str)> {
     (Key::namespace_ok(ns) && Key::value_ok(val)).then_some((ns, val))
 }
 
-/// The channel count of a Vorbis stream's identification header, in the first Ogg page.
 fn ogg_channels(bytes: &[u8]) -> Option<u64> {
     let segments = usize::from(*bytes.get(26)?);
     let start = 27 + segments;
@@ -150,8 +142,6 @@ fn ogg_channels(bytes: &[u8]) -> Option<u64> {
     (bytes.starts_with(b"OggS") && body.starts_with(b"\x01vorbis")).then(|| u64::from(body[11]))
 }
 
-/// Reads channel count and final granule from Ogg Vorbis page headers without decoding PCM:
-/// `2 * channels * samples` (16-bit PCM bytes in OpenAL).
 fn ogg_pcm_bytes(bytes: &[u8]) -> Option<u64> {
     let mut at = 0usize;
     let mut channels = 0u64;
