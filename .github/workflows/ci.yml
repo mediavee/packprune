@@ -12,77 +12,40 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
-  # The Rust gate, in the toolchain's container image.
   gate:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    container:
-      # Same version as rust-toolchain.toml; the first step fails when they drift.
-      image: rust:1.99.1-trixie
-      volumes:
-        - packprune-ci-registry:/usr/local/cargo/registry
-        - packprune-ci-target:/cache/target
-    env:
-      CARGO_TARGET_DIR: /cache/target
-      CARGO_TERM_COLOR: always
     steps:
-      - run: chown -R "$(stat -c %u:%g "$RUNNER_TEMP")" "$GITHUB_WORKSPACE"
       - uses: actions/checkout@v7
-      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - name: Toolchain
-        run: |
-          grep -qx "channel = \"$(rustc --version | cut -d' ' -f2)\"" rust-toolchain.toml
-          rustup component add rustfmt clippy
-      - name: cargo-deny
-        run: scripts/install-cargo-deny
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: scripts/install-cargo-deny
       - run: scripts/check
-      - if: ${{ always() }}
-        run: chown -R "$(stat -c %u:%g "$RUNNER_TEMP")" "$GITHUB_WORKSPACE"
 
-  # Main only: the fuzz smoke and the determinism proof.
   fuzz-smoke:
-    if: ${{ github.event_name == 'push' }}
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    container:
-      image: rust:1.99.1-trixie
-      volumes:
-        - packprune-ci-registry:/usr/local/cargo/registry
-        - packprune-ci-target:/cache/target
-    env:
-      CARGO_TARGET_DIR: /cache/target
-      CARGO_TERM_COLOR: always
     steps:
-      - run: chown -R "$(stat -c %u:%g "$RUNNER_TEMP")" "$GITHUB_WORKSPACE"
       - uses: actions/checkout@v7
-      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - run: scripts/fuzz-smoke
-      - if: ${{ always() }}
-        run: chown -R "$(stat -c %u:%g "$RUNNER_TEMP")" "$GITHUB_WORKSPACE"
 
   determinism:
-    if: ${{ github.event_name == 'push' }}
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    container:
-      image: rust:1.99.1-trixie
-      volumes:
-        - packprune-ci-registry:/usr/local/cargo/registry
-        - packprune-ci-target:/cache/target
-    env:
-      CARGO_TARGET_DIR: /cache/target
-      CARGO_TERM_COLOR: always
     steps:
-      - run: chown -R "$(stat -c %u:%g "$RUNNER_TEMP")" "$GITHUB_WORKSPACE"
       - uses: actions/checkout@v7
-      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: Swatinem/rust-cache@v2
       - run: scripts/determinism
-      - if: ${{ always() }}
-        run: chown -R "$(stat -c %u:%g "$RUNNER_TEMP")" "$GITHUB_WORKSPACE"
 
-  # The only required check: branch rules name it, so jobs can change freely. The main-only jobs count
-  # when they ran; on a pull request they are skipped by design.
+  # The one required check, so the jobs above can change without touching the branch rules. Fuzzing and the
+  # determinism proof run on main only: on a pull request they are skipped by design.
   ci-ok:
     if: ${{ !cancelled() }}
     needs: [gate, fuzz-smoke, determinism]
@@ -95,5 +58,5 @@ jobs:
           DETERMINISM: ${{ needs.determinism.result }}
           EVENT: ${{ github.event_name }}
         run: |
-          main_only() { [ "$1" = success ] || { [ "$1" = skipped ] && [ "$EVENT" = pull_request ]; }; }
-          [ "$GATE" = success ] && main_only "$FUZZ" && main_only "$DETERMINISM"
+          [ "$GATE" = success ]
+          if [ "$EVENT" = push ]; then [ "$FUZZ" = success ] && [ "$DETERMINISM" = success ]; fi

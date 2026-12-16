@@ -24,10 +24,6 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
-    container:
-      image: rust:1.99.1-trixie
-      volumes:
-        - packprune-release-registry:/usr/local/cargo/registry
     env:
       CARGO_TERM_COLOR: always
       CC_x86_64_unknown_linux_musl: musl-gcc
@@ -38,27 +34,21 @@ jobs:
       CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
       TARGET: ${{ matrix.target }}
     steps:
-      - run: chown -R "$(stat -c %u:%g "$RUNNER_TEMP")" "$GITHUB_WORKSPACE"
       - uses: actions/checkout@v7
       - name: Toolchain
         run: |
-          grep -qx "channel = \"$(rustc --version | cut -d' ' -f2)\"" rust-toolchain.toml
           case "$TARGET:$(uname -m)" in
             x86_64-unknown-linux-musl:x86_64|aarch64-unknown-linux-musl:aarch64) ;;
             *) echo 'The release runner must match the target architecture' >&2; exit 1 ;;
           esac
-          apt-get update
-          apt-get install -y --no-install-recommends musl-tools file binutils
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
           rustup target add "$TARGET"
       - name: Release gate
         if: ${{ matrix.target == 'x86_64-unknown-linux-musl' }}
-        shell: bash
         run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          rustup component add rustfmt clippy
           scripts/install-cargo-deny
-          mkdir -p "$RUNNER_TEMP/packprune-home"
-          HOME="$RUNNER_TEMP/packprune-home" scripts/check
+          scripts/check
       - name: Build
         run: cargo build --release --locked -p packprune-cli --target "$TARGET"
       - name: Verify static binary and run
@@ -84,16 +74,12 @@ jobs:
           cargo about generate --locked --fail -c scripts/about.toml -m crates/packprune-cli/Cargo.toml \
             scripts/about.hbs -o dist/THIRD-PARTY-LICENSES.txt
           cp LICENSE dist/LICENSE
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: binary-${{ matrix.target }}
           path: dist/*
           if-no-files-found: error
           retention-days: 7
-      - if: ${{ always() }}
-        run: |
-          rm -rf target
-          chown -R "$(stat -c %u:%g "$RUNNER_TEMP")" "$GITHUB_WORKSPACE"
 
   desktop:
     strategy:
@@ -145,14 +131,12 @@ jobs:
           else
             sha256sum "packprune-$TARGET$EXTENSION" > "packprune-$TARGET$EXTENSION.sha256"
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: binary-${{ matrix.target }}
           path: dist/packprune-*
           if-no-files-found: error
           retention-days: 7
-      - if: ${{ always() }}
-        run: rm -rf target
 
   publish:
     needs: [linux, desktop]
@@ -161,9 +145,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Prepare artifacts
-        run: rm -rf dist
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: binary-*
           merge-multiple: true
@@ -180,7 +162,7 @@ jobs:
           done
           cat packprune-*.sha256 > SHA256SUMS
           rm -- packprune-*.sha256
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: packprune-release
           path: dist/*
