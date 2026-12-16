@@ -33,6 +33,7 @@ pub struct Input {
     /// packprune.toml.
     #[arg(long)]
     pub config: Option<Utf8PathBuf>,
+    /// Profile of the config to use; `default` otherwise.
     #[arg(long)]
     pub profile: Option<String>,
     /// Worker threads; the machine's cores by default.
