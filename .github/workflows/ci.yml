@@ -16,7 +16,26 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      docs: ${{ steps.diff.outputs.docs }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - id: diff
+        # The merge commit's first parent is the base. On any diff error run the full suite.
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
+            git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude,glob)README.md' ':(exclude,glob)docs/*.md'; then
+            echo "docs=true" >> "$GITHUB_OUTPUT"
+          fi
+
   gate:
+    needs: changes
+    if: needs.changes.outputs.docs != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -44,19 +63,28 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: scripts/determinism
 
-  # The one required check, so the jobs above can change without touching the branch rules. Fuzzing and the
-  # determinism proof run on main only: on a pull request they are skipped by design.
+  # Only documentation may skip the gate. Pushes also require fuzzing and determinism.
   ci-ok:
-    if: ${{ !cancelled() }}
-    needs: [gate, fuzz-smoke, determinism]
+    if: always()
+    needs: [changes, gate, fuzz-smoke, determinism]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - env:
+          CHANGES: ${{ needs.changes.result }}
+          DOCS: ${{ needs.changes.outputs.docs }}
           GATE: ${{ needs.gate.result }}
           FUZZ: ${{ needs.fuzz-smoke.result }}
           DETERMINISM: ${{ needs.determinism.result }}
           EVENT: ${{ github.event_name }}
         run: |
-          [ "$GATE" = success ]
-          if [ "$EVENT" = push ]; then [ "$FUZZ" = success ] && [ "$DETERMINISM" = success ]; fi
+          [ "$CHANGES" = success ]
+          if [ "$DOCS" = true ]; then
+            [ "$GATE" = skipped ]
+          else
+            [ "$GATE" = success ]
+          fi
+          if [ "$EVENT" = push ]; then
+            [ "$FUZZ" = success ]
+            [ "$DETERMINISM" = success ]
+          fi
